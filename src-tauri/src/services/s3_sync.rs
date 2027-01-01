@@ -246,6 +246,14 @@ impl SnapshotRemote for S3Remote {
         s3::delete_artifact(&self.creds, &s3_key(&self.settings, name)).await
     }
 
+    async fn list(&self) -> Result<String, AppError> {
+        s3::list_objects(&self.creds, &s3_key(&self.settings, "")).await
+    }
+
+    async fn read_start(&self, name: &str, len: usize) -> Result<Option<Vec<u8>>, AppError> {
+        s3::get_start(&self.creds, &s3_key(&self.settings, name), len).await
+    }
+
     fn save_known(&self, known: &[KnownGeneration]) {
         let mut status = self.settings.status.clone();
         status.known_generations = known.to_vec();

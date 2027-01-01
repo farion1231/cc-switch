@@ -256,6 +256,16 @@ impl SnapshotRemote for WebDavRemote {
         super::webdav::delete_artifact(&url, &self.auth).await
     }
 
+    async fn list(&self) -> Result<String, AppError> {
+        let url = remote_file_url(&self.settings, RemoteLayout::Current, "")?;
+        super::webdav::list_directory(&url, &self.auth).await
+    }
+
+    async fn read_start(&self, name: &str, len: usize) -> Result<Option<Vec<u8>>, AppError> {
+        let url = remote_file_url(&self.settings, RemoteLayout::Current, name)?;
+        super::webdav::get_start(&url, &self.auth, len).await
+    }
+
     fn save_known(&self, known: &[KnownGeneration]) {
         let mut status = self.settings.status.clone();
         status.known_generations = known.to_vec();

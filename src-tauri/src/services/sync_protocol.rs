@@ -26,7 +26,7 @@ pub(crate) use super::webdav_sync::archive::{
 mod publish;
 pub use publish::KnownGeneration;
 pub(crate) use publish::{
-    publish, PreviousManifest, Publication, PutCondition, PutError, SnapshotRemote,
+    publish, read_body_start, PreviousManifest, Publication, PutCondition, PutError, SnapshotRemote,
 };
 
 // ─── Protocol constants ──────────────────────────────────────
@@ -368,6 +368,9 @@ pub(crate) struct ArtifactMeta {
     pub sha256: String,
     pub size: u64,
 }
+
+/// Far above any real listing of a snapshot directory.
+pub(crate) const MAX_LISTING_BYTES: usize = 4 * 1024 * 1024;
 
 pub(crate) fn artifact_key(generation: Option<uuid::Uuid>, name: &str) -> String {
     match generation {

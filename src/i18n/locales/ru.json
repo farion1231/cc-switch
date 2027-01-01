@@ -940,7 +940,7 @@
       "presets": {
         "label": "Сервис",
         "awsS3": "AWS S3",
-        "awsS3Hint": "Используйте IAM Access Key с правами s3:PutObject/GetObject/HeadObject. Примеры региона: us-east-1, ap-northeast-1.",
+        "awsS3Hint": "Используйте IAM Access Key с правами s3:PutObject/GetObject/HeadObject/DeleteObject/ListBucket. Примеры региона: us-east-1, ap-northeast-1.",
         "minio": "MinIO",
         "minioHint": "Требуется пользовательская конечная точка, например http://minio.local:9000. Регион можно указать как us-east-1.",
         "r2": "Cloudflare R2",

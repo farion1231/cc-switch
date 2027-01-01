@@ -940,7 +940,7 @@
       "presets": {
         "label": "Anbieter",
         "awsS3": "AWS S3",
-        "awsS3Hint": "Verwenden Sie einen IAM-Zugriffsschlüssel mit den Berechtigungen s3:PutObject/GetObject/HeadObject. Region: us-east-1, ap-northeast-1 usw.",
+        "awsS3Hint": "Verwenden Sie einen IAM-Zugriffsschlüssel mit den Berechtigungen s3:PutObject/GetObject/HeadObject/DeleteObject/ListBucket. Region: us-east-1, ap-northeast-1 usw.",
         "minio": "MinIO",
         "minioHint": "Ein benutzerdefinierter Endpunkt ist erforderlich, z. B. http://minio.local:9000. Die Region kann „us-east-1“ sein.",
         "r2": "Cloudflare R2",

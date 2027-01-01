@@ -11,7 +11,8 @@ use std::time::Duration;
 use crate::error::AppError;
 use crate::proxy::http_client;
 use crate::services::sync_protocol::{
-    transfer_timeout, transport_failure_reason, PutCondition, PutError, TRANSFER_IDLE_TIMEOUT,
+    read_body_start, transfer_timeout, transport_failure_reason, PutCondition, PutError,
+    MAX_LISTING_BYTES, TRANSFER_IDLE_TIMEOUT,
 };
 use futures::StreamExt;
 
@@ -324,6 +325,67 @@ pub(crate) async fn delete_artifact(url: &str, auth: &WebDavAuth) -> Result<(), 
         return Ok(());
     }
     Err(webdav_status_error("DELETE", resp.status(), url))
+}
+
+/// PROPFIND Depth=1: the multistatus XML of a directory.
+pub(crate) async fn list_directory(url: &str, auth: &WebDavAuth) -> Result<String, AppError> {
+    let dir_url = format!("{}/", url.trim_end_matches('/'));
+    let failed = |e| {
+        webdav_transport_error(
+            "webdav.list_failed",
+            "PROPFIND 请求",
+            "PROPFIND request",
+            &dir_url,
+            e,
+        )
+    };
+    let resp = apply_auth(
+        http_client::get()
+            .request(method_propfind(), &dir_url)
+            .header("Depth", "1")
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(failed)?;
+    if resp.status() != StatusCode::MULTI_STATUS {
+        return Err(webdav_status_error("PROPFIND", resp.status(), &dir_url));
+    }
+    let body = read_body_start(resp, MAX_LISTING_BYTES)
+        .await
+        .map_err(failed)?;
+    if body.len() >= MAX_LISTING_BYTES {
+        return Err(response_too_large_error(&dir_url, MAX_LISTING_BYTES));
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Read the first bytes of a file. Returns `None` on 404. A server that ignores
+/// `Range` sends the whole file; the rest is not read.
+pub(crate) async fn get_start(
+    url: &str,
+    auth: &WebDavAuth,
+    len: usize,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let failed = |e| webdav_transport_error("webdav.get_failed", "GET 请求", "GET request", url, e);
+    let resp = apply_auth(
+        http_client::get()
+            .get(url)
+            .header("Range", format!("bytes=0-{}", len - 1))
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(failed)?;
+    if resp.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(webdav_status_error("GET", resp.status(), url));
+    }
+    read_body_start(resp, len).await.map(Some).map_err(failed)
 }
 
 fn is_incomplete_http_response(error: &reqwest::Error) -> bool {

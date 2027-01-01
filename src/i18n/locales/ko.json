@@ -940,7 +940,7 @@
       "presets": {
         "label": "공급자",
         "awsS3": "AWS S3",
-        "awsS3Hint": "s3:PutObject/GetObject/HeadObject 권한이 있는 IAM 액세스 키를 사용하세요. 리전: us-east-1, ap-northeast-1 등",
+        "awsS3Hint": "s3:PutObject/GetObject/HeadObject/DeleteObject/ListBucket 권한이 있는 IAM 액세스 키를 사용하세요. 리전: us-east-1, ap-northeast-1 등",
         "minio": "MinIO",
         "minioHint": "사용자 지정 엔드포인트가 필요합니다. 예: http://minio.local:9000. 리전은 'us-east-1'로 설정할 수 있습니다.",
         "r2": "Cloudflare R2",

@@ -4,9 +4,11 @@
 //! them with a single manifest PUT, so an interrupted upload never damages the
 //! snapshot the remote manifest points at.
 
+use std::collections::BTreeSet;
 use std::future::Future;
 
 use bytes::Bytes;
+use futures::StreamExt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -15,10 +17,13 @@ use super::{
     REMOTE_SKILLS_ZIP,
 };
 use crate::error::AppError;
+use crate::services::sync_crypto;
 
 const ARTIFACT_NAMES: [&str; 2] = [REMOTE_DB_SQL, REMOTE_SKILLS_ZIP];
 /// Bounds the local record when a server never allows deletion.
 const MAX_KNOWN_GENERATIONS: usize = 50;
+/// Enough to recognize the encryption header.
+const ARTIFACT_START_BYTES: usize = 64;
 
 pub(crate) type PutCondition<'a> = Option<(&'static str, &'a str)>;
 
@@ -99,6 +104,15 @@ pub(crate) trait SnapshotRemote: Sync {
     ) -> impl Future<Output = Result<(), PutError>> + Send;
     fn get_manifest(&self) -> impl Future<Output = Result<Option<Vec<u8>>, AppError>> + Send;
     fn delete(&self, name: &str) -> impl Future<Output = Result<(), AppError>> + Send;
+    /// The raw listing of the snapshot directory, naming every object in it.
+    fn list(&self) -> impl Future<Output = Result<String, AppError>> + Send;
+    /// At least the first `len` bytes of an object, or all of a shorter one.
+    /// `None` if it does not exist.
+    fn read_start(
+        &self,
+        name: &str,
+        len: usize,
+    ) -> impl Future<Output = Result<Option<Vec<u8>>, AppError>> + Send;
     /// Persist the known generations so a crash mid-upload can still be cleaned up.
     fn save_known(&self, known: &[KnownGeneration]);
 }
@@ -121,8 +135,8 @@ pub(crate) struct Publication<'a> {
 /// Publish a snapshot, then refresh the fixed-name copies and delete generations
 /// nothing refers to any more.
 ///
-/// Returns a warning for the user when the snapshot is published but older
-/// plaintext data could not be removed.
+/// Returns a warning for the user when the encrypted snapshot is published but
+/// plaintext data is, or may be, left on the remote.
 pub(crate) async fn publish<R: SnapshotRemote>(
     remote: &R,
     publication: Publication<'_>,
@@ -173,27 +187,47 @@ pub(crate) async fn publish<R: SnapshotRemote>(
     }
 
     let mut plaintext_left = refresh_fixed_names(remote, &artifacts, encrypted).await;
-    plaintext_left.extend(
-        retire_generations(
-            remote,
-            generation,
-            encrypted,
-            previous.map(|p| p.manifest),
-            known,
-        )
-        .await,
-    );
+    let retired_left = retire_generations(
+        remote,
+        generation,
+        encrypted,
+        previous.map(|p| p.manifest),
+        known,
+    )
+    .await;
     remote.save_known(known);
+    if !encrypted {
+        return Ok(None);
+    }
 
-    Ok((!plaintext_left.is_empty()).then(|| {
-        let names = plaintext_left.join(", ");
+    let mut unchecked = false;
+    match remove_unreferenced_plaintext(remote, generation, known).await {
+        Ok(left) => plaintext_left.extend(left),
+        Err(err) => {
+            log::warn!("[{}] Failed to check for plaintext: {err}", R::NAME);
+            plaintext_left.extend(retired_left);
+            unchecked = true;
+        }
+    }
+    if plaintext_left.is_empty() {
+        return Ok(unchecked.then(|| {
+            localized(
+                "sync.plaintext_check_failed",
+                "加密快照已上传，但无法检查云端是否还有其他设备留下的明文数据，其中可能包含 API Key。请确认账号有列出目录的权限（S3 为 ListBucket），或到云端检查并删除以 -db.sql、-skills.zip 结尾的旧文件",
+                "The encrypted snapshot was uploaded, but the remote could not be checked for plaintext data left by other devices. It may contain API keys. Make sure the account may list the directory (ListBucket on S3), or look for old files ending in -db.sql or -skills.zip there and delete them",
+            )
+            .to_string()
+        }));
+    }
+    let names = plaintext_left.join(", ");
+    Ok(Some(
         localized(
             "sync.plaintext_cleanup_failed",
             format!("加密快照已上传，但云端旧的明文数据未能删除，其中可能包含 API Key，请到云端手动删除：{names}"),
             format!("The encrypted snapshot was uploaded, but older plaintext data could not be removed from the remote. It may contain API keys; delete it there manually: {names}"),
         )
         .to_string()
-    }))
+    ))
 }
 
 /// Commit the manifest. The error carries whether it may have been published.
@@ -314,6 +348,104 @@ async fn retire_generations<R: SnapshotRemote>(
     }
     *known = remaining;
     plaintext_left
+}
+
+/// Delete plaintext generations this device has no record of: another device
+/// uploaded them, and the manifest stopped referring to them before this device
+/// saw it. Returns names that may still hold plaintext.
+///
+/// Encrypted objects stay, because they may belong to an upload in progress.
+async fn remove_unreferenced_plaintext<R: SnapshotRemote>(
+    remote: &R,
+    current: Uuid,
+    known: &[KnownGeneration],
+) -> Result<Vec<String>, AppError> {
+    let objects = generation_objects(&remote.list().await?);
+    // Just uploaded, so a listing without it is incomplete or unreadable.
+    if !objects.contains(&(current, REMOTE_DB_SQL)) {
+        return Err(AppError::Config(
+            "Remote listing lacks the uploaded snapshot".into(),
+        ));
+    }
+
+    let mut plaintext = Vec::new();
+    let mut left = Vec::new();
+    for (id, name) in objects {
+        if known.iter().any(|entry| entry.id == id && !entry.plaintext) {
+            continue;
+        }
+        let key = artifact_key(Some(id), name);
+        match remote.read_start(&key, ARTIFACT_START_BYTES).await {
+            Ok(Some(start)) if !sync_crypto::is_encrypted(&start) => plaintext.push((id, key)),
+            Ok(_) => {}
+            Err(err) => {
+                log::warn!("[{}] Failed to inspect {key}: {err}", R::NAME);
+                left.push(key);
+            }
+        }
+    }
+    if plaintext.is_empty() {
+        return Ok(left);
+    }
+
+    // Another device may have published since; never break its snapshot.
+    let live = match remote.get_manifest().await? {
+        Some(bytes) => {
+            serde_json::from_slice::<SyncManifest>(&bytes)
+                .map_err(|source| AppError::Json {
+                    path: REMOTE_MANIFEST.to_string(),
+                    source,
+                })?
+                .generation
+        }
+        None => None,
+    };
+    let mut delete_refused = false;
+    for (id, key) in plaintext {
+        if Some(id) != live && !delete_refused {
+            match remote.delete(&key).await {
+                Ok(()) => continue,
+                Err(err) => {
+                    log::warn!("[{}] Failed to delete {key}: {err}", R::NAME);
+                    delete_refused = true;
+                }
+            }
+        }
+        left.push(key);
+    }
+    Ok(left)
+}
+
+/// Find `<uuid>-db.sql` / `<uuid>-skills.zip` in a PROPFIND or ListObjectsV2
+/// response. These names need no escaping in either, so no XML parser is needed.
+fn generation_objects(listing: &str) -> BTreeSet<(Uuid, &'static str)> {
+    let mut objects = BTreeSet::new();
+    for name in ARTIFACT_NAMES {
+        for (end, _) in listing.match_indices(&format!("-{name}")) {
+            let id = end
+                .checked_sub(uuid::fmt::Hyphenated::LENGTH)
+                .and_then(|start| listing.get(start..end))
+                .and_then(|id| Uuid::try_parse(id).ok());
+            objects.extend(id.map(|id| (id, name)));
+        }
+    }
+    objects
+}
+
+/// Read a response body until it ends or holds at least `len` bytes.
+pub(crate) async fn read_body_start(
+    resp: reqwest::Response,
+    len: usize,
+) -> Result<Vec<u8>, reqwest::Error> {
+    let mut bytes = Vec::new();
+    let mut stream = resp.bytes_stream();
+    while bytes.len() < len {
+        let Some(chunk) = stream.next().await else {
+            break;
+        };
+        bytes.extend_from_slice(&chunk?);
+    }
+    Ok(bytes)
 }
 
 /// Delete the objects of an upload whose manifest was not published.

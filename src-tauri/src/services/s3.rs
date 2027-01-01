@@ -12,7 +12,8 @@ use url::Url;
 use crate::error::AppError;
 use crate::proxy::http_client;
 use crate::services::sync_protocol::{
-    transfer_timeout, transport_failure_reason, PutCondition, PutError, TRANSFER_IDLE_TIMEOUT,
+    read_body_start, transfer_timeout, transport_failure_reason, PutCondition, PutError,
+    MAX_LISTING_BYTES, TRANSFER_IDLE_TIMEOUT,
 };
 use futures::StreamExt;
 
@@ -554,6 +555,98 @@ pub(crate) async fn delete_artifact(creds: &S3Credentials, key: &str) -> Result<
         return Ok(());
     }
     Err(s3_status_error("DELETE", resp.status(), &url_str))
+}
+
+/// List the objects directly under `prefix` (ListObjectsV2). Returns the XML of
+/// all pages.
+pub(crate) async fn list_objects(creds: &S3Credentials, prefix: &str) -> Result<String, AppError> {
+    let failed = |e| s3_transport_error("s3.list_failed", "列出对象", "list request", e);
+    let base = format!(
+        "{}?list-type=2&delimiter=%2F&prefix={}",
+        build_bucket_url(creds),
+        uri_encode(prefix.trim_start_matches('/'), true)
+    );
+    let mut url_str = base.clone();
+    let mut listing = String::new();
+    loop {
+        let url = Url::parse(&url_str).map_err(|e| AppError::Config(e.to_string()))?;
+        let mut headers = reqwest::header::HeaderMap::new();
+        sign_request(
+            "GET",
+            &url,
+            &mut headers,
+            &sha256_hex(b""),
+            creds,
+            chrono::Utc::now(),
+        );
+        let resp = http_client::get()
+            .get(url)
+            .headers(headers)
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+            .send()
+            .await
+            .map_err(failed)?;
+        if !resp.status().is_success() {
+            return Err(s3_status_error("LIST", resp.status(), &url_str));
+        }
+        let body = read_body_start(resp, MAX_LISTING_BYTES)
+            .await
+            .map_err(failed)?;
+        let page = String::from_utf8_lossy(&body);
+        listing.push_str(&page);
+        if listing.len() >= MAX_LISTING_BYTES {
+            return Err(response_too_large_error(&url_str, MAX_LISTING_BYTES));
+        }
+        if !page.contains("<IsTruncated>true</IsTruncated>") {
+            return Ok(listing);
+        }
+        let token = page
+            .split_once("<NextContinuationToken>")
+            .and_then(|(_, rest)| rest.split_once("</NextContinuationToken>"))
+            .map(|(token, _)| token.replace("&amp;", "&"))
+            .ok_or_else(|| AppError::Config("S3 listing is truncated without a token".into()))?;
+        url_str = format!("{base}&continuation-token={}", uri_encode(&token, true));
+    }
+}
+
+/// Read the first bytes of an object. Returns `None` on 404. A server that
+/// ignores `Range` sends the whole object; the rest is not read.
+pub(crate) async fn get_start(
+    creds: &S3Credentials,
+    key: &str,
+    len: usize,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let failed = |e| s3_transport_error("s3.get_failed", "GET 请求", "GET request", e);
+    let url_str = build_object_url(creds, key);
+    let url = Url::parse(&url_str).map_err(|e| AppError::Config(e.to_string()))?;
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        "range",
+        reqwest::header::HeaderValue::from_str(&format!("bytes=0-{}", len - 1))
+            .expect("a byte range is a valid header value"),
+    );
+    sign_request(
+        "GET",
+        &url,
+        &mut headers,
+        &sha256_hex(b""),
+        creds,
+        chrono::Utc::now(),
+    );
+    let resp = http_client::get()
+        .get(url)
+        .headers(headers)
+        .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .send()
+        .await
+        .map_err(failed)?;
+    if resp.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(s3_status_error("GET", resp.status(), &url_str));
+    }
+    read_body_start(resp, len).await.map(Some).map_err(failed)
 }
 
 /// Retrieve the ETag of an S3 object via HEAD. Returns `None` on 404.

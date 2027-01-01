@@ -940,7 +940,7 @@
       "presets": {
         "label": "服务商",
         "awsS3": "AWS S3",
-        "awsS3Hint": "使用 IAM Access Key，需要 s3:PutObject/GetObject/HeadObject 权限。Region 示例：us-east-1, ap-northeast-1",
+        "awsS3Hint": "使用 IAM Access Key，需要 s3:PutObject/GetObject/HeadObject/DeleteObject/ListBucket 权限。Region 示例：us-east-1, ap-northeast-1",
         "minio": "MinIO",
         "minioHint": "需要自定义 Endpoint，如 http://minio.local:9000。Region 可设为 us-east-1",
         "r2": "Cloudflare R2",

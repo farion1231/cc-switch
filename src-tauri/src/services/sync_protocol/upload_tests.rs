@@ -26,16 +26,58 @@ struct Store {
     /// Close the connection of the next manifest PUT without a response.
     drop_manifest: Option<Drop>,
     deny_delete: bool,
+    deny_list: bool,
+    /// Another device publishes this manifest just before the next listing.
+    manifest_before_list: Option<Bytes>,
 }
 
 impl Store {
-    /// Turn the remote manifest into what a client without generations wrote.
-    fn strip_generations(&mut self) {
-        let (_, bytes) = self
-            .files
+    fn manifest(&mut self) -> &mut Bytes {
+        self.files
             .iter_mut()
             .find(|(key, _)| key.ends_with(REMOTE_MANIFEST))
-            .unwrap();
+            .unwrap()
+            .1
+    }
+
+    /// PROPFIND, or ListObjectsV2 with two keys per page.
+    fn list(&mut self, uri: &Uri) -> (StatusCode, Bytes) {
+        if self.deny_list {
+            return (StatusCode::FORBIDDEN, Bytes::new());
+        }
+        if let Some(manifest) = self.manifest_before_list.take() {
+            *self.manifest() = manifest;
+        }
+        let url = reqwest::Url::parse(&format!("http://test{uri}")).unwrap();
+        let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+        let Some(prefix) = query.get("prefix") else {
+            let dir = self.files.keys().filter(|key| key.starts_with(uri.path()));
+            let xml: String = dir.map(|key| format!("<D:href>{key}</D:href>")).collect();
+            return (StatusCode::MULTI_STATUS, xml.into());
+        };
+        let prefix = format!("{}{prefix}", uri.path());
+        let start = query
+            .get("continuation-token")
+            .map_or(0, |token| token.trim_end_matches("+/=").parse().unwrap());
+        let keys: Vec<_> = self
+            .files
+            .keys()
+            .filter(|key| key.starts_with(&prefix))
+            .collect();
+        let end = keys.len().min(start + 2);
+        let mut xml: String = keys[start..end]
+            .iter()
+            .map(|key| format!("<Key>{key}</Key>"))
+            .collect();
+        if end < keys.len() {
+            xml += &format!("<IsTruncated>true</IsTruncated><NextContinuationToken>{end}+/=</NextContinuationToken>");
+        }
+        (StatusCode::OK, xml.into())
+    }
+
+    /// Turn the remote manifest into what a client without generations wrote.
+    fn strip_generations(&mut self) {
+        let bytes = self.manifest();
         let mut manifest: Value = serde_json::from_slice(bytes).unwrap();
         let fields = manifest.as_object_mut().unwrap();
         fields.remove("generation");
@@ -119,6 +161,10 @@ impl Device {
             async move {
                 let key = uri.path().to_string();
                 let mut store = shared.lock().unwrap();
+                if method.as_str() == "PROPFIND" || uri.query().is_some() {
+                    let (status, bytes) = store.list(&uri);
+                    return (status, [("etag", etag(&bytes))], bytes);
+                }
                 let dropped = (method == Method::PUT && key.ends_with(REMOTE_MANIFEST))
                     .then(|| store.drop_manifest.take())
                     .flatten();
@@ -153,6 +199,23 @@ impl Device {
                 access_key_id: "test".into(),
                 secret_access_key: "test".into(),
                 ..Default::default()
+            },
+        }
+    }
+
+    /// A second device on the same remote, without any record of its own.
+    fn peer(&self) -> Self {
+        Self {
+            s3: self.s3,
+            db: crate::Database::init().unwrap(),
+            store: self.store.clone(),
+            dav: WebDavSyncSettings {
+                status: Default::default(),
+                ..self.dav.clone()
+            },
+            bucket: S3SyncSettings {
+                status: Default::default(),
+                ..self.bucket.clone()
             },
         }
     }
@@ -329,6 +392,72 @@ async fn plaintext_that_cannot_be_deleted_is_reported_until_it_is_gone() {
         assert!(result.get("warning").is_none(), "{result}");
         assert!(device.store().plaintext().is_empty());
         assert_eq!(device.store().files.len(), TWO_GENERATIONS);
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn plaintext_of_another_device_is_removed_or_reported() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut a = Device::new(s3).await;
+        a.upload().await.unwrap();
+        a.upload().await.unwrap();
+        // Uploaded by an older version, so B cannot learn A's generations.
+        a.store().strip_generations();
+        let mut b = a.peer();
+        b.encrypt();
+
+        b.store().deny_list = true;
+        let result = b.upload().await.unwrap();
+        assert!(result["warning"].as_str().unwrap().contains("ListBucket"));
+        assert_eq!(b.store().plaintext().len(), 4);
+
+        b.store().deny_list = false;
+        b.store().deny_delete = true;
+        let result = b.upload().await.unwrap();
+        let warning = result["warning"].as_str().unwrap();
+        for name in b.store().plaintext() {
+            assert!(warning.contains(name), "{name}: {warning}");
+        }
+
+        b.store().deny_delete = false;
+        let result = b.upload().await.unwrap();
+        assert!(result.get("warning").is_none(), "{result}");
+        assert!(b.store().plaintext().is_empty());
+        b.download().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial]
+async fn cleanup_keeps_objects_another_device_is_using() {
+    let _home = crate::test_support::TestHome::new();
+    for s3 in [false, true] {
+        let mut a = Device::new(s3).await;
+        a.upload().await.unwrap();
+        let published = a.store().manifest().clone();
+        a.store().strip_generations();
+
+        // An encrypted upload whose manifest is not published yet.
+        let pending = {
+            let mut store = a.store();
+            let key = store.files.keys().find(|key| key.ends_with("-db.sql"));
+            let dir = key.unwrap().rsplit_once('/').unwrap().0;
+            let pending = format!("{dir}/{}-db.sql", uuid::Uuid::new_v4());
+            let bytes = sync_crypto::encrypt(b"db", "secret key").unwrap();
+            store.files.insert(pending.clone(), bytes.into());
+            pending
+        };
+
+        // A's plaintext snapshot becomes the live one again during B's cleanup.
+        let mut b = a.peer();
+        b.encrypt();
+        b.store().manifest_before_list = Some(published);
+        let result = b.upload().await.unwrap();
+        assert!(result["warning"].as_str().unwrap().contains("-db.sql"));
+        assert!(b.store().files.contains_key(&pending));
+        a.download().await.unwrap();
     }
 }
 

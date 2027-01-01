@@ -940,7 +940,7 @@
       "presets": {
         "label": "Sağlayıcı",
         "awsS3": "AWS S3",
-        "awsS3Hint": "IAM Erişim Anahtarını s3:PutObject/GetObject/HeadObject izinleriyle kullanın. Bölge: us-east-1, ap-northeast-1 vb.",
+        "awsS3Hint": "IAM Erişim Anahtarını s3:PutObject/GetObject/HeadObject/DeleteObject/ListBucket izinleriyle kullanın. Bölge: us-east-1, ap-northeast-1 vb.",
         "minio": "MinIO",
         "minioHint": "Özel uç nokta gerekli, ör. http://minio.local:9000. Bölgesi 'us-east-1' olabilir.",
         "r2": "Cloudflare R2",
