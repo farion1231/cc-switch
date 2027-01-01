@@ -41,8 +41,14 @@ struct ModelsResponse {
 
 impl ModelsResponse {
     fn parse(body: &str, known_secrets: &[String]) -> Result<Self, String> {
-        let resp: Self =
-            serde_json::from_str(body).map_err(|e| format!("Failed to parse response: {e}"))?;
+        // serde 的类型错误可能原样带出服务端回显的凭据，只报告出错位置。
+        let resp: Self = serde_json::from_str(body).map_err(|e| {
+            format!(
+                "Failed to parse response: line {}, column {}",
+                e.line(),
+                e.column()
+            )
+        })?;
         // 有的供应商鉴权失败仍回 HTTP 200。显式空列表和附带提示的列表仍然有效。
         if resp.data.is_some() || resp.models.is_some() {
             return Ok(resp);
@@ -227,9 +233,20 @@ pub async fn fetch_models(
     let headers =
         build_model_fetch_headers(api_key, api_format, user_agent.as_ref(), request_headers)?;
     let mut last_err: Option<String> = None;
-    let mut known_secrets = vec![api_key.to_string()];
+    let mut known_secrets = vec![api_key.trim().to_owned()];
     if let Some(request_headers) = request_headers {
-        known_secrets.extend(request_headers.values().cloned());
+        for (name, value) in request_headers {
+            let value = value.trim();
+            known_secrets.push(value.to_owned());
+            // Pi / OpenCode 支持只用请求头鉴权，上游报错常省去 Bearer、Token 等前缀。
+            if name.trim().eq_ignore_ascii_case(AUTHORIZATION.as_str()) {
+                if let Some((_, token)) = value.split_once(char::is_whitespace) {
+                    known_secrets.push(token.trim().to_owned());
+                }
+            }
+        }
+        // 短密钥若包含在长凭据中，先替换短密钥会暴露长凭据的剩余部分。
+        known_secrets.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
     }
 
     for url in &candidates {
@@ -250,7 +267,7 @@ pub async fn fetch_models(
         let response = match request.send().await {
             Ok(r) => r,
             Err(e) => {
-                return Err(format!("Request failed: {e}"));
+                return Err(format!("Request failed: {}", e.without_url()));
             }
         };
 
@@ -817,6 +834,9 @@ mod tests {
                 format!("Model fetch failed: {reason}")
             );
         }
+        let malformed = ModelsResponse::parse(r#"{"data":"tenant-secret"}"#, &secrets).unwrap_err();
+        assert!(malformed.starts_with("Failed to parse response:"));
+        assert!(!malformed.contains("tenant-secret"));
         let long = "错".repeat(ERROR_BODY_MAX_CHARS);
         let body = serde_json::json!({"msg": format!("{long}尾")}).to_string();
         assert_eq!(
@@ -834,6 +854,62 @@ mod tests {
         ] {
             ModelsResponse::parse(body, &[]).unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn model_fetch_redacts_bare_tokens_echoed_from_custom_authorization() {
+        use axum::{routing::get, Json, Router};
+        let app = Router::new()
+            .route(
+                "/models",
+                get(|| async {
+                    Json(serde_json::json!({"error":{"message":"invalid tenant-secret"}}))
+                }),
+            )
+            .route(
+                "/denied",
+                get(|| async { (StatusCode::UNAUTHORIZED, "invalid xy") }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        for (path, key, authorization, expected) in [
+            (
+                "models",
+                "",
+                "bEaReR   tenant-secret",
+                "Model fetch failed: invalid [REDACTED]",
+            ),
+            (
+                "models",
+                "secret",
+                "Bearer tenant-secret",
+                "Model fetch failed: invalid [REDACTED]",
+            ),
+            (
+                "denied",
+                "",
+                "Token xy",
+                "HTTP 401 Unauthorized: invalid [REDACTED]",
+            ),
+        ] {
+            let headers = BTreeMap::from([("aUtHoRiZaTiOn".into(), authorization.into())]);
+            let url = format!("{base}/{path}");
+            let result = fetch_models(
+                &base,
+                key,
+                false,
+                Some(&url),
+                None,
+                None,
+                Some(&headers),
+                false,
+                None,
+            )
+            .await;
+            assert_eq!(result.unwrap_err(), expected);
+        }
+        server.abort();
     }
 
     #[test]
