@@ -101,6 +101,29 @@ export const piThinkingProfiles = {
       max: "max",
     },
   },
+  // Claude 的五档写全：Kimi Code、Qoder 由这张表得出可选档位，只写 xhigh / max
+  // 会让它们默认用 xhigh，而且选不到低档
+  claudeFiveLevels: {
+    map: {
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    },
+  },
+  claudeFiveLevelsAlwaysOn: {
+    map: {
+      off: null,
+      minimal: null,
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    },
+  },
   maxOnly: {
     map: {
       max: "max",
@@ -243,6 +266,20 @@ export const piThinkingBindings: readonly PiThinkingBinding[] = [
     catalogKey: "anthropic/claude-opus-5.5",
     api: "anthropic-messages",
     profileId: "offUnsupportedXhighAndMax",
+    modelCompat: { forceAdaptiveThinking: true },
+  },
+  // 2026-12-31 按 Anthropic 文档和 Pi 1.12.0 自带数据核对：两个都要用自适应思考，
+  // Sonnet 5.5 关不掉思考，Haiku 5.5 可以关。
+  {
+    catalogKey: "anthropic/claude-sonnet-5.5",
+    api: "anthropic-messages",
+    profileId: "claudeFiveLevelsAlwaysOn",
+    modelCompat: { forceAdaptiveThinking: true },
+  },
+  {
+    catalogKey: "anthropic/claude-haiku-5.5",
+    api: "anthropic-messages",
+    profileId: "claudeFiveLevels",
     modelCompat: { forceAdaptiveThinking: true },
   },
   {
