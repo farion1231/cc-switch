@@ -38,6 +38,8 @@ pub(crate) fn provider_exists_in_live_config(
         }
         AppType::Mcode => crate::mcode_config::get_providers()
             .map(|providers| providers.contains_key(provider_id)),
+        AppType::CommandCode => crate::commandcode_config::get_providers()
+            .map(|providers| providers.contains_key(provider_id)),
         AppType::Omp => Ok(crate::omp_config::get_providers()?.contains_key(provider_id)),
         AppType::StepCode => crate::stepcode_config::provider_exists(provider_id),
         AppType::Codebuddy => crate::codebuddy_config::provider_key_exists(provider_id),
@@ -71,6 +73,7 @@ pub(crate) fn remove_provider_from_live(
         AppType::OpenClaw => remove_openclaw_provider_from_live(provider_id),
         AppType::Hermes => remove_hermes_provider_from_live(provider_id),
         AppType::Mcode => crate::mcode_config::remove_provider(provider_id),
+        AppType::CommandCode => crate::commandcode_config::remove_provider(provider_id),
         AppType::Codebuddy => crate::codebuddy_config::remove_provider(provider_id),
         AppType::WorkBuddy => crate::workbuddy_config::remove_provider(provider_id),
         AppType::ZCode => crate::zcode_config::remove_provider(provider_id),
@@ -368,6 +371,7 @@ fn settings_contain_common_config(app_type: &AppType, settings: &Value, snippet:
         | AppType::ZCode
         | AppType::Qoder
         | AppType::StepCode
+        | AppType::CommandCode
         | AppType::ClaudeDesktop => false,
     }
 }
@@ -454,7 +458,8 @@ pub(crate) fn remove_common_config_from_settings(
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
-        | AppType::StepCode => Ok(settings.clone()),
+        | AppType::StepCode
+        | AppType::CommandCode => Ok(settings.clone()),
     }
 }
 
@@ -798,6 +803,9 @@ pub(crate) fn write_live_snapshot(app_type: &AppType, provider: &Provider) -> Re
         AppType::Mcode => {
             crate::mcode_config::set_provider(&provider.id, provider.settings_config.clone())?
         }
+        AppType::CommandCode => {
+            crate::commandcode_config::set_provider(&provider.id, provider.settings_config.clone())?
+        }
         AppType::ZCode => {
             use crate::provider::ZCodeProviderConfig;
             match serde_json::from_value::<ZCodeProviderConfig>(provider.settings_config.clone()) {
@@ -1094,6 +1102,7 @@ pub fn sync_current_to_live(state: &AppState) -> Result<(), AppError> {
                 | AppType::Copilot
                 | AppType::Qoder
                 | AppType::StepCode
+                | AppType::CommandCode
         ) {
             continue;
         }
@@ -1250,6 +1259,7 @@ pub fn read_live_settings(app_type: AppType) -> Result<Value, AppError> {
             Ok(config)
         }
         AppType::Mcode => Ok(json!(crate::mcode_config::get_providers()?)),
+        AppType::CommandCode => Ok(json!(crate::commandcode_config::get_providers()?)),
         AppType::ZCode => Ok(json!(crate::zcode_config::get_providers()?)),
         AppType::Qoder => Ok(json!(crate::qoder_models::providers(
             crate::qoder_config::current_edition()
@@ -1416,7 +1426,8 @@ pub fn import_default_config(state: &AppState, app_type: AppType) -> Result<bool
         | AppType::Codebuddy
         | AppType::ZCode
         | AppType::Qoder
-        | AppType::StepCode => {
+        | AppType::StepCode
+        | AppType::CommandCode => {
             unreachable!("additive mode apps and Qoder are handled by early return")
         }
     };

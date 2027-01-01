@@ -98,6 +98,7 @@ export const OFFICIAL_INSTALL_PAGES: Record<
     china: "https://code.minimax.cn/about",
     global: "https://code.minimax.io/about",
   },
+  commandcode: "https://commandcode.ai/",
   kimi: "https://www.kimi.com/products/download",
   dsh: "https://www.deepseek.com/en/harness/",
   agy: "https://antigravity.google/download#antigravity-cli",
@@ -337,6 +338,9 @@ const channels: Record<InstallApp, PlatformChannels> = {
   mcode: {
     all: [packageChannel("mcode", "npm", "npm")],
     windows: [packageChannel("mcode", "powershell", "PowerShell")],
+  },
+  commandcode: {
+    all: [packageChannel("commandcode", "npm", "npm")],
   },
   kimi: {
     all: [

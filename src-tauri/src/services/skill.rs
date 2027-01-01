@@ -809,7 +809,8 @@ impl SkillService {
             | AppType::Copilot
             | AppType::WorkBuddy
             | AppType::Codebuddy
-            | AppType::Qoder => {}
+            | AppType::Qoder
+            | AppType::CommandCode => {}
             AppType::ZCode => {}
             AppType::Pi => {
                 return Ok(crate::pi_config::get_pi_agent_dir()?.join("skills"));
@@ -832,6 +833,7 @@ impl SkillService {
 
         Ok(match app {
             AppType::Mcode => crate::mcode_config::data_dir().join("skills"),
+            AppType::CommandCode => crate::commandcode_config::data_dir().join("skills"),
             AppType::Dsh => crate::dsh_config::data_dir().join("skills"),
             AppType::Kimi => crate::kimi_config::data_dir().join("skills"),
             AppType::Copilot => crate::copilot_config::skills_dir(),
@@ -1323,6 +1325,7 @@ impl SkillService {
                                 | AppType::Copilot
                                 | AppType::Qoder
                                 | AppType::StepCode
+                                | AppType::CommandCode
                         ) {
                             continue;
                         }

@@ -282,7 +282,7 @@ impl PromptService {
         // Pi derives activation from its native AGENTS.md; its persisted prompt
         // rows are intentionally disabled and must not drive generic projection.
         // 停用的应用（`crate::scope`）不写提示词文件，重新启用时走 `resume_for_app`。
-        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi | AppType::CommandCode)
             || !Feature::Prompts.enabled_for(&app)
         {
             return Ok(());
@@ -308,7 +308,7 @@ impl PromptService {
         app: AppType,
     ) -> Result<(), AppError> {
         // 功能关着或应用停用着，连备份要读的目标文件也不碰
-        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi | AppType::CommandCode)
             || !Feature::Prompts.enabled_for(&app)
         {
             return Ok(());
@@ -353,7 +353,7 @@ impl PromptService {
     /// 应用重新启用时调。文件还在就以它为准：停用期间手改的内容读回启用的那条，不拿库里的
     /// 旧内容盖它（和重新打开提示词功能一致）；文件不在才按库里启用的那条写一份。
     pub fn resume_for_app(state: &AppState, app: AppType) -> Result<(), AppError> {
-        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
+        if matches!(app, AppType::ClaudeDesktop | AppType::Pi | AppType::CommandCode)
             || !Feature::Prompts.enabled_for(&app)
         {
             return Ok(());

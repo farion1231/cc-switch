@@ -1147,6 +1147,7 @@
     "browsePlaceholderKimi": "例: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "例: /home/<your-username>/.omp/agent",
     "browsePlaceholderStepcode": "例: /home/<your-username>/.stepcode",
+    "browsePlaceholderCommandcode": "例: /home/<your-username>/.commandcode",
     "browsePlaceholderDsh": "例: /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "例: /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "例: /home/<your-username>/.copilot",
@@ -1454,6 +1455,13 @@
     "edition": "WorkBuddy エディション",
     "globalEdition": "国際版",
     "chinaEdition": "中国版"
+  },
+  "commandcode": {
+    "empty": {
+      "title": "プロバイダーはまだありません",
+      "description": "Command Code アカウントのログイン（auth.json）は Command Code 自身が管理するため、インポートは不要です。providers.json に既にあるカスタムプロバイダーはここに自動で表示されます。右上の + から、プリセットまたはカスタムプロバイダーを追加できます。"
+    },
+    "providerKeyHint": "providers.json 内の一意な識別子。小文字の英数字、ハイフン、アンダースコア、ドットが使えます。組み込み id（anthropic、codex、github-copilot）は使用できません。"
   },
   "pi": {
     "empty": {

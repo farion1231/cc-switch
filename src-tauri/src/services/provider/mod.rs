@@ -252,6 +252,7 @@ fn uses_native_lock(app_type: &AppType) -> bool {
             | AppType::WorkBuddy
             | AppType::Codebuddy
             | AppType::Agy
+            | AppType::CommandCode
     )
 }
 
@@ -6253,12 +6254,17 @@ impl ProviderService {
         }
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy
+            AppType::Mcode
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Codebuddy
+                | AppType::CommandCode
         ) {
             let native = match app_type {
                 AppType::Dsh => crate::dsh_config::get_providers()?,
                 AppType::Kimi => crate::kimi_config::get_providers()?,
                 AppType::Codebuddy => crate::codebuddy_config::get_providers()?,
+                AppType::CommandCode => crate::commandcode_config::get_providers()?,
                 _ => crate::mcode_config::get_providers()?,
             };
             let mut saved = match state.db.get_all_providers(&app_type) {
@@ -6500,6 +6506,12 @@ impl ProviderService {
                 (AppType::Codebuddy, false) => {
                     crate::codebuddy_config::set_provider(&provider.id, config)
                 }
+                (AppType::CommandCode, true) => {
+                    crate::commandcode_config::add_provider(&provider.id, config)
+                }
+                (AppType::CommandCode, false) => {
+                    crate::commandcode_config::set_provider(&provider.id, config)
+                }
                 (_, true) => crate::mcode_config::add_provider(&provider.id, config),
                 (_, false) => crate::mcode_config::set_provider(&provider.id, config),
             };
@@ -6617,7 +6629,12 @@ impl ProviderService {
 
         if matches!(
             app_type,
-            AppType::Mcode | AppType::Kimi | AppType::Dsh | AppType::Codebuddy | AppType::Copilot
+            AppType::Mcode
+                | AppType::Kimi
+                | AppType::Dsh
+                | AppType::Codebuddy
+                | AppType::CommandCode
+                | AppType::Copilot
         ) {
             // The key is user-chosen, and saving would overwrite an existing row or live node.
             // The per-app lock also serializes native list refreshes and other mutations;
@@ -6631,6 +6648,9 @@ impl ProviderService {
                     AppType::Kimi => crate::kimi_config::provider_key_exists(&provider.id)?,
                     AppType::Codebuddy => {
                         crate::codebuddy_config::provider_key_exists(&provider.id)?
+                    }
+                    AppType::CommandCode => {
+                        crate::commandcode_config::provider_key_exists(&provider.id)?
                     }
                     AppType::Copilot => crate::copilot_config::provider_key_exists(&provider.id)?,
                     _ => crate::mcode_config::provider_key_exists(&provider.id)?,
@@ -7507,6 +7527,7 @@ impl ProviderService {
                     | AppType::Kimi
                     | AppType::Dsh
                     | AppType::Codebuddy
+                    | AppType::CommandCode
                     | AppType::Copilot
             ) {
                 return Self::save_native_provider(
@@ -8764,7 +8785,8 @@ impl ProviderService {
             | AppType::Omp
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => Ok(String::new()),
+            | AppType::Codebuddy
+            | AppType::CommandCode => Ok(String::new()),
             AppType::ZCode | AppType::Qoder | AppType::StepCode => Ok(String::new()),
         }
     }
@@ -8791,7 +8813,8 @@ impl ProviderService {
             | AppType::Omp
             | AppType::Copilot
             | AppType::WorkBuddy
-            | AppType::Codebuddy => Ok(String::new()),
+            | AppType::Codebuddy
+            | AppType::CommandCode => Ok(String::new()),
             AppType::ZCode | AppType::Qoder | AppType::StepCode => Ok(String::new()),
         }
     }
@@ -9583,6 +9606,10 @@ impl ProviderService {
             AppType::Mcode => {
                 crate::mcode_config::validate_provider(&provider.id, &provider.settings_config)?
             }
+            AppType::CommandCode => crate::commandcode_config::validate_provider(
+                &provider.id,
+                &provider.settings_config,
+            )?,
             // 官方登录卡只存账号绑定，没有模型配置
             AppType::WorkBuddy if crate::workbuddy_config::is_official_provider(provider) => {
                 if !provider.settings_config.is_object() {

@@ -85,6 +85,7 @@ describe("useDirectorySettings", () => {
       if (app === "zcode") return "/remote/zcode";
       if (app === "qoder") return "/remote/qoder";
       if (app === "stepcode") return "/remote/stepcode";
+      if (app === "commandcode") return "/remote/commandcode";
       return "/remote/hermes";
     });
     selectConfigDirectoryMock.mockReset();
@@ -122,6 +123,7 @@ describe("useDirectorySettings", () => {
       zcode: "/remote/zcode",
       qoder: "/remote/qoder",
       stepcode: "/remote/stepcode",
+      commandcode: "/remote/commandcode",
     });
   });
 
@@ -146,6 +148,7 @@ describe("useDirectorySettings", () => {
     ["zcode", "zcodeConfigDir"],
     ["qoder", "qoderCnConfigDir"],
     ["stepcode", "stepcodeConfigDir"],
+    ["commandcode", "commandcodeConfigDir"],
   ] as const)(
     "syncs the %s display when form drafts are discarded",
     async (app, field) => {
@@ -407,6 +410,7 @@ describe("useDirectorySettings", () => {
     ["zcode", "zcodeConfigDir", "/home/mock/.zcode"],
     ["qoder", "qoderCnConfigDir", "/home/mock/.qoder-cn"],
     ["stepcode", "stepcodeConfigDir", "/home/mock/.stepcode"],
+    ["commandcode", "commandcodeConfigDir", "/home/mock/.commandcode"],
   ] as const)(
     "resets the %s directory to its default under home",
     async (app, field, expected) => {

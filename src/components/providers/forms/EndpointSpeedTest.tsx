@@ -20,6 +20,7 @@ const ENDPOINT_TIMEOUT_SECS: Record<AppId, number> = {
   hermes: 8,
   pi: 8,
   mcode: 8,
+  commandcode: 8,
   kimi: 8,
   dsh: 8,
   qoder: 8,

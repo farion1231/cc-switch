@@ -285,6 +285,11 @@ impl Provider {
                     .unwrap_or_default();
                 (base_url, api_key)
             }
+            // Command Code (providers.json) keeps baseURL and apiKey at the top level.
+            AppType::CommandCode => (
+                str_at(settings.get("baseURL")),
+                str_at(settings.get("apiKey")),
+            ),
             // Hermes (config.yaml) flattens credentials at the top level, snake_case.
             // Copilot CLI 自带模型卡：provider 节点（旧版环境变量形状兜底）。
             AppType::Copilot => {

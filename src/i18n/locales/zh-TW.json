@@ -1147,6 +1147,7 @@
     "browsePlaceholderKimi": "例如：/home/<您的帳號>/.kimi-code",
     "browsePlaceholderOmp": "例如：/home/<您的帳號>/.omp/agent",
     "browsePlaceholderStepcode": "例如：/home/<您的帳號>/.stepcode",
+    "browsePlaceholderCommandcode": "例如：/home/<您的帳號>/.commandcode",
     "browsePlaceholderDsh": "例如：/home/<您的帳號>/.dsh",
     "browsePlaceholderAgy": "例如：/home/<您的帳號>/.gemini",
     "browsePlaceholderCopilot": "例如：/home/<您的帳號>/.copilot",
@@ -1454,6 +1455,13 @@
     "edition": "WorkBuddy 版本",
     "globalEdition": "國際版",
     "chinaEdition": "國內版"
+  },
+  "commandcode": {
+    "empty": {
+      "title": "尚未新增供應商",
+      "description": "Command Code 官方帳號登入（auth.json）由 Command Code 自行管理，無需匯入；providers.json 中已有的自訂供應商會自動顯示在這裡。點擊右上角的 +，從預設或自訂設定新增供應商。"
+    },
+    "providerKeyHint": "providers.json 中的唯一識別碼，允許小寫字母、數字、連字號、底線與點，且不能使用內建 id（anthropic、codex、github-copilot）"
   },
   "pi": {
     "empty": {

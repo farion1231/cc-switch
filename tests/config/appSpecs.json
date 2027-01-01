@@ -178,5 +178,14 @@
     "stack": false,
     "desktopApp": false,
     "restartToApply": false
+  },
+  {
+    "id": "commandcode",
+    "additive": true,
+    "localProxy": false,
+    "routeMode": false,
+    "stack": false,
+    "desktopApp": false,
+    "restartToApply": false
   }
 ]

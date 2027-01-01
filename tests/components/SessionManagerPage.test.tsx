@@ -701,6 +701,7 @@ describe("SessionManagerPage", () => {
         zcode: false,
         qoder: false,
         stepcode: false,
+        commandcode: false,
       },
     });
     renderPage("codex");

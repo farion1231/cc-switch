@@ -99,6 +99,8 @@ pub struct VisibleApps {
     pub qoder: bool,
     #[serde(default = "default_true")]
     pub stepcode: bool,
+    #[serde(default = "default_true")]
+    pub commandcode: bool,
 }
 
 impl Default for VisibleApps {
@@ -124,6 +126,7 @@ impl Default for VisibleApps {
             zcode: true,
             qoder: true,
             stepcode: true,
+            commandcode: true,
         }
     }
 }
@@ -152,6 +155,7 @@ impl VisibleApps {
             AppType::ZCode => self.zcode,
             AppType::Qoder => self.qoder,
             AppType::StepCode => self.stepcode,
+            AppType::CommandCode => self.commandcode,
         }
     }
 }
@@ -759,6 +763,9 @@ pub struct AppSettings {
     pub omp_config_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stepcode_config_dir: Option<String>,
+    /// 覆盖 Command Code 数据目录（相当于 `~/.commandcode`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commandcode_config_dir: Option<String>,
     /// DeepSeek Harness 主目录（相当于 `DSH_HOME`，优先于环境变量）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dsh_config_dir: Option<String>,
@@ -959,6 +966,7 @@ impl Default for AppSettings {
             kimi_config_dir: None,
             omp_config_dir: None,
             stepcode_config_dir: None,
+            commandcode_config_dir: None,
             dsh_config_dir: None,
             agy_config_dir: None,
             copilot_config_dir: None,
@@ -1151,6 +1159,7 @@ impl AppSettings {
             &mut self.kimi_config_dir,
             &mut self.omp_config_dir,
             &mut self.stepcode_config_dir,
+            &mut self.commandcode_config_dir,
             &mut self.dsh_config_dir,
             &mut self.agy_config_dir,
             &mut self.copilot_config_dir,
@@ -1837,6 +1846,7 @@ pub fn get_override_dir(app: &AppType) -> Option<PathBuf> {
             QoderEdition::Cn => &settings.qoder_cn_config_dir,
         },
         AppType::StepCode => &settings.stepcode_config_dir,
+        AppType::CommandCode => &settings.commandcode_config_dir,
     };
     dir.as_deref().map(resolve_override_path)
 }
@@ -1939,7 +1949,8 @@ pub fn get_current_provider(app_type: &AppType) -> Option<String> {
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder
-        | AppType::StepCode => None,
+        | AppType::StepCode
+        | AppType::CommandCode => None,
     }
 }
 
@@ -1969,7 +1980,8 @@ pub fn set_current_provider(app_type: &AppType, id: Option<&str>) -> Result<(), 
         | AppType::WorkBuddy
         | AppType::Codebuddy
         | AppType::Qoder
-        | AppType::StepCode => {}
+        | AppType::StepCode
+        | AppType::CommandCode => {}
     })
 }
 

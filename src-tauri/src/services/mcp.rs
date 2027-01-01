@@ -160,7 +160,9 @@ impl McpService {
             AppType::Codebuddy => return mcp::codebuddy::discover_ids(),
             AppType::Qoder => return mcp::qoder::discover_ids(),
             AppType::StepCode => return mcp::stepcode::discover_ids(),
-            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(Vec::new()),
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::CommandCode => {
+                return Ok(Vec::new())
+            }
         };
         // 这几个读取器只填内存里的临时结构，不碰原生文件和数据库
         let mut config = MultiAppConfig::default();
@@ -644,6 +646,9 @@ impl McpService {
             AppType::StepCode => {
                 mcp::stepcode::sync_if_initialized(&server.id, Some(&server.server))?
             }
+            AppType::CommandCode => {
+                log::debug!("Command Code providers do not use CC Switch MCP sync, skipping");
+            }
         }
         Ok(())
     }
@@ -699,6 +704,9 @@ impl McpService {
             AppType::ZCode => mcp::remove_server_from_zcode(id)?,
             AppType::Qoder => mcp::qoder::sync(id, None)?,
             AppType::StepCode => mcp::remove_server_from_stepcode(id)?,
+            AppType::CommandCode => {
+                log::debug!("Command Code providers do not use CC Switch MCP sync, skipping");
+            }
         }
         Ok(())
     }
@@ -763,7 +771,12 @@ impl McpService {
     pub fn live_sync_apps() -> Vec<AppType> {
         Feature::Mcp
             .apps()
-            .filter(|app| !matches!(app, AppType::OpenClaw | AppType::ClaudeDesktop))
+            .filter(|app| {
+                !matches!(
+                    app,
+                    AppType::OpenClaw | AppType::ClaudeDesktop | AppType::CommandCode
+                )
+            })
             .collect()
     }
 
@@ -922,7 +935,7 @@ impl McpService {
             AppType::Codebuddy => return mcp::codebuddy::import(state, selection),
             AppType::Qoder => return mcp::qoder::import(state, selection),
             AppType::StepCode => return mcp::stepcode::import(state, selection),
-            AppType::ClaudeDesktop | AppType::OpenClaw => return Ok(0),
+            AppType::ClaudeDesktop | AppType::OpenClaw | AppType::CommandCode => return Ok(0),
         };
 
         let mut temp_config = MultiAppConfig::default();

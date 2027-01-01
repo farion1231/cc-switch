@@ -1147,6 +1147,7 @@
     "browsePlaceholderKimi": "ex.: /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "ex.: /home/<your-username>/.omp/agent",
     "browsePlaceholderStepcode": "ex.: /home/<your-username>/.stepcode",
+    "browsePlaceholderCommandcode": "ex.: /home/<your-username>/.commandcode",
     "browsePlaceholderDsh": "ex.: /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "ex: /home/<seu-usuario>/.gemini",
     "browsePlaceholderCopilot": "ex.: /home/<your-username>/.copilot",
@@ -1454,6 +1455,13 @@
     "edition": "Edição do WorkBuddy",
     "globalEdition": "Global",
     "chinaEdition": "China"
+  },
+  "commandcode": {
+    "empty": {
+      "title": "Nenhum provedor ainda",
+      "description": "O login da conta Command Code (auth.json) é gerenciado pelo próprio Command Code, então não há nada para importar. Provedores personalizados que já estão em providers.json aparecem aqui automaticamente. Use o botão + no canto superior direito para adicionar uma predefinição ou um provedor personalizado."
+    },
+    "providerKeyHint": "Identificador exclusivo em providers.json. Use letras minúsculas, números, hífens, sublinhados e pontos; ids internos (anthropic, codex, github-copilot) são reservados."
   },
   "pi": {
     "empty": {

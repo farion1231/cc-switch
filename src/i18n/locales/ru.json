@@ -1147,6 +1147,7 @@
     "browsePlaceholderKimi": "например, /home/<your-username>/.kimi-code",
     "browsePlaceholderOmp": "например, /home/<your-username>/.omp/agent",
     "browsePlaceholderStepcode": "например, /home/<your-username>/.stepcode",
+    "browsePlaceholderCommandcode": "например, /home/<your-username>/.commandcode",
     "browsePlaceholderDsh": "например, /home/<your-username>/.dsh",
     "browsePlaceholderAgy": "например, /home/<your-username>/.gemini",
     "browsePlaceholderCopilot": "например, /home/<your-username>/.copilot",
@@ -1454,6 +1455,13 @@
     "edition": "Редакция WorkBuddy",
     "globalEdition": "Международная",
     "chinaEdition": "Китай"
+  },
+  "commandcode": {
+    "empty": {
+      "title": "Провайдеров пока нет",
+      "description": "Вход в аккаунт Command Code (auth.json) управляется самим Command Code, поэтому импортировать нечего. Пользовательские провайдеры, уже указанные в providers.json, появятся здесь автоматически. Нажмите + в правом верхнем углу, чтобы добавить провайдера из шаблона или вручную."
+    },
+    "providerKeyHint": "Уникальный идентификатор в providers.json. Допустимы строчные буквы, цифры, дефисы, подчёркивания и точки; встроенные id (anthropic, codex, github-copilot) зарезервированы."
   },
   "pi": {
     "empty": {

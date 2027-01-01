@@ -25,6 +25,7 @@ export const APP_DISPLAY_NAME: Record<AppId, string> = {
   codebuddy: "WorkBuddy Code",
   zcode: "ZCode",
   stepcode: "Step Code",
+  commandcode: "Command Code",
 };
 
 const APP_ICON_NAME: Record<AppId, string> = {
@@ -48,6 +49,7 @@ const APP_ICON_NAME: Record<AppId, string> = {
   codebuddy: "codebuddy",
   zcode: "zcode",
   stepcode: "stepfun",
+  commandcode: "commandcode",
 };
 
 export type AppGlyphBadge = "terminal" | "desktop";
