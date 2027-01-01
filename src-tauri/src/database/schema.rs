@@ -262,6 +262,7 @@ impl Database {
             request_id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, app_type TEXT NOT NULL, model TEXT NOT NULL,
             request_model TEXT,
             pricing_model TEXT,
+            model_inferred INTEGER NOT NULL DEFAULT 0,
             reasoning_effort TEXT,
             pricing_tier TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
@@ -396,6 +397,7 @@ impl Database {
                 last_byte_offset INTEGER,
                 last_tail_fingerprint INTEGER,
                 parser_state TEXT,
+                model_hints TEXT,
                 reasoning_effort_synced INTEGER NOT NULL DEFAULT 0
             )",
             [],
@@ -404,6 +406,15 @@ impl Database {
 
         // 修复跑过未发布开发版 v24 的库：parser_state 随 v24 定稿，不单独 bump 版本
         Self::add_column_if_missing(conn, "session_log_sync", "parser_state", "TEXT")?;
+        // Claude 的会话模型线索与游标一同保存；旧游标没有完整线索，保持 NULL。
+        Self::add_column_if_missing(conn, "session_log_sync", "model_hints", "TEXT")?;
+        // 推断出的模型只用于展示和计价。晚到的路由记录仍需按 unknown 去重。
+        Self::add_column_if_missing(
+            conn,
+            "proxy_request_logs",
+            "model_inferred",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
 
         // 思考强度的两列不 bump 版本：每次打开库时幂等补列，已发布的库也走这里。
         // 新增列都可空或有默认值，旧版应用打开补过列的库不受影响。
@@ -5774,12 +5785,14 @@ mod tests {
     }
 
     #[test]
-    fn create_tables_adds_reasoning_columns_to_released_databases() -> Result<(), AppError> {
+    fn create_tables_adds_usage_columns_to_released_databases() -> Result<(), AppError> {
         let conn = Connection::open_in_memory()?;
         Database::create_tables_on_conn(&conn)?;
         conn.execute_batch(
             "ALTER TABLE proxy_request_logs DROP COLUMN reasoning_effort;
+             ALTER TABLE proxy_request_logs DROP COLUMN model_inferred;
              ALTER TABLE session_log_sync DROP COLUMN reasoning_effort_synced;
+             ALTER TABLE session_log_sync DROP COLUMN model_hints;
              INSERT INTO proxy_request_logs (
                 request_id, provider_id, app_type, model, input_tokens, total_cost_usd,
                 latency_ms, status_code, created_at
@@ -5807,6 +5820,18 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         assert_eq!(usage, ("gpt-5".to_string(), 123, "0.25".to_string(), None));
+        let inferred: bool = conn.query_row(
+            "SELECT model_inferred FROM proxy_request_logs WHERE request_id = 'existing'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert!(!inferred);
+        let hints: Option<String> = conn.query_row(
+            "SELECT model_hints FROM session_log_sync WHERE file_path = 'session.jsonl'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(hints, None);
         let cursor: (i64, i64, i64, i64, i64, Option<String>, bool) = conn.query_row(
             "SELECT last_modified, last_line_offset, last_synced_at, last_byte_offset,
                     last_tail_fingerprint, parser_state, reasoning_effort_synced

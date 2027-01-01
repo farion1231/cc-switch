@@ -57,6 +57,7 @@ fn create_legacy_nullable_logs_table(conn: &Connection) -> Result<(), AppError> 
                 app_type TEXT NOT NULL,
                 model TEXT NOT NULL,
                 request_model TEXT,
+                model_inferred INTEGER NOT NULL DEFAULT 0,
                 input_tokens INTEGER NOT NULL,
                 output_tokens INTEGER NOT NULL,
                 cache_read_tokens INTEGER NOT NULL,

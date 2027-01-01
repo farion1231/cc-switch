@@ -12,9 +12,12 @@ use crate::app_config::AppType;
 use crate::config::get_claude_config_dir;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
+use crate::proxy::model_mapper::strip_one_m_suffix_for_upstream;
 use crate::proxy::usage::calculator::{CostCalculator, ModelPricing};
 use crate::proxy::usage::parser::{claude_cache_creation_1h_tokens, TokenUsage};
-use crate::services::usage_stats::{find_model_pricing, has_matching_proxy_usage_log, DedupKey};
+use crate::services::usage_stats::{
+    find_model_pricing, has_matching_proxy_usage_log, is_placeholder_pricing_model, DedupKey,
+};
 use rusqlite::OptionalExtension;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -89,6 +92,8 @@ pub(crate) struct SyncCursor {
     /// Parser context or generation at the byte offset (DSH's unfinished steps and effort,
     /// Kimi's usage-parser and ZCode's effort-rule generations, Pi's reasoning checkpoint). Committed with the cursor.
     pub parser_state: Option<String>,
+    /// Claude 从文件头到字节游标的模型线索。NULL 表示前缀未知，不能推断。
+    pub model_hints: Option<String>,
     pub last_synced_at: i64,
     pub reasoning_effort_synced: bool,
 }
@@ -106,7 +111,7 @@ pub(crate) fn load_sync_cursors(db: &Database) -> Result<SyncCursors, AppError> 
     let mut stmt = conn
         .prepare(
             "SELECT file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset,
-                    last_tail_fingerprint, parser_state, reasoning_effort_synced
+                    last_tail_fingerprint, parser_state, reasoning_effort_synced, model_hints
              FROM session_log_sync",
         )
         .map_err(|e| AppError::Database(format!("预取同步游标失败: {e}")))?;
@@ -121,6 +126,7 @@ pub(crate) fn load_sync_cursors(db: &Database) -> Result<SyncCursors, AppError> 
                 last_tail_fingerprint: row.get(5)?,
                 parser_state: row.get(6)?,
                 reasoning_effort_synced: row.get(7)?,
+                model_hints: row.get(8)?,
             },
         ))
     });
@@ -298,6 +304,7 @@ pub(crate) fn notify_sync_result(result: &SessionSyncResult) {
 struct ParsedAssistantUsage {
     message_id: String,
     model: String,
+    model_inferred: bool,
     reasoning_effort: Option<String>,
     input_tokens: u32,
     output_tokens: u32,
@@ -307,6 +314,34 @@ struct ParsedAssistantUsage {
     stop_reason: Option<String>,
     timestamp: Option<String>,
     session_id: Option<String>,
+}
+
+fn is_placeholder_session_model(model: &str) -> bool {
+    let model = strip_one_m_suffix_for_upstream(model.trim());
+    is_placeholder_pricing_model(model) || model.eq_ignore_ascii_case("<synthetic>")
+}
+
+/// 同一文件里出现两个不同模型后就无法归因，不再收集。保留首次出现的大小写。
+#[derive(Default, Serialize, Deserialize)]
+struct SessionModelHints(Vec<String>);
+
+impl SessionModelHints {
+    fn observe(&mut self, raw: &str) {
+        let model = strip_one_m_suffix_for_upstream(raw.trim());
+        if self.0.len() < 2
+            && !is_placeholder_session_model(model)
+            && !self.0.iter().any(|m| m.eq_ignore_ascii_case(model))
+        {
+            self.0.push(model.to_owned());
+        }
+    }
+
+    fn unique(&self) -> Option<&str> {
+        match self.0.as_slice() {
+            [model] if !is_placeholder_session_model(model) => Some(model),
+            _ => None,
+        }
+    }
 }
 
 /// Claude 的逐轮覆盖优先于请求默认值；不读取当前配置或 thinking token 数。
@@ -921,6 +956,7 @@ fn sync_single_file(
                     file_modified,
                     file_size,
                     Some(fingerprint),
+                    None,
                 )?;
                 return Ok(ClaudeFileSync {
                     pinned_rewrite: Some(reason),
@@ -974,6 +1010,14 @@ fn sync_single_file(
     let mut read_error: Option<String> = None;
     let mut messages = HashMap::<String, (ParsedAssistantUsage, Option<EstimatedTiming>)>::new();
     let mut current_session_id: Option<String> = None;
+    // 不能只凭本轮追加的片段推断。升级前的游标、跳过的行、损坏的线索均不可信。
+    let mut model_hints = if start_byte == 0 && legacy_lines == 0 {
+        Some(SessionModelHints::default())
+    } else {
+        cursor
+            .and_then(|c| c.model_hints.as_deref())
+            .and_then(|raw| serde_json::from_str(raw).ok())
+    };
 
     loop {
         buf.clear();
@@ -1015,15 +1059,36 @@ fn sync_single_file(
         record_chain_node(&mut chain, &value);
         record_api_request(&mut api_requests, &value);
 
-        // 只处理 assistant 类型的消息
-        if value.get("type").and_then(|t| t.as_str()) != Some("assistant") {
-            continue;
+        // 未换行的尾段还在游标之外，下轮补齐再采信。
+        let hints = model_hints.as_mut().filter(|_| !incomplete_tail);
+        match value.get("type").and_then(|t| t.as_str()) {
+            Some("cost-state") => {
+                if let (Some(hints), Some(usage)) =
+                    (hints, value.get("modelUsage").and_then(|v| v.as_object()))
+                {
+                    for model in usage.keys() {
+                        hints.observe(model);
+                    }
+                }
+                continue;
+            }
+            Some("assistant") => {}
+            _ => continue,
         }
 
         let message = match value.get("message") {
             Some(m) => m,
             None => continue,
         };
+        let model = message
+            .get("model")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|model| !is_placeholder_session_model(model))
+            .unwrap_or("unknown");
+        if let Some(hints) = hints {
+            hints.observe(model);
+        }
 
         let msg_id = match message.get("id").and_then(|v| v.as_str()) {
             Some(id) => id.to_string(),
@@ -1040,14 +1105,8 @@ fn sync_single_file(
         let mut parsed = ParsedAssistantUsage {
             message_id: msg_id.clone(),
             reasoning_effort: claude_reasoning_effort(&value),
-            // 有的网关流式响应回显 `"model": ""`，Claude Code 原样写进日志，按缺失处理
-            model: message
-                .get("model")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|model| !model.is_empty())
-                .unwrap_or("unknown")
-                .to_string(),
+            model: model.to_owned(),
+            model_inferred: false,
             input_tokens: usage
                 .get("input_tokens")
                 .and_then(|v| v.as_u64())
@@ -1076,8 +1135,23 @@ fn sync_single_file(
             session_id: current_session_id.clone(),
         };
 
-        // 各流式块共享请求设置；最终块缺字段时保留先前块的强度。
+        // 同一回复的块共享模型和请求设置。保留最先明确的模型，即使只出现在中间块。
         if let Some((existing, _)) = messages.get_mut(&msg_id) {
+            if parsed.model != existing.model {
+                if existing.model == "unknown" {
+                    existing.model.clone_from(&parsed.model);
+                } else {
+                    parsed.model.clone_from(&existing.model);
+                }
+            }
+            parsed.input_tokens = parsed.input_tokens.max(existing.input_tokens);
+            parsed.cache_read_tokens = parsed.cache_read_tokens.max(existing.cache_read_tokens);
+            parsed.cache_creation_tokens = parsed
+                .cache_creation_tokens
+                .max(existing.cache_creation_tokens);
+            parsed.cache_creation_1h_tokens = parsed
+                .cache_creation_1h_tokens
+                .max(existing.cache_creation_1h_tokens);
             if parsed.reasoning_effort.is_none() {
                 parsed.reasoning_effort = existing.reasoning_effort.clone();
             } else if existing.reasoning_effort.is_none() {
@@ -1189,19 +1263,27 @@ fn sync_single_file(
     // 下一文件/下一轮新建缓存，事务之间的定价更新或新增立即可见。
     let mut pricing_cache = SessionPricingCache::default();
 
-    for (msg, timing) in messages.values() {
+    let model_hint = model_hints.as_ref().and_then(SessionModelHints::unique);
+    for (msg, timing) in messages.into_values() {
         let request_id = format!(
             "{}{}",
             crate::proxy::usage::parser::SESSION_REQUEST_ID_PREFIX,
             msg.message_id
         );
 
-        match upsert_session_log_entry_on_conn(&tx, &request_id, msg, *timing, &mut pricing_cache) {
+        match upsert_session_log_entry_on_conn(
+            &tx,
+            &request_id,
+            msg,
+            timing,
+            model_hint,
+            &mut pricing_cache,
+        ) {
             // 补全已有的行也算进 imported：数据变了，界面要跟着刷新
             Ok(SessionRowOutcome::Inserted | SessionRowOutcome::Updated) => imported += 1,
             Ok(SessionRowOutcome::Skipped) => skipped += 1,
             Err(e) => {
-                log::warn!("[SESSION-SYNC] 插入失败 ({}): {e}", msg.message_id);
+                log::warn!("[SESSION-SYNC] 插入失败 ({request_id}): {e}");
                 skipped += 1;
             }
         }
@@ -1224,6 +1306,7 @@ fn sync_single_file(
         stamped_modified,
         committed_offset,
         Some(fingerprint),
+        model_hints.as_ref(),
     )?;
     tx.commit()
         .map_err(|e| AppError::Database(format!("提交会话用量导入事务失败: {e}")))?;
@@ -1245,17 +1328,22 @@ fn update_claude_sync_state_on_conn(
     last_modified: i64,
     byte_offset: i64,
     tail_fingerprint: Option<i64>,
+    model_hints: Option<&SessionModelHints>,
 ) -> Result<(), AppError> {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
 
+    let hints = model_hints
+        .map(serde_json::to_string)
+        .transpose()
+        .map_err(|source| AppError::JsonSerialize { source })?;
     conn.prepare_cached(
         "INSERT OR REPLACE INTO session_log_sync
              (file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset,
-              last_tail_fingerprint, reasoning_effort_synced)
-         VALUES (?1, ?2, 0, ?3, ?4, ?5, 1)",
+              last_tail_fingerprint, reasoning_effort_synced, model_hints)
+         VALUES (?1, ?2, 0, ?3, ?4, ?5, 1, ?6)",
     )
     .and_then(|mut stmt| {
         stmt.execute(rusqlite::params![
@@ -1263,7 +1351,8 @@ fn update_claude_sync_state_on_conn(
             last_modified,
             now,
             byte_offset,
-            tail_fingerprint
+            tail_fingerprint,
+            hints
         ])
     })
     .map_err(|e| AppError::Database(format!("更新同步状态失败: {e}")))?;
@@ -1329,7 +1418,8 @@ pub(crate) fn update_sync_state_on_conn(
          VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(file_path) DO UPDATE SET last_modified = excluded.last_modified,
              last_line_offset = excluded.last_line_offset, last_synced_at = excluded.last_synced_at,
-             last_byte_offset = NULL, last_tail_fingerprint = NULL, parser_state = NULL",
+             last_byte_offset = NULL, last_tail_fingerprint = NULL, parser_state = NULL,
+             model_hints = NULL",
     )
     .and_then(|mut stmt| {
         stmt.execute(rusqlite::params![
@@ -1396,9 +1486,14 @@ pub(crate) struct EstimatedTiming {
 /// 已经在库里的那一行里，判断要不要补全用得到的几样。
 struct StoredSessionRow {
     data_source: String,
-    output_tokens: i64,
+    input_tokens: u32,
+    output_tokens: u32,
+    cache_read_tokens: u32,
+    cache_creation_tokens: u32,
     latency_ms: i64,
     first_token_ms: Option<i64>,
+    model: String,
+    model_inferred: bool,
 }
 
 fn find_stored_session_row(
@@ -1406,7 +1501,8 @@ fn find_stored_session_row(
     request_id: &str,
 ) -> Result<Option<StoredSessionRow>, AppError> {
     conn.prepare_cached(
-        "SELECT COALESCE(data_source, 'proxy'), output_tokens, latency_ms, first_token_ms
+        "SELECT COALESCE(data_source, 'proxy'), output_tokens, latency_ms, first_token_ms,
+                model, model_inferred, input_tokens, cache_read_tokens, cache_creation_tokens
          FROM proxy_request_logs WHERE request_id = ?1",
     )
     .and_then(|mut stmt| {
@@ -1416,6 +1512,11 @@ fn find_stored_session_row(
                 output_tokens: row.get(1)?,
                 latency_ms: row.get(2)?,
                 first_token_ms: row.get(3)?,
+                model: row.get(4)?,
+                model_inferred: row.get(5)?,
+                input_tokens: row.get(6)?,
+                cache_read_tokens: row.get(7)?,
+                cache_creation_tokens: row.get(8)?,
             })
         })
         .optional()
@@ -1523,7 +1624,9 @@ fn refresh_session_log_entry_on_conn(
         "session_log",
         msg.reasoning_effort.as_deref(),
     )? > 0;
-    let output_grew = i64::from(msg.output_tokens) > stored.output_tokens;
+    let output_grew = msg.output_tokens > stored.output_tokens;
+    let model_changed = msg.model_inferred != stored.model_inferred
+        || (msg.model != "unknown" && msg.model != stored.model);
     let latency_ms = timing.map_or(stored.latency_ms, |timing| {
         timing.latency_ms.max(stored.latency_ms)
     });
@@ -1531,7 +1634,11 @@ fn refresh_session_log_entry_on_conn(
     let first_token_ms = stored
         .first_token_ms
         .or(timing.and_then(|timing| timing.first_token_ms));
-    if !output_grew && latency_ms == stored.latency_ms && first_token_ms == stored.first_token_ms {
+    if !output_grew
+        && !model_changed
+        && latency_ms == stored.latency_ms
+        && first_token_ms == stored.first_token_ms
+    {
         return Ok(if effort_updated {
             SessionRowOutcome::Updated
         } else {
@@ -1539,7 +1646,7 @@ fn refresh_session_log_entry_on_conn(
         });
     }
 
-    if !output_grew {
+    if !output_grew && !model_changed {
         conn.execute(
             "UPDATE proxy_request_logs SET latency_ms = ?1, first_token_ms = ?2
              WHERE request_id = ?3",
@@ -1567,7 +1674,9 @@ fn refresh_session_log_entry_on_conn(
             input_tokens = ?1, output_tokens = ?2, cache_read_tokens = ?3,
             cache_creation_tokens = ?4, input_cost_usd = ?5, output_cost_usd = ?6,
             cache_read_cost_usd = ?7, cache_creation_cost_usd = ?8, total_cost_usd = ?9,
-            latency_ms = ?10, first_token_ms = ?11
+            latency_ms = ?10, first_token_ms = ?11,
+            model = ?13, request_model = ?13, model_inferred = ?14,
+            pricing_tier = CASE WHEN model = ?13 THEN pricing_tier END
          WHERE request_id = ?12",
         rusqlite::params![
             msg.input_tokens,
@@ -1582,6 +1691,8 @@ fn refresh_session_log_entry_on_conn(
             latency_ms,
             first_token_ms,
             request_id,
+            msg.model,
+            msg.model_inferred,
         ],
     )
     .map_err(|e| AppError::Database(format!("补全会话日志失败: {e}")))?;
@@ -1597,8 +1708,9 @@ fn refresh_session_log_entry_on_conn(
 fn upsert_session_log_entry_on_conn(
     conn: &rusqlite::Connection,
     request_id: &str,
-    msg: &ParsedAssistantUsage,
+    mut msg: ParsedAssistantUsage,
     timing: Option<EstimatedTiming>,
+    model_hint: Option<&str>,
     pricing_cache: &mut SessionPricingCache,
 ) -> Result<SessionRowOutcome, AppError> {
     let created_at = msg
@@ -1616,21 +1728,44 @@ fn upsert_session_log_entry_on_conn(
                 .unwrap_or(0)
         });
 
+    let stored = find_stored_session_row(conn, request_id)?;
+    if let Some(row) = &stored {
+        // 先前块有真实模型时不能被空值覆盖；若之前也是推断的，要重新看整个前缀。
+        if !row.model_inferred && !is_placeholder_session_model(&row.model) {
+            msg.model.clone_from(&row.model);
+        }
+        // 补模型的块可能不带完整用量，不能把已有的计费 token 改小。
+        msg.input_tokens = msg.input_tokens.max(row.input_tokens);
+        msg.output_tokens = msg.output_tokens.max(row.output_tokens);
+        msg.cache_read_tokens = msg.cache_read_tokens.max(row.cache_read_tokens);
+        msg.cache_creation_tokens = msg.cache_creation_tokens.max(row.cache_creation_tokens);
+    }
+    if msg.model == "unknown" {
+        if let Some(model) = model_hint {
+            msg.model = model.to_owned();
+            msg.model_inferred = true;
+        }
+    }
+    // 路由日志记录的是映射后的上游模型，不能用推断出的客户端名称做去重。
     let dedup_key = DedupKey {
         app_type: "claude",
         data_source: "session_log",
-        model: &msg.model,
+        model: if msg.model_inferred {
+            "unknown"
+        } else {
+            &msg.model
+        },
         input_tokens: msg.input_tokens,
         output_tokens: msg.output_tokens,
         cache_read_tokens: msg.cache_read_tokens,
         cache_creation_tokens: msg.cache_creation_tokens,
         created_at,
     };
-    if let Some(stored) = find_stored_session_row(conn, request_id)? {
+    if let Some(stored) = stored {
         return refresh_session_log_entry_on_conn(
             conn,
             request_id,
-            msg,
+            &msg,
             timing,
             &stored,
             &dedup_key,
@@ -1642,7 +1777,7 @@ fn upsert_session_log_entry_on_conn(
     }
 
     let [input_cost, output_cost, cache_read_cost, cache_creation_cost, total_cost] =
-        session_costs(conn, msg, pricing_cache);
+        session_costs(conn, &msg, pricing_cache);
 
     let inserted_rows = conn
         .execute(
@@ -1651,8 +1786,8 @@ fn upsert_session_log_entry_on_conn(
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
-            provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+            provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort, model_inferred
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
             rusqlite::params![
                 request_id,
                 "_session",         // provider_id: 标记为会话来源
@@ -1679,6 +1814,7 @@ fn upsert_session_log_entry_on_conn(
                 created_at,
                 "session_log",      // data_source
                 msg.reasoning_effort,
+                msg.model_inferred,
             ],
         )
         .map_err(|e| AppError::Database(format!("插入会话日志失败: {e}")))?;
@@ -1709,6 +1845,7 @@ mod tests {
         ParsedAssistantUsage {
             message_id: "pricing-test".to_string(),
             model: model.to_string(),
+            model_inferred: false,
             input_tokens: 100,
             output_tokens: 20,
             cache_read_tokens: 10,
@@ -1842,7 +1979,7 @@ mod tests {
                 }
                 let id = format!("session:pricing-{model_index}-{index}");
                 assert_eq!(
-                    upsert_session_log_entry_on_conn(&tx, &id, &msg, None, &mut cache)?,
+                    upsert_session_log_entry_on_conn(&tx, &id, msg, None, None, &mut cache)?,
                     SessionRowOutcome::Inserted
                 );
                 let stored: [String; 5] = tx.query_row(
@@ -1873,7 +2010,8 @@ mod tests {
             upsert_session_log_entry_on_conn(
                 &tx,
                 "session:pricing-0-0",
-                &completed,
+                completed,
+                None,
                 None,
                 &mut cache,
             )?,
@@ -2000,6 +2138,7 @@ mod tests {
         // 中间条目（无 stop_reason）
         let intermediate = ParsedAssistantUsage {
             reasoning_effort: None,
+            model_inferred: false,
             message_id: "msg_1".to_string(),
             model: "claude-opus-4-6".to_string(),
             input_tokens: 3,
@@ -2016,6 +2155,7 @@ mod tests {
         // 最终条目（有 stop_reason）
         let final_entry = ParsedAssistantUsage {
             reasoning_effort: None,
+            model_inferred: false,
             message_id: "msg_1".to_string(),
             model: "claude-opus-4-6".to_string(),
             input_tokens: 3,
@@ -2069,6 +2209,7 @@ mod tests {
 
         let msg = ParsedAssistantUsage {
             reasoning_effort: None,
+            model_inferred: false,
             message_id: "msg_1".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             input_tokens: 100,
@@ -2086,7 +2227,8 @@ mod tests {
             upsert_session_log_entry_on_conn(
                 &conn,
                 "session:msg_1",
-                &msg,
+                msg,
+                None,
                 None,
                 &mut SessionPricingCache::default(),
             )?
@@ -2136,6 +2278,7 @@ mod tests {
         // 响应 model 被代理回写为客户端请求模型后，Claude Code jsonl 记录的是 claude-fable-5
         let msg = ParsedAssistantUsage {
             message_id: "msg_rewritten_1".to_string(),
+            model_inferred: false,
             model: "claude-fable-5".to_string(),
             input_tokens: 100,
             output_tokens: 20,
@@ -2153,7 +2296,8 @@ mod tests {
             upsert_session_log_entry_on_conn(
                 &conn,
                 "session:msg_rewritten_1",
-                &msg,
+                msg,
+                None,
                 None,
                 &mut SessionPricingCache::default(),
             )?
@@ -2257,7 +2401,7 @@ mod tests {
     }
 
     #[test]
-    fn test_sync_treats_blank_model_as_unknown() -> Result<(), AppError> {
+    fn test_sync_treats_blank_model_as_unknown_in_mixed_session() -> Result<(), AppError> {
         let db = Database::memory()?;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("session.jsonl");
@@ -2280,11 +2424,13 @@ mod tests {
         fs::write(
             &file,
             format!(
-                "{}\n{}\n{}\n{}\n",
+                "{}\n{}\n{}\n{}\n{}\n{}\n",
                 line("empty", 10, ""),
                 line("blank", 20, "  "),
-                line("named", 30, "glm-5.3"),
-                line("routed", 40, "")
+                line("named", 1, "glm-5.3"),
+                line("named", 30, ""),
+                line("routed", 40, ""),
+                r#"{"type":"cost-state","modelUsage":{"second-model":{}}}"#
             ),
         )
         .unwrap();
@@ -2318,6 +2464,180 @@ mod tests {
             row.get(0)
         })?;
         assert_eq!(count, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn claude_model_hints_price_new_and_completed_rows() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        lock_conn!(db.conn).execute(
+            r#"INSERT INTO providers (id, app_type, name, settings_config)
+               VALUES ('official', 'claude', 'DeepSeek', '{"url":"https://api.deepseek.com"}')"#,
+            [],
+        )?;
+        let line = |id, output, model: &str| {
+            assistant_line(id, output)
+                .replace("claude-opus-4-8", model)
+                .replace("2026-06-07T13:01:23Z", "2026-12-21T10:00:00+08:00")
+        };
+        append_lines(&file, &[line("partial", 20, "  ")]);
+        sync_with_cursor(&db, &file)?;
+        assert_eq!(
+            db.get_request_detail("session:partial")?.unwrap().model,
+            "unknown"
+        );
+
+        // 补全模型时输出量不能倒退，计价和峰谷档位要一起补上。
+        let mut partial: serde_json::Value = serde_json::from_str(&line("partial", 5, "")).unwrap();
+        partial["message"]["usage"] = serde_json::json!({"output_tokens":5});
+        append_lines(
+            &file,
+            &[
+                partial.to_string(),
+                line("new", 20, "<synthetic>"),
+                r#"{"type":"cost-state","modelUsage":{"deepseek-v4.1-flash[1M]":{},"null":{}}}"#
+                    .into(),
+            ],
+        );
+        assert_eq!(sync_with_cursor(&db, &file)?.imported, 2);
+        for id in ["partial", "new"] {
+            let (output, cost, _) = stored_row(&db, id).unwrap();
+            assert_eq!(output, 20);
+            assert!(cost.parse::<Decimal>().unwrap() > Decimal::ZERO);
+            let row = db.get_request_detail(&format!("session:{id}"))?.unwrap();
+            assert_eq!(
+                (
+                    row.input_tokens,
+                    row.cache_read_tokens,
+                    row.cache_creation_tokens
+                ),
+                (10, 100, 50)
+            );
+            assert_eq!(row.model, "deepseek-v4.1-flash");
+            assert_eq!(row.request_model.as_deref(), Some(row.model.as_str()));
+            assert_eq!(row.pricing_tier.as_deref(), Some("peak"));
+        }
+        let cursor = &load_sync_cursors(&db)?[file.to_string_lossy().as_ref()];
+        assert!(cursor.reasoning_effort_synced);
+        append_lines(
+            &file,
+            &[
+                line("explicit", 25, "DeepSeek-V4.1-Flash"),
+                line("continued", 30, "NONE"),
+            ],
+        );
+        sync_with_cursor(&db, &file)?;
+        assert_eq!(
+            db.get_request_detail("session:continued")?.unwrap().model,
+            "deepseek-v4.1-flash"
+        );
+
+        // 与上轮前缀冲突后，不能仅凭这一轮的唯一模型推断。
+        append_lines(
+            &file,
+            &[
+                line("other", 40, "other-model"),
+                line("continued", 45, ""),
+                line("explicit", 50, "other-model"),
+            ],
+        );
+        sync_with_cursor(&db, &file)?;
+        let mixed = db.get_request_detail("session:continued")?.unwrap();
+        assert_eq!(mixed.model, "unknown");
+        assert_eq!(mixed.pricing_tier, None);
+        assert_eq!(mixed.total_cost_usd, "0");
+        assert_eq!(
+            db.get_request_detail("session:explicit")?.unwrap().model,
+            "DeepSeek-V4.1-Flash"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn claude_model_hints_do_not_weaken_proxy_dedup() -> Result<(), AppError> {
+        use crate::services::usage_stats::{effective_usage_log_filter, LogFilters};
+        let db = Database::memory()?;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let blank = |id, output| assistant_line(id, output).replace("claude-opus-4-8", "");
+        append_lines(
+            &file,
+            &[
+                assistant_line("named", 1),
+                blank("before", 20),
+                blank("partial", 1),
+            ],
+        );
+        sync_with_cursor(&db, &file)?;
+        assert_eq!(
+            db.get_request_detail("session:before")?.unwrap().model,
+            "claude-opus-4-8"
+        );
+
+        // 同一条代理记录在首次导入后、末块导入前到达，真实名称与推断名称均不匹配。
+        lock_conn!(db.conn).execute(
+            "INSERT INTO proxy_request_logs (
+                request_id, provider_id, app_type, model, request_model,
+                input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                latency_ms, status_code, created_at, data_source
+             ) VALUES ('proxy-id', 'p', 'claude', 'glm-5.3', 'client-alias',
+                       10, 20, 100, 50, 100, 200, ?1, 'proxy')",
+            [parse_timestamp_millis("2026-06-07T13:01:23Z").unwrap() / 1000],
+        )?;
+        append_lines(
+            &file,
+            &[blank("after", 20), blank("partial", 20), blank("named", 20)],
+        );
+        sync_with_cursor(&db, &file)?;
+        assert!(stored_row(&db, "partial").is_none());
+        assert!(stored_row(&db, "after").is_none());
+        assert_eq!(stored_row(&db, "named").unwrap().0, 20);
+        let logs = db.get_request_logs(&LogFilters::default(), 0, 10)?;
+        assert_eq!(logs.total, 2);
+        assert!(logs
+            .data
+            .iter()
+            .any(|row| row.request_id == "session:named"));
+        let filter = effective_usage_log_filter("l");
+        let count: i64 = lock_conn!(db.conn).query_row(
+            &format!("SELECT COUNT(*) FROM proxy_request_logs l WHERE {filter}"),
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(count, 2);
+        Ok(())
+    }
+
+    #[test]
+    fn claude_model_hints_never_guess_from_an_incomplete_prefix() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        append_lines(&file, &[assistant_line("old", 1)]);
+        sync_with_cursor(&db, &file)?;
+        // 旧版本的字节游标没有线索；模拟明细已汇总，不能从头重导。
+        lock_conn!(db.conn).execute_batch(
+            "UPDATE session_log_sync SET model_hints = NULL;
+             DELETE FROM proxy_request_logs;",
+        )?;
+        append_lines(
+            &file,
+            &[
+                assistant_line("second", 2).replace("claude-opus-4-8", "another"),
+                assistant_line("blank", 3).replace("claude-opus-4-8", ""),
+            ],
+        );
+        assert_eq!(sync_with_cursor(&db, &file)?.imported, 2);
+        assert!(stored_row(&db, "old").is_none());
+        assert_eq!(
+            db.get_request_detail("session:blank")?.unwrap().model,
+            "unknown"
+        );
+        assert!(load_sync_cursors(&db)?[file.to_string_lossy().as_ref()]
+            .model_hints
+            .is_none());
         Ok(())
     }
 
