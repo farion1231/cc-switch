@@ -2203,3 +2203,53 @@ fn zcode_mcp_writes_file_before_db_and_write_failure_keeps_db() {
     assert!(written["mcp"]["servers"].get("demo").is_none());
     assert_eq!(written["hooks"]["keep"], true);
 }
+
+/// 用户在 ZCode 里给条目设的选项（共用进程、超时）不归 CC Switch 管：切换供应商时顺带
+/// 重写 MCP、在 CC Switch 里改连接，都不能把它们清掉。
+#[test]
+fn zcode_mcp_rewrites_keep_options_set_in_zcode() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let path = ensure_test_home().join(".zcode/cli/config.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
+    };
+    let state = create_test_state().unwrap();
+    let server = |spec: serde_json::Value| -> McpServer {
+        serde_json::from_value(
+            json!({"id":"demo","name":"Demo","server":spec,"apps":{"zcode":true}}),
+        )
+        .unwrap()
+    };
+    McpService::upsert_server(
+        &state,
+        server(json!({"type":"stdio","command":"node","args":["a.js"],"timeout":30})),
+    )
+    .unwrap();
+
+    let mut live = read();
+    live["mcp"]["servers"]["demo"]["isolation"] = json!("shared");
+    live["mcp"]["servers"]["demo"]["timeout"] = json!(90);
+    fs::write(&path, live.to_string()).unwrap();
+
+    McpService::sync_enabled_for_app(&state, &AppType::ZCode).unwrap();
+    assert_eq!(read(), live, "re-projection changes nothing");
+
+    // 在 CC Switch 里保存：写明了的 timeout 以这里为准，连接整组替换，没写的保留。
+    McpService::upsert_server(
+        &state,
+        server(json!({"type":"http","url":"https://mcp.example/mcp","timeout":60})),
+    )
+    .unwrap();
+    assert_eq!(
+        read()["mcp"]["servers"]["demo"],
+        json!({
+            "type": "http",
+            "url": "https://mcp.example/mcp",
+            "timeout": 60,
+            "enabled": true,
+            "isolation": "shared"
+        })
+    );
+}
