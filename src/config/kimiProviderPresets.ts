@@ -26,6 +26,11 @@ export const KIMI_CAPABILITIES = [
 // The editor only manages KIMI_CAPABILITIES. Other native capabilities belong to
 // Kimi and must survive edits unchanged, including names added by future versions.
 const kimiCapabilitiesSchema = z.array(z.string());
+const kimiEffortFields = {
+  support_efforts: z.array(z.string()).optional(),
+  default_effort: z.string().optional(),
+  off_effort: z.string().optional(),
+};
 
 export const kimiConfigSchema = z
   .object({
@@ -51,8 +56,12 @@ export const kimiConfigSchema = z
           model: z.string(),
           max_context_size: z.number().int().positive(),
           capabilities: kimiCapabilitiesSchema.optional(),
+          ...kimiEffortFields,
           overrides: z
-            .object({ capabilities: kimiCapabilitiesSchema.optional() })
+            .object({
+              capabilities: kimiCapabilitiesSchema.optional(),
+              ...kimiEffortFields,
+            })
             .passthrough()
             .optional(),
           display_name: z.string().optional(),
@@ -90,7 +99,7 @@ export const kimiAccountPreset: KimiProviderPreset = {
 };
 
 type KimiProviderType = KimiProviderConfig["provider"]["type"];
-type KimiModel = KimiProviderConfig["models"][string];
+export type KimiModel = KimiProviderConfig["models"][string];
 
 // Only native protocol equivalents are admitted. Bedrock's signed Converse API
 // has no equivalent in Kimi Code and must not become an OpenAI/Anthropic preset.

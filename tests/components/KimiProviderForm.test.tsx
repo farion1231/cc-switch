@@ -85,6 +85,159 @@ function setup(
 }
 
 describe("KimiProviderForm", () => {
+  it("lets a custom model choose its supported efforts and default in the form", async () => {
+    const user = userEvent.setup();
+    const submit = setup(vi.fn(), "custom", {
+      provider: {
+        type: "openai",
+        base_url: "https://relay.example/v1",
+        api_key: "test",
+      },
+      models: { m: { model: "kimi-k3.1-pro", max_context_size: 1048576 } },
+    });
+    expandModels();
+    expect(
+      screen.queryByLabelText("kimi.thinkingEfforts"),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole("switch", { name: "kimi.capabilities.thinking" }),
+    );
+    await user.click(
+      screen.getByRole("combobox", { name: "kimi.thinkingEfforts" }),
+    );
+    await user.click(screen.getByRole("option", { name: "max" }));
+    await user.click(screen.getByRole("option", { name: "high" }));
+    await user.click(
+      screen.getByRole("combobox", {
+        name: "Default level",
+      }),
+    );
+    await user.click(await screen.findByRole("option", { name: "max" }));
+    await user.keyboard("{Escape}");
+    const fields = { support_efforts: ["high", "max"], default_effort: "max" };
+    const editor = screen.getByLabelText(
+      "providerForm.nativeConfig.title",
+    ) as HTMLTextAreaElement;
+    expect(parseToml(editor.value)).toMatchObject({ models: { m: fields } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(
+      JSON.parse(submit.mock.calls[0][0].settingsConfig).models.m,
+    ).toMatchObject({
+      ...fields,
+      capabilities: ["thinking"],
+    });
+  });
+
+  it("clears a deselected default and preserves other override fields", async () => {
+    const user = userEvent.setup();
+    const submit = setup(vi.fn(), "custom", {
+      provider: {
+        type: "openai",
+        base_url: "https://relay.example/v1",
+        api_key: "test",
+      },
+      models: {
+        m: {
+          model: "m",
+          max_context_size: 4096,
+          capabilities: ["thinking"],
+          support_efforts: ["low", "max"],
+          default_effort: "max",
+          overrides: {
+            support_efforts: ["vendor-level", "max"],
+            default_effort: "max",
+            display_name: "keep",
+          },
+        },
+      },
+    });
+    expandModels();
+    await user.click(
+      screen.getByRole("combobox", { name: "kimi.thinkingEfforts" }),
+    );
+    await user.click(screen.getByRole("option", { name: "max" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const model = JSON.parse(submit.mock.calls[0][0].settingsConfig).models.m;
+    expect(model).not.toHaveProperty("default_effort");
+    expect(model.support_efforts).toEqual(["low", "max"]);
+    expect(model.overrides).toEqual({
+      support_efforts: ["vendor-level"],
+      display_name: "keep",
+    });
+  });
+
+  it("keeps minimal in canonical ascending order when editing efforts", async () => {
+    const user = userEvent.setup();
+    const submit = setup(vi.fn(), "custom", {
+      provider: {
+        type: "openai",
+        base_url: "https://relay.example/v1",
+        api_key: "test",
+      },
+      models: {
+        m: {
+          model: "gpt-5",
+          max_context_size: 400000,
+          capabilities: ["thinking"],
+          support_efforts: ["minimal", "low", "medium", "high"],
+          default_effort: "medium",
+        },
+      },
+    });
+    expandModels();
+    await user.click(
+      screen.getByRole("combobox", { name: "kimi.thinkingEfforts" }),
+    );
+    await user.click(screen.getByRole("option", { name: "high" }));
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const model = JSON.parse(submit.mock.calls[0][0].settingsConfig).models.m;
+    expect(model.support_efforts).toEqual(["minimal", "low", "medium"]);
+  });
+
+  it("omits overrides when clearing its only effort field", async () => {
+    const user = userEvent.setup();
+    const submit = setup(vi.fn(), "custom", {
+      provider: {
+        type: "openai",
+        base_url: "https://relay.example/v1",
+        api_key: "test",
+      },
+      models: {
+        m: {
+          model: "m",
+          max_context_size: 4096,
+          capabilities: ["thinking"],
+          support_efforts: ["low", "max"],
+          default_effort: "max",
+          overrides: { default_effort: "max" },
+        },
+      },
+    });
+    expandModels();
+    await user.click(
+      screen.getByRole("combobox", { name: "kimi.thinkingEfforts" }),
+    );
+    await user.click(screen.getByRole("option", { name: "max" }));
+    await user.keyboard("{Escape}");
+    const editor = screen.getByLabelText(
+      "providerForm.nativeConfig.title",
+    ) as HTMLTextAreaElement;
+    expect(
+      (parseToml(editor.value) as { models: { m: Record<string, unknown> } })
+        .models.m,
+    ).not.toHaveProperty("overrides");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    const model = JSON.parse(submit.mock.calls[0][0].settingsConfig).models.m;
+    expect(model).not.toHaveProperty("overrides");
+    expect(model).not.toHaveProperty("default_effort");
+  });
+
   it.each(["import", "toml"] as const)(
     "preserves native capabilities from %s without exposing audio or video controls",
     async (source) => {
@@ -572,12 +725,28 @@ describe("KimiProviderForm", () => {
           return HttpResponse.json([
             { id: "model-x", ownedBy: "example" },
             { id: "model-y", ownedBy: "example" },
+            { id: "kimi-k3.1-pro", ownedBy: "example" },
           ]);
         },
       ),
       http.post("http://tauri.local/fetch_models_dev", () =>
         HttpResponse.json(
           JSON.stringify({
+            // The relay only reports an ID. Its model isn't in the relay's
+            // models.dev entry, but resolves to one original vendor.
+            moonshotai: {
+              api: "https://api.moonshot.ai/v1",
+              models: {
+                "kimi-k3.1-pro": {
+                  canonical_model_id: "moonshotai/kimi-k3.1-pro",
+                  reasoning: true,
+                  reasoning_options: [
+                    { type: "effort", values: ["low", "high", "max"] },
+                  ],
+                  limit: { context: 1048576 },
+                },
+              },
+            },
             example: {
               api: "https://api.example.com/v1",
               models: {
@@ -622,6 +791,9 @@ describe("KimiProviderForm", () => {
     await user.click(await screen.findByRole("checkbox", { name: "model-x" }));
     await user.click(await screen.findByRole("checkbox", { name: "model-y" }));
     await user.click(
+      await screen.findByRole("checkbox", { name: "kimi-k3.1-pro" }),
+    );
+    await user.click(
       screen.getByRole("button", { name: "providerForm.modelPicker.apply" }),
     );
 
@@ -646,6 +818,14 @@ describe("KimiProviderForm", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const saved = JSON.parse(submit.mock.calls[0][0].settingsConfig);
     expect(saved.models).toEqual({
+      "acme/kimi-k3.1-pro": {
+        provider: "acme",
+        model: "kimi-k3.1-pro",
+        max_context_size: 1048576,
+        capabilities: ["tool_use", "thinking"],
+        support_efforts: ["low", "high", "max"],
+        default_effort: "high",
+      },
       "acme/model-x": {
         provider: "acme",
         model: "model-x",
