@@ -1426,8 +1426,44 @@ fn exact_header_case_skipped_for_codex_oauth_and_copilot() {
 }
 
 #[test]
+fn rewrite_claude_transform_endpoint_reuses_numeric_base_version() {
+    use crate::proxy::providers::{ClaudeAdapter, ProviderAdapter};
+    for (base, format, expected) in [
+        (
+            "https://host.example/api/paas/v4",
+            "openai_chat",
+            "https://host.example/api/paas/v4/chat/completions",
+        ),
+        (
+            "https://host.example/v10/",
+            "openai_responses",
+            "https://host.example/v10/responses",
+        ),
+        (
+            "https://host.example/v1beta",
+            "openai_chat",
+            "https://host.example/v1beta/v1/chat/completions",
+        ),
+        ("https://v4", "openai_responses", "https://v4/v1/responses"),
+    ] {
+        let (endpoint, _) = rewrite_claude_transform_endpoint(
+            base,
+            "/v1/messages?beta=true&x=1",
+            format,
+            false,
+            &json!({}),
+        );
+        assert_eq!(
+            ClaudeAdapter::new().build_url(base, &endpoint),
+            format!("{expected}?x=1")
+        );
+    }
+}
+
+#[test]
 fn rewrite_claude_transform_endpoint_strips_beta_for_chat_completions() {
     let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "https://host.example",
         "/v1/messages?beta=true&foo=bar",
         "openai_chat",
         false,
@@ -1441,6 +1477,7 @@ fn rewrite_claude_transform_endpoint_strips_beta_for_chat_completions() {
 #[test]
 fn rewrite_claude_transform_endpoint_strips_beta_for_responses() {
     let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "https://host.example",
         "/claude/v1/messages?beta=true&x-id=1",
         "openai_responses",
         false,
@@ -1914,6 +1951,7 @@ fn rewrite_codex_responses_compact_endpoint_to_chat_preserves_query() {
 #[test]
 fn rewrite_claude_transform_endpoint_uses_copilot_path() {
     let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "https://host.example",
         "/v1/messages?beta=true&x-id=1",
         "anthropic",
         true,
@@ -1927,6 +1965,7 @@ fn rewrite_claude_transform_endpoint_uses_copilot_path() {
 #[test]
 fn rewrite_claude_transform_endpoint_uses_copilot_responses_path() {
     let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "https://host.example",
         "/v1/messages?beta=true&x-id=1",
         "openai_responses",
         true,
@@ -1940,6 +1979,7 @@ fn rewrite_claude_transform_endpoint_uses_copilot_responses_path() {
 #[test]
 fn rewrite_claude_transform_endpoint_maps_gemini_generate_content() {
     let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "https://host.example",
         "/v1/messages?beta=true&x-id=1",
         "gemini_native",
         false,
@@ -1959,6 +1999,7 @@ fn rewrite_claude_transform_endpoint_maps_gemini_generate_content() {
 #[test]
 fn rewrite_claude_transform_endpoint_strips_gemini_model_resource_prefix() {
     let (endpoint, _) = rewrite_claude_transform_endpoint(
+        "https://host.example",
         "/v1/messages",
         "gemini_native",
         false,
@@ -1971,6 +2012,7 @@ fn rewrite_claude_transform_endpoint_strips_gemini_model_resource_prefix() {
 #[test]
 fn rewrite_claude_transform_endpoint_maps_gemini_streaming() {
     let (endpoint, passthrough_query) = rewrite_claude_transform_endpoint(
+        "https://host.example",
         "/v1/messages?beta=true",
         "gemini_native",
         false,

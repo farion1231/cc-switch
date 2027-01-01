@@ -134,6 +134,7 @@ pub(super) fn build_copilot_unversioned_url(base_url: &str, endpoint: &str) -> S
 }
 
 pub(super) fn rewrite_claude_transform_endpoint(
+    base_url: &str,
     endpoint: &str,
     api_format: &str,
     is_copilot: bool,
@@ -180,14 +181,12 @@ pub(super) fn rewrite_claude_transform_endpoint(
         return (rewritten, rewritten_query);
     }
 
-    let target_path = if is_copilot && api_format == "openai_responses" {
-        "/v1/responses"
-    } else if is_copilot {
-        "/chat/completions"
-    } else if api_format == "openai_responses" {
-        "/v1/responses"
-    } else {
-        "/v1/chat/completions"
+    let versioned = crate::proxy::providers::ends_with_version_segment(base_url);
+    let target_path = match api_format {
+        "openai_responses" if versioned => "/responses",
+        "openai_responses" => "/v1/responses",
+        _ if is_copilot || versioned => "/chat/completions",
+        _ => "/v1/chat/completions",
     };
 
     let rewritten = match passthrough_query.as_deref() {
