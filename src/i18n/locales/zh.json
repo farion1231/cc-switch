@@ -1392,6 +1392,7 @@
       "providerKeyLockedHint": "标识写在 models.json 的条目上，创建后不能再改。",
       "url": "请求地址",
       "urlHint": "填完整路径，通常以 /chat/completions 结尾。",
+      "urlResponsesHint": "填基础地址，通常以 /v1 结尾，WorkBuddy 会自动加上 /responses。",
       "vendor": "厂商标签",
       "modelsHint": "至少添加一个模型。模型 ID 会原样发给接口。WorkBuddy 暂时不支持同一个模型添加多次，同一个模型 ID 只能放在一张卡里。名称留空时，WorkBuddy 菜单显示「厂商标签:模型 ID」。",
       "maxInputTokens": "最大输入 Token",

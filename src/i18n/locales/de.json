@@ -1392,6 +1392,7 @@
       "providerKeyLockedHint": "Der Schlüssel kennzeichnet die Einträge dieses Anbieters in models.json und kann nach dem Erstellen nicht mehr geändert werden.",
       "url": "Anfrage-URL",
       "urlHint": "Den vollständigen Pfad eingeben, meist mit /chat/completions am Ende.",
+      "urlResponsesHint": "Die Basis-URL eingeben, meist mit /v1 am Ende. WorkBuddy ergänzt /responses automatisch.",
       "vendor": "Hersteller-Label",
       "modelsHint": "Fügen Sie mindestens ein Modell hinzu. Die Modell-ID wird unverändert an die API gesendet. WorkBuddy unterstützt es noch nicht, dasselbe Modell mehrfach hinzuzufügen, daher kann eine Modell-ID nur in einer Karte vorkommen. Bleibt der Name leer, zeigt das Menü von WorkBuddy „Hersteller-Label:Modell-ID“ an.",
       "maxInputTokens": "Max. Eingabe-Token",

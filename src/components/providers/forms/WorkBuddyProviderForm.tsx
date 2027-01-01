@@ -12,6 +12,13 @@ import { HelpTip } from "@/components/ui/help-tip";
 import { HoverTip } from "@/components/ui/hover-tip";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import JsonEditor from "@/components/JsonEditor";
 import { useDarkMode } from "@/hooks/useDarkMode";
@@ -31,6 +38,8 @@ import {
   WORKBUDDY_ACCOUNT_AUTH_PROVIDER,
   WORKBUDDY_DEFAULT_CONFIG,
   WORKBUDDY_EFFORTS,
+  chatCompletionsUrl,
+  responsesBaseUrl,
   setWorkBuddyCanDisableThinking,
   setWorkBuddyEffort,
   workbuddyOfficialPreset,
@@ -106,9 +115,14 @@ const officialKey = (taken: Record<string, unknown>) => {
   }
 };
 
-// WorkBuddy 的自定义模型这里只配 OpenAI Chat Completions。旧条目里的 `api` 字段
-// 不在表单里展示，靠 passthrough 原样带回保存。
+// 省略 `api` 走 Chat Completions，`"openai-responses"` 走 Responses（与 WorkBuddy 设置里的
+// 「OpenAI Responses API」开关写的是同一个字段）。
 const CHAT_COMPLETIONS = "openai-completions";
+const RESPONSES = "openai-responses";
+const API_FORMATS = [
+  { value: CHAT_COMPLETIONS, label: "OpenAI Chat Completions" },
+  { value: RESPONSES, label: "OpenAI Responses" },
+];
 
 const configSchema = z
   .object({
@@ -156,7 +170,9 @@ const parseTokens = (value: string): number | undefined => {
 
 /** Chat Completions 填的是完整地址；拉模型列表和查预设参数都按基础地址来。 */
 const baseUrlOf = (config: WorkBuddySettingsConfig) =>
-  (config.url ?? "").trim().replace(/\/chat\/completions\/*$/, "");
+  config.api === RESPONSES
+    ? responsesBaseUrl(config.url ?? "")
+    : (config.url ?? "").trim().replace(/\/chat\/completions\/*$/, "");
 
 export function WorkBuddyProviderForm({
   providerId,
@@ -301,6 +317,16 @@ export function WorkBuddyProviderForm({
     setJsonText(JSON.stringify(next, null, 2));
     setJsonValid(true);
   };
+  // 两种格式的地址写法不同，切换时一起换好。
+  const changeApiFormat = (format: string) => {
+    const { api: _api, ...rest } = config;
+    const url = (config.url ?? "").trim();
+    update(
+      format === RESPONSES
+        ? { ...rest, url: responsesBaseUrl(url), api: RESPONSES }
+        : { ...rest, url: url && chatCompletionsUrl(url) },
+    );
+  };
   // 补全参数可能晚到，异步回调经 ref 读最新配置再提交。
   const [configRef, commitConfig] = useCommittableRef(config, update);
   const commitModels = (next: WorkBuddyModel[]) =>
@@ -339,6 +365,7 @@ export function WorkBuddyProviderForm({
   };
 
   // ── 从接口拉模型列表 ──
+  const usesResponses = config.api === RESPONSES;
   const baseUrl = baseUrlOf(config);
   const apiKey = config.apiKey?.trim() ?? "";
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
@@ -406,7 +433,12 @@ export function WorkBuddyProviderForm({
         const current = configRef.current.models;
         const index = current.findIndex((model) => model.id === id);
         if (index < 0) return false;
-        const filled = fillWorkBuddyModel(current[index], metadata, baseUrl);
+        const filled = fillWorkBuddyModel(
+          current[index],
+          metadata,
+          baseUrl,
+          configRef.current.api === RESPONSES ? RESPONSES : CHAT_COMPLETIONS,
+        );
         if (!metadataFilledAnything(current[index], filled)) return false;
         commitModels(current.map((model, i) => (i === index ? filled : model)));
         return true;
@@ -520,7 +552,9 @@ export function WorkBuddyProviderForm({
             }
             const cleaned: WorkBuddySettingsConfig = {
               ...config,
-              url: config.url.trim(),
+              url: usesResponses
+                ? responsesBaseUrl(config.url)
+                : config.url.trim(),
               apiKey: config.apiKey.trim(),
               models: models.map((model) => ({
                 ...model,
@@ -594,6 +628,27 @@ export function WorkBuddyProviderForm({
             />
           ) : (
             <>
+              <div className="space-y-2">
+                <FormLabel htmlFor="workbuddy-api-format">
+                  {t("opencode.npmPackage")}
+                </FormLabel>
+                <Select
+                  value={usesResponses ? RESPONSES : CHAT_COMPLETIONS}
+                  onValueChange={changeApiFormat}
+                >
+                  <SelectTrigger id="workbuddy-api-format">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {API_FORMATS.map((format) => (
+                      <SelectItem key={format.value} value={format.value}>
+                        {format.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
               <ApiKeySection
                 id="workbuddy-api-key"
                 value={config.apiKey}
@@ -614,8 +669,16 @@ export function WorkBuddyProviderForm({
                 label={t("workbuddy.form.url")}
                 value={config.url}
                 onChange={(url) => update({ ...config, url })}
-                placeholder="https://api.example.com/v1/chat/completions"
-                help={t("workbuddy.form.urlHint")}
+                placeholder={
+                  usesResponses
+                    ? "https://api.example.com/v1"
+                    : "https://api.example.com/v1/chat/completions"
+                }
+                help={t(
+                  usesResponses
+                    ? "workbuddy.form.urlResponsesHint"
+                    : "workbuddy.form.urlHint",
+                )}
                 error={errorFor("workbuddy-url")}
                 showManageButton={false}
               />

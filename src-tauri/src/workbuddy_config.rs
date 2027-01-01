@@ -1086,6 +1086,17 @@ mod tests {
     }
 
     #[test]
+    fn responses_format_is_written_to_every_model_entry() {
+        let mut config = provider();
+        config["url"] = json!("https://api.example.com/v1");
+        config["api"] = json!("openai-responses");
+        for entry in expand_entries("deepseek", &config) {
+            assert_eq!(entry["api"], "openai-responses");
+            assert_eq!(entry["url"], "https://api.example.com/v1");
+        }
+    }
+
+    #[test]
     fn data_dir_override_ignores_blank_values() {
         assert_eq!(explicit_data_dir(Some(" /wb ")), Some("/wb".into()));
         assert_eq!(explicit_data_dir(Some(" \t")), None);

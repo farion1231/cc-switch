@@ -103,6 +103,7 @@ export function fillWorkBuddyModel(
   model: WorkBuddyModel,
   metadata: KnownModelMetadata,
   baseUrl: string,
+  api = "openai-completions",
 ): WorkBuddyModel {
   let next = { ...model };
   if (isBlank(model.maxInputTokens) && metadata.contextWindow) {
@@ -117,7 +118,7 @@ export function fillWorkBuddyModel(
   // compat（预设映射要靠 compat 才成立时跳过）。用户已有映射或强度的不动。
   if (next.supportsReasoning && !model.reasoning && !model.thinkingLevelMap) {
     const effective: PiProviderProtocol = {
-      api: "openai-completions",
+      api,
       baseUrl,
       providerId: "",
       compat: {},

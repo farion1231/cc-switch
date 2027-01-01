@@ -5776,6 +5776,7 @@
       "providerKeyLockedHint": "Anahtar, bu sağlayıcının models.json içindeki girdilerini işaretler; bu yüzden oluşturulduktan sonra değiştirilemez.",
       "url": "İstek URL'si",
       "urlHint": "Tam yolu girin; genellikle /chat/completions ile biter.",
+      "urlResponsesHint": "Temel URL'yi girin; genellikle /v1 ile biter. WorkBuddy /responses yolunu otomatik ekler.",
       "vendor": "Sağlayıcı etiketi",
       "modelsHint": "En az bir model ekleyin. Model kimliği API'ye olduğu gibi gönderilir. WorkBuddy henüz aynı modelin birden fazla kez eklenmesini desteklemediğinden bir model kimliği yalnızca bir kartta olabilir. Ad boş bırakılırsa WorkBuddy menüsünde \"sağlayıcı etiketi:model kimliği\" gösterilir.",
       "maxInputTokens": "Maks. giriş token'ı",

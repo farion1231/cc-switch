@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   chatCompletionsUrl,
+  responsesBaseUrl,
   workbuddyProviderPresets,
   setWorkBuddyCanDisableThinking,
   setWorkBuddyEffort,
@@ -273,6 +274,22 @@ describe("workbuddyProviderPresets", () => {
     );
     expect(chatCompletionsUrl("https://a.test/v1/chat/completions")).toBe(
       "https://a.test/v1/chat/completions",
+    );
+  });
+
+  it("converts endpoint URLs between the two formats, keeping the query", () => {
+    const base = "https://a.test/v1";
+    for (const suffix of ["", "/", "/responses", "/chat/completions/"]) {
+      expect(responsesBaseUrl(`${base}${suffix}`)).toBe(base);
+      expect(chatCompletionsUrl(`${base}${suffix}`)).toBe(
+        `${base}/chat/completions`,
+      );
+    }
+    expect(responsesBaseUrl(`${base}/chat/completions?k=a/b`)).toBe(
+      `${base}?k=a/b`,
+    );
+    expect(chatCompletionsUrl(`${base}?k=a/b`)).toBe(
+      `${base}/chat/completions?k=a/b`,
     );
   });
 });

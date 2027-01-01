@@ -369,7 +369,9 @@ describe("WorkBuddyProviderForm", () => {
         onCancel={() => {}}
       />,
     );
-    expect(document.querySelector("#workbuddy-api-format")).toBeNull();
+    expect(
+      screen.getByRole("combobox", { name: "opencode.npmPackage" }),
+    ).toHaveTextContent("OpenAI Chat Completions");
     expect(screen.getByLabelText("API Key")).toHaveValue("local-test-key");
     expect(screen.getByLabelText("API Key")).toHaveAttribute(
       "placeholder",
@@ -409,14 +411,91 @@ describe("WorkBuddyProviderForm", () => {
       />,
     );
     expect(
-      screen.queryByText("workbuddy.form.urlResponsesHint"),
-    ).not.toBeInTheDocument();
+      screen.getByRole("combobox", { name: "opencode.npmPackage" }),
+    ).toHaveTextContent("OpenAI Responses");
+    expect(
+      screen.getByRole("button", { name: "workbuddy.form.url" }),
+    ).toHaveAccessibleDescription("workbuddy.form.urlResponsesHint");
     const save = screen.getByRole("button", { name: "Save" });
     fireEvent.click(save);
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toMatchObject({
       url: "https://api.example.com/v1",
       api: "openai-responses",
+    });
+  });
+
+  it("switches between Chat Completions and Responses, converting the URL", async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="deepseek"
+        initialData={{ name: "DeepSeek", settingsConfig: existing }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const pick = async (name: string) => {
+      await user.click(
+        screen.getByRole("combobox", { name: "opencode.npmPackage" }),
+      );
+      await user.click(await screen.findByRole("option", { name }));
+    };
+    const url = () =>
+      screen.getByRole("textbox", { name: "workbuddy.form.url" });
+
+    await pick("OpenAI Responses");
+    expect(url()).toHaveValue("https://api.deepseek.com/v1");
+    await pick("OpenAI Chat Completions");
+    expect(url()).toHaveValue("https://api.deepseek.com/v1/chat/completions");
+    await pick("OpenAI Responses");
+    // 贴进来的完整 Chat 地址保存时也换成基础地址
+    fireEvent.change(url(), {
+      target: { value: "https://api.example.com/v1/chat/completions/" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toEqual({
+      ...existing,
+      url: "https://api.example.com/v1",
+      api: "openai-responses",
+    });
+  });
+
+  it("drops the api field when switching back to Chat Completions", async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn().mockResolvedValue(undefined);
+    render(
+      <WorkBuddyProviderForm
+        appId="workbuddy"
+        providerId="deepseek"
+        initialData={{
+          name: "DeepSeek",
+          settingsConfig: {
+            ...existing,
+            url: "https://api.example.com/v1/responses",
+            api: "openai-responses",
+          },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    await user.click(
+      screen.getByRole("combobox", { name: "opencode.npmPackage" }),
+    );
+    await user.click(
+      await screen.findByRole("option", { name: "OpenAI Chat Completions" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toEqual({
+      ...existing,
+      url: "https://api.example.com/v1/chat/completions",
     });
   });
 

@@ -150,8 +150,8 @@ export function setWorkBuddyCanDisableThinking(
 
 /**
  * CC Switch 侧的供应商配置：`vendor` / `url` / `apiKey` 写入时复制到每个模型条目。
- * 只走 OpenAI Chat Completions，`url` 填完整的 `/chat/completions` 地址。
- * 旧条目可能带 `api` 字段（以前可选 Responses），编辑保存时原样保留、同样复制到条目。
+ * 省略 `api` 时走 OpenAI Chat Completions，`url` 填完整的 `/chat/completions` 地址；
+ * `api: "openai-responses"` 时走 OpenAI Responses，`url` 填基础地址，WorkBuddy 请求 `{url}/responses`。
  */
 export interface WorkBuddySettingsConfig {
   vendor?: string;
@@ -174,12 +174,24 @@ export const WORKBUDDY_DEFAULT_CONFIG: WorkBuddySettingsConfig = {
   models: [],
 };
 
+/** 去掉末尾的接口路径；`?api-version=` 之类的查询参数单独留着。 */
+function splitEndpoint(url: string): [base: string, query: string] {
+  const [, path, query] = /^([^?#]*)(.*)$/.exec(url.trim()) ?? ["", "", ""];
+  return [
+    path.replace(/(?:\/+(?:chat\/completions|responses))?\/*$/, ""),
+    query,
+  ];
+}
+
 /** WorkBuddy 自定义模型要求填完整接口地址。 */
-export function chatCompletionsUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, "");
-  return /\/chat\/completions$/.test(trimmed)
-    ? trimmed
-    : `${trimmed}/chat/completions`;
+export function chatCompletionsUrl(url: string): string {
+  const [base, query] = splitEndpoint(url);
+  return `${base}/chat/completions${query}`;
+}
+
+/** Responses 填基础地址：WorkBuddy 内置的引擎不去掉 `/chat/completions`，留着会拼出错误的路径。 */
+export function responsesBaseUrl(url: string): string {
+  return splitEndpoint(url).join("");
 }
 
 // Pi 里走 Responses、但同一地址也支持 Chat Completions 的预设，按预设名登记：

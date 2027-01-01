@@ -1392,6 +1392,7 @@
       "providerKeyLockedHint": "이 식별자는 models.json에서 이 공급자에 속한 항목을 구분하는 데 사용되므로 공급자를 만든 후에는 변경할 수 없습니다.",
       "url": "요청 URL",
       "urlHint": "전체 경로를 입력하세요. 보통 /chat/completions로 끝납니다.",
+      "urlResponsesHint": "기본 URL을 입력하세요. 보통 /v1로 끝납니다. /responses는 WorkBuddy가 자동으로 추가합니다.",
       "vendor": "공급업체 라벨",
       "modelsHint": "모델을 하나 이상 추가하세요. 모델 ID는 그대로 API에 전송됩니다. WorkBuddy는 아직 같은 모델을 중복으로 추가할 수 없으므로, 같은 모델 ID는 하나의 카드에만 추가할 수 있습니다. 이름을 비워 두면 WorkBuddy 메뉴에 \"공급업체 라벨:모델 ID\"로 표시됩니다.",
       "maxInputTokens": "최대 입력 토큰",

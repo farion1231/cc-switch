@@ -1392,6 +1392,7 @@
       "providerKeyLockedHint": "A chave marca as entradas deste provedor no models.json, por isso não pode ser alterada após a criação.",
       "url": "URL de Solicitação",
       "urlHint": "Informe o caminho completo, geralmente terminando em /chat/completions.",
+      "urlResponsesHint": "Informe a URL base, geralmente terminando em /v1. O WorkBuddy adiciona /responses automaticamente.",
       "vendor": "Rótulo do fornecedor",
       "modelsHint": "Adicione pelo menos um modelo. O ID do modelo é enviado à API como está. O WorkBuddy ainda não suporta adicionar o mesmo modelo mais de uma vez, então um ID de modelo pode estar em apenas um cartão. Com o nome em branco, o menu do WorkBuddy mostra \"rótulo do fornecedor:ID do modelo\".",
       "maxInputTokens": "Máximo de tokens de entrada",

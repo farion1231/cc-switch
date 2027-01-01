@@ -430,6 +430,15 @@ describe("fillWorkBuddyModel", () => {
     expect(
       fillWorkBuddyModel({ id: "m" }, metadata, "https://api.moonshot.cn/v1"),
     ).not.toHaveProperty("reasoning");
+    // Responses 总是发送强度，不看地址
+    expect(
+      fillWorkBuddyModel(
+        { id: "m" },
+        metadata,
+        "https://api.moonshot.cn/v1",
+        "openai-responses",
+      ),
+    ).toMatchObject(efforts);
     // 已有的强度或映射不动
     const kept = {
       id: "m",
