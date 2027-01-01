@@ -411,6 +411,9 @@ fn apply_provider_unchecked(
     {
         return Err(AppError::InvalidInput("Update the secondary model selection in Kimi Code before removing this model or provider".into()));
     }
+    if config.is_none() && leaves_no_subagent_model(&document, id) {
+        return Err(AppError::InvalidInput("Update the secondary model selection in Kimi Code before removing this model or provider".into()));
+    }
     if let Some(config) = &config {
         for (key, _) in config["models"].as_object().unwrap() {
             if models
@@ -451,6 +454,38 @@ fn apply_provider_unchecked(
         document["providers"].as_object_mut().unwrap().remove(id);
     }
     Ok(document)
+}
+
+/// Whether removing provider `id` empties the subagent model pool. Kimi Code ignores names in
+/// `secondary_model.providers` that no longer exist, but refuses to start a subagent when the
+/// list ends up offering no model at all.
+fn leaves_no_subagent_model(document: &Value, id: &str) -> bool {
+    let Some(secondary) = document.get("secondary_model") else {
+        return false;
+    };
+    let providers: Vec<&str> = secondary
+        .get("providers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !providers.contains(&id)
+        || secondary.get("follow_main") == Some(&Value::Bool(true))
+        || secondary
+            .get("models")
+            .and_then(Value::as_object)
+            .is_some_and(|models| !models.is_empty())
+    {
+        return false;
+    }
+    !document
+        .get("models")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(_, model)| model.get("provider").and_then(Value::as_str))
+        .any(|provider| provider != id && providers.contains(&provider))
 }
 
 pub(crate) fn save_and_commit<T>(
@@ -1184,6 +1219,28 @@ mod tests {
         let bytes = fs::read(&path).unwrap();
         assert!(update(&path, "custom", None, false).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
+
+        // Only the last provider that still offers a subagent model is protected.
+        let other = "[providers.other]\ntype='openai'\n[models.o]\nprovider='other'\nmodel='o'\n";
+        for (secondary, extra, removable) in [
+            ("providers=['custom']", "", false),
+            ("providers=['custom','other']", "", false),
+            ("providers=['custom']", other, false),
+            ("providers=['custom','other']", other, true),
+            ("providers=['custom']\nfollow_main=true", "", true),
+            ("providers=['other']", other, true),
+        ] {
+            fs::write(
+                &path,
+                format!("{initial}\n{extra}\n[secondary_model]\n{secondary}\n"),
+            )
+            .unwrap();
+            assert_eq!(
+                update(&path, "custom", None, false).is_ok(),
+                removable,
+                "{secondary} / {extra}"
+            );
+        }
     }
 
     #[test]
