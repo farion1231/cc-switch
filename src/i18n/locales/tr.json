@@ -5590,6 +5590,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "Anahtar ve adres Kimi Code model kayıt listesinden gelir; bunları Kimi Code içinde değiştirin. Liste yenilendiğinde buradaki modeller de güncellenir.",
     "oauth": {
       "title": "Kimi Code resmî oturumu",
       "region": "Oturum açma bölgesi",

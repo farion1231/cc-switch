@@ -5657,6 +5657,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "The key and URL come from a Kimi Code model registry, so change them in Kimi Code. Refreshing the registry also updates the models here.",
     "oauth": {
       "title": "Kimi Code official sign-in",
       "region": "Sign-in region",

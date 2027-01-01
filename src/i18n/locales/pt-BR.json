@@ -5657,6 +5657,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "A chave e a URL vêm de um registro de modelos do Kimi Code; altere-as no Kimi Code. Ao atualizar o registro, os modelos daqui também mudam.",
     "oauth": {
       "title": "Login oficial do Kimi Code",
       "region": "Região de login",

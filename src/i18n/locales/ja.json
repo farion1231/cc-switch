@@ -5657,6 +5657,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "キーと URL は Kimi Code のモデルレジストリから取得しています。変更は Kimi Code で行ってください。レジストリを更新すると、ここのモデルも更新されます。",
     "oauth": {
       "title": "Kimi Code 公式ログイン",
       "region": "ログイン地域",

@@ -5657,6 +5657,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "Schlüssel und URL stammen aus einer Modell-Registry von Kimi Code; ändern Sie sie dort. Beim Aktualisieren der Registry werden auch die Modelle hier angepasst.",
     "oauth": {
       "title": "Offizielle Kimi-Code-Anmeldung",
       "region": "Anmelderegion",

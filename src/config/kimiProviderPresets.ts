@@ -39,6 +39,8 @@ export const kimiConfigSchema = z
         base_url: z.string().optional(),
         api_key: z.string().optional(),
         api_key_env: z.string().optional(),
+        // `[provider_registries.<id>]` the provider was generated from (Kimi Code 2.11+)
+        registry: z.string().optional(),
         env: z.record(z.string(), z.string()).optional(),
         custom_headers: z.record(z.string(), z.string()).optional(),
         oauth: z

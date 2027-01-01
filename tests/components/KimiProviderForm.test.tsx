@@ -762,4 +762,27 @@ describe("KimiProviderForm", () => {
       expect(fetchRequest).toMatchObject({ apiFormat: "anthropic-messages" }),
     );
   });
+
+  it("leaves the key of a model registry provider to Kimi Code", async () => {
+    const user = userEvent.setup();
+    const fromRegistry = {
+      provider: {
+        type: "openai",
+        base_url: "https://acme.example.com/v1",
+        registry: "corp",
+      },
+      models: { "acme/m": { model: "m", max_context_size: 1000 } },
+    };
+    const submit = setup(vi.fn(), undefined, fromRegistry);
+    expect(screen.getByText("kimi.registryManaged")).toBeInTheDocument();
+    expect(document.getElementById("kimi-api-key")).toBeNull();
+    // 刷新目录会删掉手加的模型
+    expect(document.getElementById("kimi-add-model")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).provider).toEqual(
+      fromRegistry.provider,
+    );
+  });
 });

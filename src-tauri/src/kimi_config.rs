@@ -193,6 +193,7 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
             .get("api_key_env")
             .and_then(Value::as_str)
             .is_none_or(|value| value.trim().is_empty())
+        && registry_id(provider).is_none()
         && provider
             .get("env")
             .and_then(Value::as_object)
@@ -264,6 +265,45 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
     Ok(())
 }
 
+/// The model registry (`[provider_registries.<id>]`, Kimi Code 2.11) a provider was generated
+/// from. Kimi Code takes the key from the registry and rewrites the connection on refresh.
+fn registry_id(provider: &Value) -> Option<&str> {
+    provider
+        .get("registry")
+        .and_then(Value::as_str)
+        .filter(|id| !id.trim().is_empty())
+}
+
+/// Record in the registry's `exclude` list whether provider `id` was removed, as Kimi Code does;
+/// otherwise its next refresh would add the provider back.
+fn set_registry_excluded(document: &mut Value, registry: &str, id: &str, excluded: bool) {
+    let Some(registry) = document
+        .get_mut("provider_registries")
+        .and_then(|registries| registries.get_mut(registry))
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    let mut names = registry
+        .get("exclude")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if names.iter().any(|name| name == id) == excluded {
+        return;
+    }
+    if excluded {
+        names.push(json!(id));
+    } else {
+        names.retain(|name| name != id);
+    }
+    if names.is_empty() {
+        registry.remove("exclude");
+    } else {
+        registry.insert("exclude".into(), Value::Array(names));
+    }
+}
+
 /// Preserve TOML comments and all tables outside the edited provider's nodes.
 fn write(path: &Path, before: &Value, after: &Value) -> Result<(), AppError> {
     let text = {
@@ -275,7 +315,7 @@ fn write(path: &Path, before: &Value, after: &Value) -> Result<(), AppError> {
         let next = serialized
             .parse::<toml_edit::DocumentMut>()
             .map_err(|e| AppError::Config(e.to_string()))?;
-        for section in ["providers", "models", "services"] {
+        for section in ["providers", "models", "services", "provider_registries"] {
             let old = before.get(section).and_then(Value::as_object);
             let new = after.get(section).and_then(Value::as_object);
             if old == new {
@@ -324,12 +364,17 @@ fn apply_provider(
     // An official node is created by signing in. Edits may change its models,
     // but the connection (endpoint and login reference) stays as signed in.
     // Removing it keeps the credential, so the card can be added back.
-    let official = before
+    let current = before
         .get("providers")
-        .and_then(|providers| providers.get(id))
+        .and_then(|providers| providers.get(id));
+    let official = current
         .filter(|provider| is_official_provider(&json!({"provider": provider})))
         .cloned();
-    let config = match (&official, config) {
+    // The same goes for a provider generated from a model registry.
+    let pinned = official
+        .as_ref()
+        .or(current.filter(|provider| registry_id(provider).is_some()));
+    let config = match (pinned, config) {
         (Some(node), Some(mut config)) => {
             config["provider"] = node.clone();
             Some(config)
@@ -337,7 +382,26 @@ fn apply_provider(
         (_, config) => config,
     };
     let removing = config.is_none();
+    let registry = match &config {
+        Some(config) => registry_id(&config["provider"]),
+        None => current.and_then(registry_id),
+    }
+    .map(str::to_string);
+    if let Some(registry) = registry.as_deref().filter(|_| !removing) {
+        if before
+            .get("provider_registries")
+            .and_then(|registries| registries.get(registry))
+            .is_none()
+        {
+            return Err(AppError::InvalidInput(format!(
+                "This provider comes from the Kimi Code model registry '{registry}', which is no longer configured. Import the registry again in Kimi Code"
+            )));
+        }
+    }
     let mut after = apply_provider_unchecked(before, id, config, create)?;
+    if let Some(registry) = registry {
+        set_registry_excluded(&mut after, &registry, id, removing);
+    }
     if official.is_some() && removing {
         repoint_services(before, &mut after, id);
     }
@@ -808,6 +872,44 @@ pub(crate) fn save_oauth_login(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn registry_providers_keep_their_connection_and_stay_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let initial = "default_model='o'\n# keep\n[providers.other]\ntype='openai'\napi_key='k'\n[models.o]\nprovider='other'\nmodel='o'\nmax_context_size=1000\n[provider_registries.corp]\nurl='https://models.example.com/api.json'\napi_key='registry-key'\n[providers.acme]\ntype='openai'\nbase_url='https://acme.example.com/v1'\nregistry='corp'\n[models.\"acme/m\"]\nprovider='acme'\nmodel='m'\nmax_context_size=1000\n";
+        fs::write(&path, initial).unwrap();
+        let mut card = json!({
+            "provider": read(&path).unwrap()["providers"]["acme"],
+            "models": {"acme/m": {"model": "m", "max_context_size": 2000}}
+        });
+        // The registry holds the key, so the card needs none and a new one is not written.
+        card["provider"]["api_key"] = json!("typed-here");
+        update(&path, "acme", Some(card.clone()), false).unwrap();
+        let saved = read(&path).unwrap();
+        assert!(saved["providers"]["acme"].get("api_key").is_none());
+        assert_eq!(saved["models"]["acme/m"]["max_context_size"], 2000);
+
+        card["provider"].as_object_mut().unwrap().remove("api_key");
+        update(&path, "acme", None, false).unwrap();
+        let removed = read(&path).unwrap();
+        assert!(removed["providers"].get("acme").is_none());
+        assert_eq!(
+            removed["provider_registries"]["corp"],
+            json!({"url": "https://models.example.com/api.json", "api_key": "registry-key", "exclude": ["acme"]})
+        );
+        assert!(fs::read_to_string(&path).unwrap().contains("# keep"));
+
+        update(&path, "acme", Some(card.clone()), true).unwrap();
+        let added = read(&path).unwrap();
+        assert_eq!(added["providers"]["acme"]["registry"], "corp");
+        assert!(added["provider_registries"]["corp"]
+            .get("exclude")
+            .is_none());
+
+        card["provider"]["registry"] = json!("gone");
+        assert!(update(&path, "new", Some(card), true).is_err());
+    }
 
     #[test]
     fn official_card_names_follow_nickname_then_provider_key() {

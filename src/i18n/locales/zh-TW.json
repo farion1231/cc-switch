@@ -5657,6 +5657,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "Key 和位址來自 Kimi Code 的模型目錄，請在 Kimi Code 裡修改；重新整理目錄時，這裡的模型會跟著更新。",
     "oauth": {
       "title": "Kimi Code 官方登入",
       "region": "登入區域",

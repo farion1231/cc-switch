@@ -236,6 +236,8 @@ export function KimiProviderForm({
       ? config.provider.oauth?.key?.replace(/^oauth\//, "")
       : undefined;
   const isOfficial = Boolean(officialSlot);
+  // Kimi Code 按模型目录生成的供应商：Key 和地址取自目录，刷新时模型也跟着目录走。
+  const isFromRegistry = isEdit && Boolean(config.provider.registry?.trim());
   // 编辑框里的内容坏着时上面的字段是锁住的，先改好它（编辑框自己会显示错误）
   const issues: FormIssue[] = textError
     ? [{ field: "kimi-settings-config", message: "" }]
@@ -248,8 +250,9 @@ export function KimiProviderForm({
               duplicate,
             })),
         ...nameIssues(t, name),
-        ...apiKeyIssues(t, "kimi-api-key", hasApiKey),
-        ...((isEdit || isCloud) && config.provider.base_url === undefined
+        ...apiKeyIssues(t, "kimi-api-key", hasApiKey || isFromRegistry),
+        ...(isFromRegistry ||
+        ((isEdit || isCloud) && config.provider.base_url === undefined)
           ? []
           : urlIssues(t, "kimi-base-url", config.provider.base_url ?? "")),
         ...modelIssues(
@@ -603,9 +606,13 @@ export function KimiProviderForm({
               />
             }
           />
-          {isOfficial ? (
+          {isOfficial || isFromRegistry ? (
             <p className="text-sm text-fg-2">
-              {t("kimi.oauth.connectionManaged")}
+              {t(
+                isOfficial
+                  ? "kimi.oauth.connectionManaged"
+                  : "kimi.registryManaged",
+              )}
             </p>
           ) : (
             <>
@@ -671,47 +678,52 @@ export function KimiProviderForm({
                   {t("kimi.modelSelectionHint")}
                 </HelpTip>
               </div>
-              <div className="flex gap-1">
-                <FetchedModelPicker
-                  models={fetchedModels}
-                  configuredModelIds={Object.values(config.models).map(
-                    (model) => model.model,
-                  )}
-                  onApply={handleApplyFetchedModels}
-                  onFetch={handleFetchModels}
-                  isFetching={isFetchingModels}
-                  metadataSource={{ baseUrl, presets: kimiPresetModelSources }}
-                />
-                <Button
-                  id="kimi-add-model"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 gap-1"
-                  onClick={() => {
-                    let index = Object.keys(config.models).length + 1;
-                    let key = `${modelKeyPrefix}/model-${index}`;
-                    while (
-                      Object.prototype.hasOwnProperty.call(config.models, key)
-                    )
-                      key = `${modelKeyPrefix}/model-${++index}`;
-                    placeholderContextKeys.current.add(key);
-                    update({
-                      ...config,
-                      models: {
-                        ...config.models,
-                        [key]: {
-                          model: "",
-                          max_context_size: PLACEHOLDER_CONTEXT_SIZE,
+              {!isFromRegistry && (
+                <div className="flex gap-1">
+                  <FetchedModelPicker
+                    models={fetchedModels}
+                    configuredModelIds={Object.values(config.models).map(
+                      (model) => model.model,
+                    )}
+                    onApply={handleApplyFetchedModels}
+                    onFetch={handleFetchModels}
+                    isFetching={isFetchingModels}
+                    metadataSource={{
+                      baseUrl,
+                      presets: kimiPresetModelSources,
+                    }}
+                  />
+                  <Button
+                    id="kimi-add-model"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1"
+                    onClick={() => {
+                      let index = Object.keys(config.models).length + 1;
+                      let key = `${modelKeyPrefix}/model-${index}`;
+                      while (
+                        Object.prototype.hasOwnProperty.call(config.models, key)
+                      )
+                        key = `${modelKeyPrefix}/model-${++index}`;
+                      placeholderContextKeys.current.add(key);
+                      update({
+                        ...config,
+                        models: {
+                          ...config.models,
+                          [key]: {
+                            model: "",
+                            max_context_size: PLACEHOLDER_CONTEXT_SIZE,
+                          },
                         },
-                      },
-                    });
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("opencode.addModel")}
-                </Button>
-              </div>
+                      });
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t("opencode.addModel")}
+                  </Button>
+                </div>
+              )}
             </div>
             {Object.keys(config.models).length === 0 ? (
               <NoModels

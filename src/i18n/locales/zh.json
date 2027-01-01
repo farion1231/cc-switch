@@ -5657,6 +5657,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "Key 和地址来自 Kimi Code 的模型目录，请在 Kimi Code 里改；刷新目录时，这里的模型会跟着更新。",
     "oauth": {
       "title": "Kimi Code 官方登录",
       "region": "登录区域",

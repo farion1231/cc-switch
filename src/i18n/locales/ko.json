@@ -5657,6 +5657,7 @@
     }
   },
   "kimi": {
+    "registryManaged": "키와 주소는 Kimi Code의 모델 레지스트리에서 가져오므로 Kimi Code에서 변경하세요. 레지스트리를 새로 고치면 여기의 모델도 업데이트됩니다.",
     "oauth": {
       "title": "Kimi Code 공식 로그인",
       "region": "로그인 지역",
