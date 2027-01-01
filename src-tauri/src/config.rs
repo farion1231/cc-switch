@@ -468,6 +468,46 @@ pub fn read_json_file<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, AppE
     serde_json::from_str(&content).map_err(|e| AppError::json(path, e))
 }
 
+/// Create a directory and provide a useful error when a Windows directory
+/// reparse point exists but its target cannot be reached. Besides a missing
+/// target, a process running under RedirectionGuard (inherited from `msiexec`)
+/// cannot follow the link either, so the message also suggests a restart.
+pub fn ensure_dir_exists(path: &Path) -> Result<(), AppError> {
+    match fs::create_dir_all(path) {
+        Ok(()) => Ok(()),
+        #[cfg(windows)]
+        Err(_) if is_unreachable_directory_reparse_point(path) => Err(AppError::localized(
+            "config.directory_junction_unreachable",
+            format!(
+                "无法访问配置目录链接指向的位置：{}。请确认目标磁盘已挂载、目录还在；如果目录能正常打开，请完全退出 CC Switch 后重新打开。",
+                path.display()
+            ),
+            format!(
+                "Cannot access the location that the configuration directory link points to: {}. Make sure the target drive is mounted and the directory still exists. If the directory opens normally, quit CC Switch completely and open it again.",
+                path.display()
+            ),
+        )),
+        Err(error) => Err(AppError::io(path, error)),
+    }
+}
+
+#[cfg(windows)]
+fn is_unreachable_directory_reparse_point(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    let attributes = metadata.file_attributes();
+
+    attributes & FILE_ATTRIBUTE_DIRECTORY != 0
+        && attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        && fs::metadata(path).is_err()
+}
+
 /// 递归排序 JSON 对象的键（按字母顺序），确保序列化输出是确定性的
 fn sort_json_keys(value: &Value) -> Value {
     match value {
@@ -492,7 +532,7 @@ pub fn write_json_file_with_contents<T: Serialize>(
 ) -> Result<Vec<u8>, AppError> {
     // 确保目录存在
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_dir_exists(parent)?;
     }
 
     let contents = sorted_json_bytes(data)?;
@@ -523,7 +563,7 @@ pub fn write_json_file_private<T: Serialize>(path: &Path, data: &T) -> Result<()
 /// 原子写入文本文件（用于 TOML/纯文本）
 pub fn write_text_file(path: &Path, data: &str) -> Result<(), AppError> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_dir_exists(parent)?;
     }
     atomic_write(path, data.as_bytes())
 }
@@ -633,7 +673,7 @@ pub(crate) fn stage_write(
     let path = resolved.as_path();
 
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        ensure_dir_exists(parent)?;
     }
 
     let parent = path
@@ -1154,6 +1194,80 @@ mod tests {
             .tempdir_in(&root)
             .unwrap();
         assert_atomic_write_replaces_existing_file(dir.path());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn write_text_file_supports_existing_directory_junction() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let target = temp.path().join("target");
+        let junction = temp.path().join("junction");
+        fs::create_dir(&target).expect("create junction target");
+
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .expect("run mklink");
+        assert!(status.success(), "create directory junction");
+
+        fs::create_dir_all(&junction)
+            .expect("standard create_dir_all accepts a reachable directory junction");
+
+        let file = junction.join("config.toml");
+        write_text_file(&file, "model = \"gpt-test\"\n").expect("write through directory junction");
+        assert_eq!(
+            fs::read_to_string(target.join("config.toml")).expect("read target file"),
+            "model = \"gpt-test\"\n"
+        );
+
+        write_text_file_private(&file, "model = \"gpt-private-test\"\n")
+            .expect("write private config through directory junction");
+        assert_eq!(
+            fs::read_to_string(target.join("config.toml")).expect("read private target file"),
+            "model = \"gpt-private-test\"\n"
+        );
+
+        fs::remove_dir(&junction).expect("remove directory junction");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn write_text_file_reports_unreachable_directory_junction_target() {
+        let temp = tempfile::tempdir().expect("create temp dir");
+        let target = temp.path().join("target");
+        let junction = temp.path().join("junction");
+        fs::create_dir(&target).expect("create junction target");
+
+        let status = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&target)
+            .status()
+            .expect("run mklink");
+        assert!(status.success(), "create directory junction");
+        fs::remove_dir(&target).expect("remove junction target");
+
+        let file = junction.join("config.toml");
+        for result in [
+            write_text_file(&file, "model = \"gpt-test\"\n"),
+            write_text_file_private(&file, "model = \"gpt-test\"\n"),
+        ] {
+            let error = result.expect_err("an unreachable junction target must fail");
+            match error {
+                AppError::Localized { key, zh, en } => {
+                    assert_eq!(key, "config.directory_junction_unreachable");
+                    assert!(zh.contains(&junction.display().to_string()));
+                    assert!(zh.contains("无法访问配置目录链接指向的位置"));
+                    assert!(en.contains(&junction.display().to_string()));
+                    assert!(en.contains("Cannot access the location"));
+                }
+                other => panic!("expected localized junction diagnostic, got {other:?}"),
+            }
+        }
+
+        fs::remove_dir(&junction).expect("remove directory junction");
     }
 
     #[test]
