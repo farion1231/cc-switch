@@ -28,6 +28,7 @@ const OPENCLAW_DEFAULT_SOURCE: &str = r#"{
   }
 }
 "#;
+const LEGACY_EMPTY_MODELS: &str = "{\n    mode: 'merge',\n    providers: {},\n  }";
 const OPENCLAW_TOOLS_PROFILES: &[&str] = &["minimal", "coding", "messaging", "full"];
 
 // ============================================================================
@@ -288,7 +289,14 @@ impl OpenClawConfigDocument {
 
         // Earlier releases wrote bare root keys and a trailing comma even in .json files.
         for pair in key_value_pairs.iter_mut() {
-            pair.key = make_json5_key(&json5_key_name(&pair.key)?);
+            let name = json5_key_name(&pair.key)?;
+            // Only replace the exact old seed. User-edited JSON5 may contain comments.
+            if key != "models" && name == "models" && pair.value.to_string() == LEGACY_EMPTY_MODELS
+            {
+                pair.value =
+                    value_to_rt_value(&default_openclaw_config_value()["models"], &child_indent)?;
+            }
+            pair.key = make_json5_key(&name);
         }
         let quoted_key = make_json5_key(key);
         if let Some(existing) = key_value_pairs
@@ -950,7 +958,7 @@ mod tests {
         let source = r#"{
   // top-level comment
   models: {
-    mode: 'merge',
+    mode: 'merge', // custom settings
     providers: {},
   },
 }
@@ -968,6 +976,7 @@ mod tests {
 
             let written = fs::read_to_string(get_openclaw_config_path()).unwrap();
             assert!(written.contains("// top-level comment"));
+            assert!(written.contains("mode: 'merge', // custom settings"));
             assert!(written.contains("\"agents\": {"));
             assert!(written.contains("provider/model"));
         });
@@ -1028,6 +1037,8 @@ mod tests {
             assert!(first_outcome.backup_path.is_some());
 
             let first_written = fs::read_to_string(get_openclaw_config_path()).unwrap();
+            let strict: Value = serde_json::from_str(&first_written).unwrap();
+            assert_eq!(strict["models"], default_openclaw_config_value()["models"]);
             let backup_dir = get_app_config_dir().join("backups").join("openclaw");
             let backup_count = fs::read_dir(&backup_dir).unwrap().count();
             assert_eq!(backup_count, 1);
