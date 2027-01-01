@@ -32,6 +32,7 @@ import type { ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory, ProviderMeta } from "@/types";
 import {
   COPILOT_API_FORMATS,
+  COPILOT_PROVIDER_TYPES,
   COPILOT_OFFICIAL_PRESET_ID,
   COPILOT_REASONING_EFFORTS,
   applyCopilotApiFormat,
@@ -420,7 +421,13 @@ export function CopilotProviderForm({
   const apiKey = provider.apiKey ?? "";
   const credential = apiKey.trim() || provider.bearerToken?.trim() || "";
   const providerType = provider.type || "openai";
-  const apiFormat = copilotApiFormatOf(provider);
+  // 用户在 Copilot 里加的类型（如 google）表单没有对应格式，照原样显示，不冒充 OpenAI。
+  const nativeType = (COPILOT_PROVIDER_TYPES as readonly string[]).includes(
+    providerType,
+  )
+    ? undefined
+    : providerType;
+  const apiFormat = nativeType ?? copilotApiFormatOf(provider);
   const duplicate =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(existing?.providers ?? {}, cardId);
@@ -1035,6 +1042,9 @@ export function CopilotProviderForm({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
+                    {nativeType && (
+                      <SelectItem value={nativeType}>{nativeType}</SelectItem>
+                    )}
                     {COPILOT_API_FORMATS.map((format) => (
                       <SelectItem key={format.id} value={format.id}>
                         {format.label}
