@@ -46,6 +46,13 @@ fn desktop_label(app: &AppType) -> &'static str {
     }
 }
 
+/// The installed Codex desktop app's executable, looked up afresh on every call.
+#[cfg(windows)]
+pub(crate) fn codex_executable(home: &std::path::Path) -> Option<std::path::PathBuf> {
+    platform::find_target(&AppType::Codex, home, &platform::Discovery::default())
+        .map(|target| target.executable)
+}
+
 #[derive(Clone, Default)]
 pub struct DesktopApps {
     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

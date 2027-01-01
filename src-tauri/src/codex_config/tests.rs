@@ -4209,6 +4209,38 @@ fn codex_cli_candidates_try_the_newest_desktop_version_first() {
 }
 
 #[test]
+fn windows_desktop_installation_prefers_the_app_then_the_newest_unpacked_cli() {
+    let temp = tempfile::tempdir().unwrap();
+    let bin = temp.path().join("OpenAI/Codex/bin");
+    assert!(codex_windows_desktop_installation_from(None, None).is_none());
+    assert!(codex_windows_desktop_installation_from(None, Some(&bin)).is_none());
+
+    let create = |path: PathBuf, age: u64| {
+        create_cli_candidate(&path);
+        let modified = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+    };
+    create(bin.join("896a0166b774037a/codex.exe"), 3600);
+    create(bin.join("1f0c9d2be47a6635/codex.exe"), 60);
+    create(bin.join("e78bad9887fa50cf/codex-command-runner.exe"), 0);
+    let unpacked = codex_windows_desktop_installation_from(None, Some(&bin)).unwrap();
+    assert_eq!(unpacked.path, bin.join("1f0c9d2be47a6635/codex.exe"));
+    assert_eq!(unpacked.version, None);
+
+    let app = temp
+        .path()
+        .join("OpenAI.Codex_26.1209.2770.0_x64__2p2nqsd0c76g0/app/ChatGPT.exe");
+    let installed = codex_windows_desktop_installation_from(Some(app.clone()), Some(&bin)).unwrap();
+    assert_eq!(installed.path, app);
+    assert_eq!(installed.version.as_deref(), Some("26.1209.2770.0"));
+}
+
+#[test]
 fn desktop_cli_versions_come_from_the_bundled_package_and_version_dirs() {
     let temp_home = tempfile::tempdir().expect("create temp home");
     let applications = temp_home.path().join("Applications");

@@ -3178,7 +3178,7 @@ async fn tool_installation_reports(
 pub struct ToolInstallationOverview {
     tool: &'static str,
     installs: Vec<ToolInstallLocation>,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     desktop_installed: bool,
     /// 这个工具跑在 WSL 里：本机清单说明不了 WSL 里装没装，前端等版本探测再分组。
     is_wsl: bool,
@@ -3203,6 +3203,9 @@ pub async fn list_tool_installations(
                 #[cfg(target_os = "macos")]
                 desktop_installed: tool == "codex"
                     && crate::codex_config::codex_macos_official_installation().is_some(),
+                #[cfg(target_os = "windows")]
+                desktop_installed: tool == "codex"
+                    && crate::codex_config::codex_windows_desktop_installation().is_some(),
                 is_wsl: tool_runs_in_wsl(tool),
                 error,
             }

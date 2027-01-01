@@ -123,8 +123,8 @@ fn opencode_manual_update_for_version(
         )
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn should_fallback_to_macos_codex_desktop(
+#[cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
+fn should_fallback_to_codex_desktop(
     tool: &str,
     local_version: Option<&str>,
     installed_but_broken: bool,
@@ -238,12 +238,21 @@ pub(super) async fn get_single_tool_version_impl(
     } else {
         None
     };
-    #[cfg(not(target_os = "macos"))]
+    // A desktop app on the Windows side says nothing about a Codex set up inside WSL.
+    #[cfg(target_os = "windows")]
+    let desktop_installation = if tool == "codex" && wsl_distro.is_none() {
+        tokio::task::spawn_blocking(crate::codex_config::codex_windows_desktop_installation)
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let desktop_installation = None;
 
-    #[cfg(target_os = "macos")]
-    if should_fallback_to_macos_codex_desktop(tool, local_version.as_deref(), installed_but_broken)
-    {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    if should_fallback_to_codex_desktop(tool, local_version.as_deref(), installed_but_broken) {
         if let Some(desktop) = desktop_installation {
             return ToolVersion {
                 name: tool.to_string(),
@@ -2611,17 +2620,15 @@ mod tests {
     }
 
     #[test]
-    fn macos_codex_desktop_fallback_only_runs_when_standalone_cli_is_absent() {
-        assert!(should_fallback_to_macos_codex_desktop("codex", None, false));
-        assert!(!should_fallback_to_macos_codex_desktop(
+    fn codex_desktop_fallback_only_runs_when_standalone_cli_is_absent() {
+        assert!(should_fallback_to_codex_desktop("codex", None, false));
+        assert!(!should_fallback_to_codex_desktop(
             "codex",
             Some("0.98.0"),
             false
         ));
-        assert!(!should_fallback_to_macos_codex_desktop("codex", None, true));
-        assert!(!should_fallback_to_macos_codex_desktop(
-            "claude", None, false
-        ));
+        assert!(!should_fallback_to_codex_desktop("codex", None, true));
+        assert!(!should_fallback_to_codex_desktop("claude", None, false));
     }
 
     #[test]

@@ -1982,6 +1982,64 @@ describe("AppsPage installation channels", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("shows Codex Desktop on Windows and still offers a standalone CLI install", async () => {
+    const userAgent = vi
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Windows NT 10.0");
+    try {
+      const path =
+        "C:\\Users\\me\\AppData\\Local\\OpenAI\\Codex\\bin\\1f0c9d2be47a6635\\codex.exe";
+      const original = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) =>
+        ((await original(tools)) as ToolVersions).map((version) =>
+          version.name === "codex"
+            ? {
+                ...version,
+                env_type: "windows",
+                version: null,
+                latest_version: null,
+                desktop_managed: true,
+                desktop_installation: { path, version: null },
+              }
+            : version,
+        ),
+      );
+      mocks.getToolInstallationReports.mockImplementation(
+        async (tools: string[]) => tools.map((tool) => report(tool)),
+      );
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "codex", installs: [], desktop_installed: true },
+      ]);
+      // Windows resolves the unpacked CLI but has no "Official" choice to offer.
+      mocks.getPreferredToolInstallation.mockResolvedValue({
+        supported: true,
+        bundled_available: false,
+        path: null,
+        disabled_paths: [],
+        selected_path: path,
+        selection: "bundled",
+      });
+
+      await renderApps();
+      const row = card("Codex");
+      expect(row.getByText("appsPage.detectedInstalled")).toBeVisible();
+      expect(row.getByText(path)).toBeVisible();
+      expect(row.queryByText("common.notInstalled")).toBeNull();
+
+      await userEvent.click(row.getByRole("button", { name: "Codex" }));
+      await userEvent.click(
+        await row.findByRole("button", { name: "settings.toolInstall" }),
+      );
+      expect(
+        within(screen.getByRole("dialog")).getAllByRole("button", {
+          name: /^settings\.toolInstall /,
+        }).length,
+      ).toBeGreaterThan(0);
+    } finally {
+      userAgent.mockRestore();
+    }
+  });
+
   it("can reset a missing OpenCode CLI preference when only the bundled CLI remains", async () => {
     mocks.opencodeDesktopStatus = {
       supported: true,
