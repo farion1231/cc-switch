@@ -11,6 +11,7 @@ use crate::database::Database;
 use crate::error::AppError;
 use crate::prompt_files::{prompt_file_path, validate_prompt_content};
 use crate::proxy::json_canonical::short_sha256_hex;
+use crate::scope::Feature;
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
 use crate::services::prompt::{prompt_write_lock, PROMPT_FILE_LOCK};
 use crate::store::AppState;
@@ -358,6 +359,7 @@ impl SharedPromptService {
     }
 
     pub fn upsert(state: &AppState, shared: SharedPrompt) -> Result<(), AppError> {
+        Feature::Prompts.require()?;
         let shared = SharedPrompt {
             name: shared.name.trim().to_string(),
             content: shared.content.trim().to_string(),
@@ -408,6 +410,7 @@ impl SharedPromptService {
     }
 
     pub fn delete(state: &AppState, id: &str) -> Result<(), AppError> {
+        Feature::Prompts.require()?;
         let _guard = lock_file_operation(&PROMPT_FILE_LOCK);
         let mut set = SharedPromptSet::load(&state.db)?;
         let Some(shared) = set.find(id) else {
@@ -458,6 +461,7 @@ impl SharedPromptService {
     }
 
     pub fn keep_edit(state: &AppState, app: &AppType, id: &str) -> Result<(), AppError> {
+        Feature::Prompts.require_for(app)?;
         let _guard = lock_file_operation(&PROMPT_FILE_LOCK);
         let mut set = SharedPromptSet::load(&state.db)?;
         let live = read_live(&prompt_file_path(app)?)?;
@@ -476,8 +480,28 @@ impl SharedPromptService {
     }
 
     pub fn discard_edit(state: &AppState, app: &AppType, id: &str) -> Result<(), AppError> {
+        Feature::Prompts.require_for(app)?;
         let _guard = lock_file_operation(&PROMPT_FILE_LOCK);
         SharedPromptSet::load(&state.db)?.project(app, Some(id))
+    }
+
+    /// 补上应用停用期间对共用提示词的改动。期间新勾选的那些在文件里还没有标记，和首次勾选
+    /// 一样不认领应用自己的同文段落。
+    pub(crate) fn resume_for_app(state: &AppState, app: &AppType) -> Result<(), AppError> {
+        let _guard = lock_file_operation(&PROMPT_FILE_LOCK);
+        let mut set = SharedPromptSet::load(&state.db)?;
+        for shared in &mut set.0 {
+            shared.apps_added = vec![app.as_str().to_string()];
+        }
+        set.project(app, None)
+    }
+
+    /// 至少勾选了一条共用提示词、且没有停用的应用。
+    pub(crate) fn ticked_apps(state: &AppState) -> Result<Vec<AppType>, AppError> {
+        let set = SharedPromptSet::load(&state.db)?;
+        Ok(prompt_apps()
+            .filter(|app| set.0.iter().any(|shared| shared.applies_to(app)))
+            .collect())
     }
 }
 
@@ -550,8 +574,11 @@ fn find_changed_app_ids(previous: &SharedPrompt, next: &SharedPrompt) -> Vec<Str
         .collect()
 }
 
+/// 停用的应用只在库里记勾选，不读写文件；重新启用时由 `resume_for_app` 补写。
 fn prompt_apps() -> impl Iterator<Item = AppType> {
-    AppType::all().filter(|app| !matches!(app, AppType::ClaudeDesktop))
+    Feature::Prompts
+        .apps()
+        .filter(|app| !matches!(app, AppType::ClaudeDesktop))
 }
 
 fn find_apps(app_ids: &[String]) -> impl Iterator<Item = AppType> + '_ {
@@ -1371,5 +1398,74 @@ mod tests {
         SharedPromptService::upsert(&state, base).unwrap();
         SharedPromptService::delete(&state, "base").unwrap();
         assert!(SharedPromptService::list(&state).unwrap().is_empty());
+    }
+
+    #[test]
+    #[serial]
+    fn a_disabled_app_is_left_alone_and_caught_up_when_enabled_again() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let codex = AppType::Codex;
+        let apps = [AppType::Claude, codex.clone()];
+        for app in &apps {
+            save_own(&state, app, "own", "tone\n\nmine", true);
+        }
+        SharedPromptService::upsert(&state, create_shared("base", "v1", &apps)).unwrap();
+        let untouched = live(&codex);
+        {
+            let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+            SharedPromptService::upsert(&state, create_shared("base", "v2", &apps)).unwrap();
+            SharedPromptService::upsert(&state, create_intro("intro", "tone", &apps)).unwrap();
+            assert!(visible(&AppType::Claude).ends_with("v2"));
+            assert!(SharedPromptService::discard_edit(&state, &codex, "base").is_err());
+
+            edit_live(&codex, "v1", "v1 edited");
+            assert_eq!(SharedPromptService::find_issues(&state).unwrap(), []);
+            edit_live(&codex, "v1 edited", "v1");
+            assert_eq!(live(&codex), untouched);
+        }
+
+        PromptService::resume_for_app(&state, codex.clone()).unwrap();
+        assert_eq!(visible(&codex), "tone\n\ntone\n\nmine\n\nv2");
+        assert_eq!(own_content(&state, &codex, "own"), "tone\n\nmine");
+    }
+
+    #[test]
+    #[serial]
+    fn resuming_an_app_restores_a_missing_file_and_covers_pi() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let _agent = TestAgentDir::new();
+        let apps = [AppType::Codex, AppType::Pi];
+        save_own(&state, &AppType::Codex, "own", "mine", true);
+        {
+            let _scope = crate::scope::enable_only_for_test(&[]);
+            SharedPromptService::upsert(&state, create_shared("base", "rules", &apps)).unwrap();
+            assert_eq!(live(&AppType::Codex), "mine");
+            assert!(!live_path(&AppType::Pi).exists());
+        }
+        std::fs::remove_file(live_path(&AppType::Codex)).unwrap();
+        for app in SharedPromptService::ticked_apps(&state).unwrap() {
+            PromptService::resume_for_app(&state, app).unwrap();
+        }
+        assert_eq!(visible(&AppType::Codex), "mine\n\nrules");
+        assert_eq!(visible(&AppType::Pi), "rules");
+    }
+
+    #[test]
+    #[serial]
+    fn shared_prompts_cannot_change_while_the_prompts_feature_is_off() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let claude = AppType::Claude;
+        save_own(&state, &claude, "own", "mine", true);
+        let shared = create_shared("base", "rules", &[claude.clone()]);
+        {
+            let _off = crate::scope::disable_features_for_test(&[Feature::Prompts]);
+            assert!(SharedPromptService::upsert(&state, shared).is_err());
+            assert!(SharedPromptService::delete(&state, "base").is_err());
+        }
+        assert_eq!(live(&claude), "mine");
+        assert_eq!(SharedPromptService::list(&state).unwrap(), []);
     }
 }

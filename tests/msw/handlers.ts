@@ -660,6 +660,9 @@ export const handlers = [
   ),
   // 应用页页头的「提示词：X ›」会读各应用的提示词列表
   http.post(`${TAURI_ENDPOINT}/get_prompts`, () => success({})),
+  http.post(`${TAURI_ENDPOINT}/get_current_prompt_file_content`, () =>
+    success(null),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_shared_prompts`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_shared_prompt_issues`, () => success([])),
   http.post(

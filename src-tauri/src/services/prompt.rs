@@ -8,7 +8,7 @@ use crate::prompt::Prompt;
 use crate::prompt_files::{prompt_file_path, validate_prompt_content, warn_if_prompt_shadowed};
 use crate::scope::Feature;
 use crate::services::pi_prompt_files::{PiAgentsFileGuard, PiAgentsFileSnapshot};
-use crate::services::shared_prompt::{read_live, SharedPromptSet};
+use crate::services::shared_prompt::{read_live, SharedPromptService, SharedPromptSet};
 use crate::store::AppState;
 
 /// 安全地获取当前 Unix 时间戳
@@ -273,17 +273,33 @@ impl PromptService {
     }
 
     /// 应用重新启用时调。文件还在就以它为准：停用期间手改的内容读回启用的那条，不拿库里的
-    /// 旧内容盖它（和重新打开提示词功能一致）；文件不在才按库里启用的那条写一份。
+    /// 旧内容盖它（和重新打开提示词功能一致）；文件不在才按库里启用的那条写一份。共用提示词
+    /// 以库里的为准，先补写进文件再回填。
     pub fn resume_for_app(state: &AppState, app: AppType) -> Result<(), AppError> {
-        if matches!(app, AppType::ClaudeDesktop | AppType::Pi)
-            || !Feature::Prompts.enabled_for(&app)
-        {
+        if matches!(app, AppType::ClaudeDesktop) || !Feature::Prompts.enabled_for(&app) {
             return Ok(());
         }
+        if matches!(app, AppType::Pi) {
+            return SharedPromptService::resume_for_app(state, &app);
+        }
         if prompt_file_path(&app)?.exists() {
+            SharedPromptService::resume_for_app(state, &app)?;
             return Self::get_prompts(state, app).map(|_| ());
         }
         Self::sync_to_live(state, app)
+    }
+
+    /// 重新打开提示词功能时调：给勾选了共用提示词的应用补写共用部分。
+    pub fn resume_shared(state: &AppState) {
+        let apps = SharedPromptService::ticked_apps(state).unwrap_or_else(|error| {
+            log::warn!("读取共用提示词失败: {error}");
+            Vec::new()
+        });
+        for app in apps {
+            if let Err(error) = Self::resume_for_app(state, app.clone()) {
+                log::warn!("补写 {} 的共用提示词失败: {error}", app.as_str());
+            }
+        }
     }
 
     /// Best-effort projection for every Prompt-capable application.
