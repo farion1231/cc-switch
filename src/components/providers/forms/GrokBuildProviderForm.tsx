@@ -421,7 +421,16 @@ export function GrokBuildProviderForm({
     projectGrokDraft(presetConfig, preset.category);
   };
 
+  // 逐字输入时中间态 TOML 经常无效（刚打出 `[`、引号暂时不成对），这时读不到
+  // api_backend。记住上一次读到的值，读不到时用它比较，否则恢复有效后
+  // responses 会被当成「刚改动」而覆盖 meta 里的真实格式。
+  const lastApiBackendRef = useRef<string | undefined>(undefined);
+
   const handleRawConfigChange = (value: string) => {
+    const previousApiBackend =
+      extractGrokBuildApiBackend(rawConfig) ?? lastApiBackendRef.current;
+    const nextApiBackend = extractGrokBuildApiBackend(value);
+    lastApiBackendRef.current = nextApiBackend ?? previousApiBackend;
     setRawConfig(value);
     if (!hasDefaultGrokModelTable(value)) return;
     const parsed = parseGrokBuildConfig(value, form.getValues("name"));
@@ -434,8 +443,6 @@ export function GrokBuildProviderForm({
     // api_backend 一律是 responses、真实格式只记在 meta 里，改无关设置
     // 不能把 Chat / Anthropic / Gemini 卡覆盖成 Responses；删掉
     // api_backend 这一行同样不触发（没写不等于改成了 responses）。
-    const previousApiBackend = extractGrokBuildApiBackend(rawConfig);
-    const nextApiBackend = extractGrokBuildApiBackend(value);
     if (nextApiBackend && nextApiBackend !== previousApiBackend) {
       const rawApiFormat = grokApiFormatFromApiBackend(nextApiBackend);
       if (rawApiFormat) setApiFormat(rawApiFormat);
