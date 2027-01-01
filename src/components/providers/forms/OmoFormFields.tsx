@@ -1,5 +1,6 @@
 import {
   useState,
+  useMemo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -53,6 +54,7 @@ import {
   OMO_BUILTIN_AGENTS,
   OMO_BUILTIN_CATEGORIES,
   OMO_SLIM_BUILTIN_AGENTS,
+  resolveOmoSlimAgents,
   type OmoAgentDef,
   type OmoCategoryDef,
 } from "@/types/omo";
@@ -101,10 +103,8 @@ export type CustomModelItem = {
   model: string;
   sourceKey?: string;
 };
-type BuiltinModelDef = Pick<
-  OmoAgentDef | OmoCategoryDef,
-  "key" | "display" | "descKey" | "recommended" | "tooltipKey"
->;
+type BuiltinModelDef = Pick<OmoAgentDef, "key" | "display"> &
+  Partial<Pick<OmoAgentDef, "descKey" | "tooltipKey" | "recommended">>;
 type ModelOption = { value: string; label: string };
 
 function DeferredKeyInput({
@@ -350,9 +350,22 @@ export function OmoFormFields({
   const builtinAgentDefs = isSlim
     ? OMO_SLIM_BUILTIN_AGENTS
     : OMO_BUILTIN_AGENTS;
-  const builtinAgentKeys = isSlim
-    ? BUILTIN_AGENT_KEYS_SLIM
-    : BUILTIN_AGENT_KEYS;
+  const preset = useMemo(
+    () => (isSlim ? resolveOmoSlimAgents(otherFieldsStr, agents) : undefined),
+    [isSlim, otherFieldsStr, agents],
+  );
+  const displayAgents = preset?.agents ?? agents;
+  // Preset-defined custom agents have fixed names. Editing them changes
+  // individual overrides, never the whole list of inherited agents.
+  const presetCustomKeys =
+    preset?.presetKeys.filter((key) => !BUILTIN_AGENT_KEYS_SLIM.has(key)) ?? [];
+  const builtinAgentKeys = useMemo(
+    () =>
+      isSlim
+        ? new Set([...BUILTIN_AGENT_KEYS_SLIM, ...(preset?.presetKeys ?? [])])
+        : BUILTIN_AGENT_KEYS,
+    [isSlim, preset],
+  );
 
   const [mainAgentsOpen, setMainAgentsOpen] = useState(true);
   const [subAgentsOpen, setSubAgentsOpen] = useState(true);
@@ -387,7 +400,7 @@ export function OmoFormFields({
 
   useEffect(() => {
     setCustomAgents(collectCustomModels(agents, builtinAgentKeys));
-  }, [agents]);
+  }, [agents, builtinAgentKeys]);
 
   useEffect(() => {
     setCustomCategories(collectCustomModels(categories, BUILTIN_CATEGORY_KEYS));
@@ -573,7 +586,7 @@ export function OmoFormFields({
       setter({ ...store, [key]: nextEntry });
     } else {
       const existing = store[key];
-      if (existing) {
+      if (existing?.model) {
         const adv = { ...existing };
         delete adv.model;
         delete adv.variant;
@@ -784,7 +797,7 @@ export function OmoFormFields({
         unmatchedExamples.push(
           formatExample(agentDef.display, agentDef.recommended),
         );
-      } else if (updatedAgents[agentDef.key]?.model) {
+      } else if (displayAgents[agentDef.key]?.model) {
         alreadySetCount++;
       } else {
         updatedAgents[agentDef.key] = {
@@ -865,7 +878,7 @@ export function OmoFormFields({
     }
   };
 
-  const configuredAgentCount = Object.keys(agents).length;
+  const configuredAgentCount = Object.keys(displayAgents).length;
   const configuredCategoryCount = isSlim ? 0 : Object.keys(categories).length;
   const mainAgents = builtinAgentDefs.filter((a) => a.group === "main");
   const subAgents = builtinAgentDefs.filter((a) => a.group === "sub");
@@ -896,7 +909,6 @@ export function OmoFormFields({
       );
       setAgentAdvancedDrafts({});
       setCategoryAdvancedDrafts({});
-      setCustomAgents(collectCustomModels(importedAgents, builtinAgentKeys));
       if (!isSlim) {
         setCustomCategories(
           collectCustomModels(importedCategories, BUILTIN_CATEGORY_KEYS),
@@ -919,6 +931,8 @@ export function OmoFormFields({
     }
   }, [
     readLocalFile,
+    readSlimLocalFile,
+    isSlim,
     onAgentsChange,
     onCategoriesChange,
     onOtherFieldsStrChange,
@@ -936,8 +950,11 @@ export function OmoFormFields({
     const expanded = isAgent ? expandedAgents : expandedCategories;
 
     const key = def.key;
-    const currentModel = (store[key]?.model as string) || "";
-    const currentVariant = (store[key]?.variant as string) || "";
+    const display = isAgent ? displayAgents[key] : store[key];
+    const currentModel =
+      typeof display?.model === "string" ? display.model : "";
+    const currentVariant =
+      typeof display?.variant === "string" ? display.variant : "";
     const advStr = getAdvancedStr(store[key]);
     const draftValue = drafts[key] ?? advStr;
     const isExpanded = expanded[key] ?? false;
@@ -948,9 +965,13 @@ export function OmoFormFields({
           <div className="w-32 shrink-0">
             <div className="flex items-center gap-1 text-sm font-medium">
               {def.display}
-              <HelpTip title={def.display}>{t(def.tooltipKey)}</HelpTip>
+              {def.tooltipKey && (
+                <HelpTip title={def.display}>{t(def.tooltipKey)}</HelpTip>
+              )}
             </div>
-            <div className="text-xs text-fg-2 truncate">{t(def.descKey)}</div>
+            {def.descKey && (
+              <div className="text-xs text-fg-2 truncate">{t(def.descKey)}</div>
+            )}
           </div>
           {renderModelSelect(
             currentModel,
@@ -1282,15 +1303,18 @@ export function OmoFormFields({
         title: t("omo.subAgents", { defaultValue: "Sub Agents" }),
         isOpen: subAgentsOpen,
         onToggle: () => setSubAgentsOpen(!subAgentsOpen),
-        badge: `${subAgents.length + customAgents.length}`,
+        badge: `${subAgents.length + presetCustomKeys.length + customAgents.length}`,
         action: renderCustomAddButton(() => addCustomModel("agent")),
         children: (
           <>
             {subAgents.map(renderAgentRow)}
-            {customAgents.length > 0 && (
+            {(presetCustomKeys.length > 0 || customAgents.length > 0) && (
               <>
                 {renderCustomDivider(
                   t("omo.customAgents", { defaultValue: "Custom Agents" }),
+                )}
+                {presetCustomKeys.map((key) =>
+                  renderBuiltinModelRow("agent", { key, display: key }),
                 )}
                 {customAgents.map((a, i) =>
                   renderCustomModelRow("agent", a, i),

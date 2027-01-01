@@ -173,15 +173,16 @@ export const OMO_BUILTIN_CATEGORIES: OmoCategoryDef[] = [
   },
 ];
 
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function parseOmoOtherFieldsObject(
   raw: string,
 ): Record<string, unknown> | undefined {
   if (!raw.trim()) return undefined;
   const parsed: unknown = JSON.parse(raw);
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return undefined;
-  }
-  return parsed as Record<string, unknown>;
+  return isObject(parsed) ? parsed : undefined;
 }
 
 // ============================================================================
@@ -246,6 +247,83 @@ export const OMO_SLIM_BUILTIN_AGENTS: OmoAgentDef[] = [
     group: "sub",
   },
 ];
+
+// Only the form needs the resolved values. Persisting them as overrides would
+// pin the previous preset's models when the user switches or edits presets.
+export function resolveOmoSlimAgents(
+  raw: string,
+  overrides: Record<string, Record<string, unknown>>,
+) {
+  let config;
+  try {
+    config = parseOmoOtherFieldsObject(raw);
+  } catch {
+    // The user may still be typing in Other Fields.
+    return;
+  }
+  if (typeof config?.preset !== "string") return;
+
+  const chain: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  let name = config.preset;
+  for (;;) {
+    const preset =
+      isObject(config.presets) &&
+      Object.prototype.hasOwnProperty.call(config.presets, name)
+        ? config.presets[name]
+        : undefined;
+    if (!isObject(preset) || seen.has(name)) {
+      console.warn(
+        "[OMO Slim] Missing or cyclic preset, using root agents",
+        name,
+      );
+      return;
+    }
+    seen.add(name);
+    chain.push(preset);
+    if (preset.extends === undefined || isObject(preset.extends)) break;
+    if (typeof preset.extends !== "string") {
+      console.warn("[OMO Slim] Invalid preset parent, using root agents", name);
+      return;
+    }
+    name = preset.extends;
+  }
+
+  const agents: typeof overrides = Object.create(null);
+  function overlay(key: string, fields: unknown) {
+    if (!isObject(fields)) return;
+    const next = { ...agents[key], ...fields };
+    if (fields.inheritModelFrom !== undefined && fields.model === undefined) {
+      delete next.model;
+    }
+    agents[key] = next;
+  }
+  for (const preset of chain.reverse()) {
+    // A flat preset can have a custom agent named "agents".
+    const wrapped =
+      isObject(preset.agents) && Object.values(preset.agents).every(isObject)
+        ? preset.agents
+        : undefined;
+    for (const [key, fields] of Object.entries(preset)) {
+      if (key === "agents" && wrapped) continue;
+      if (
+        key === "marketplace" &&
+        isObject(fields) &&
+        (wrapped ||
+          ["agents", "agents_add", "agents_remove"].some((k) => k in fields))
+      ) {
+        continue;
+      }
+      overlay(key, fields);
+    }
+    if (wrapped) {
+      for (const [key, fields] of Object.entries(wrapped)) overlay(key, fields);
+    }
+  }
+  const presetKeys = Object.keys(agents);
+  for (const [key, fields] of Object.entries(overrides)) overlay(key, fields);
+  return { agents, presetKeys };
+}
 
 export function buildOmoProfilePreview(
   agents: Record<string, Record<string, unknown>>,

@@ -9,7 +9,6 @@ use crate::provider::Provider;
 use crate::store::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -300,73 +299,6 @@ impl OmoService {
         other
     }
 
-    fn overlay_slim_agent(agents: &mut Map<String, Value>, name: &str, value: &Value) {
-        if let (Some(Value::Object(base)), Value::Object(fields)) = (agents.get_mut(name), value) {
-            if fields.contains_key("inheritModelFrom") {
-                base.remove("model");
-            }
-            base.extend(fields.clone());
-        } else {
-            agents.insert(name.to_string(), value.clone());
-        }
-    }
-
-    fn slim_preset_agents(obj: &Map<String, Value>) -> Option<Map<String, Value>> {
-        let mut name = obj.get("preset")?.as_str()?;
-        let mut seen = HashSet::new();
-        let mut chain = Vec::new();
-        loop {
-            let Some(preset) = obj
-                .get("presets")
-                .and_then(|presets| presets.get(name))
-                .and_then(Value::as_object)
-                .filter(|_| seen.insert(name))
-            else {
-                log::warn!(
-                    "Missing, invalid or cyclic OMO Slim preset {name:?}, using root agents"
-                );
-                return None;
-            };
-            chain.push(preset);
-            match preset.get("extends") {
-                Some(Value::String(parent)) => name = parent,
-                None | Some(Value::Object(_)) => break,
-                _ => {
-                    log::warn!("Invalid parent of OMO Slim preset {name:?}, using root agents");
-                    return None;
-                }
-            }
-        }
-
-        let mut agents = Map::new();
-        for preset in chain.into_iter().rev() {
-            // A flat preset may itself have an agent named "agents".
-            let wrapped = preset
-                .get("agents")
-                .and_then(Value::as_object)
-                .filter(|entries| entries.values().all(Value::is_object));
-            for (name, value) in preset {
-                if !value.is_object()
-                    || (name == "agents" && wrapped.is_some())
-                    || (name == "marketplace"
-                        && (wrapped.is_some()
-                            || ["agents", "agents_add", "agents_remove"]
-                                .iter()
-                                .any(|k| value.get(k).is_some())))
-                {
-                    continue;
-                }
-                Self::overlay_slim_agent(&mut agents, name, value);
-            }
-            if let Some(entries) = wrapped {
-                for (name, value) in entries {
-                    Self::overlay_slim_agent(&mut agents, name, value);
-                }
-            }
-        }
-        Some(agents)
-    }
-
     // ── Merge helpers ──────────────────────────────────────
 
     fn insert_opt_value(result: &mut Map<String, Value>, key: &str, value: &Option<Value>) {
@@ -622,43 +554,31 @@ impl OmoService {
             if v.has_categories {
                 Self::insert_opt_value(&mut result, "categories", categories);
             }
-            if v.category == SLIM.category {
-                Self::remove_inherited_slim_fields(&mut result);
-            }
         }
         Value::Object(result)
-    }
-
-    // Copying inherited fields to the root would pin the current preset's
-    // models and permissions even after switching presets.
-    fn remove_inherited_slim_fields(obj: &mut Map<String, Value>) {
-        let Some(preset) = Self::slim_preset_agents(obj) else {
-            return;
-        };
-        let Some(Value::Object(agents)) = obj.get_mut("agents") else {
-            return;
-        };
-        agents.retain(|name, agent| {
-            let (Some(base), Some(fields)) = (preset.get(name), agent.as_object_mut()) else {
-                return true;
-            };
-            fields.retain(|key, value| base.get(key) != Some(value));
-            !fields.is_empty()
-        });
-        if agents.is_empty() {
-            obj.remove("agents");
-        }
     }
 
     pub fn import_from_local(
         state: &AppState,
         v: &OmoVariant,
     ) -> Result<crate::provider::Provider, AppError> {
-        let data = Self::read_local_file(v)?;
+        let location = Self::resolve_local_config_location(v)?;
+        let obj = Self::read_config_object(&location)?;
+
         let mut settings = Map::new();
-        Self::insert_opt_value(&mut settings, "agents", &data.agents);
-        Self::insert_opt_value(&mut settings, "categories", &data.categories);
-        Self::insert_opt_value(&mut settings, "otherFields", &data.other_fields);
+        if let Some(agents) = obj.get("agents") {
+            settings.insert("agents".to_string(), agents.clone());
+        }
+        if v.has_categories {
+            if let Some(categories) = obj.get("categories") {
+                settings.insert("categories".to_string(), categories.clone());
+            }
+        }
+
+        let other = Self::extract_other_fields_with_keys(&obj, &["agents", "categories"]);
+        if !other.is_empty() {
+            settings.insert("otherFields".to_string(), Value::Object(other));
+        }
 
         let provider_id = format!("{}{}", v.provider_prefix, uuid::Uuid::new_v4());
         let name = format!(
@@ -666,10 +586,13 @@ impl OmoService {
             v.import_label,
             chrono::Local::now().format("%Y-%m-%d %H:%M")
         );
+        let settings_config =
+            serde_json::to_value(&settings).unwrap_or_else(|_| serde_json::json!({}));
+
         let provider = crate::provider::Provider {
             id: provider_id,
             name,
-            settings_config: Value::Object(settings),
+            settings_config,
             website_url: None,
             category: Some(v.category.to_string()),
             created_at: Some(chrono::Utc::now().timestamp_millis()),
@@ -685,10 +608,8 @@ impl OmoService {
         state
             .db
             .set_omo_provider_current(&AppType::OpenCode, &provider.id, v.category)?;
-        if v.category == SLIM.category
-            && provider.settings_config["otherFields"]["preset"].is_string()
-        {
-            // The preset file is already live. Keep its comments and explicit overrides intact.
+        if v.category == SLIM.category && obj.get("preset").is_some_and(Value::is_string) {
+            // This file is already live. Leave its preset definitions and comments intact.
             let _guard = crate::sync_utils::lock_file_operation(omo_operation_lock());
             crate::opencode_config::add_plugin(v.plugin_name)?;
         } else {
@@ -721,20 +642,7 @@ impl OmoService {
         file_path: String,
         last_modified: Option<String>,
     ) -> OmoLocalFileData {
-        let root = obj.get("agents");
-        let agents = if v.category == SLIM.category && root.is_none_or(Value::is_object) {
-            Self::slim_preset_agents(obj).map(|mut agents| {
-                if let Some(Value::Object(overrides)) = root {
-                    for (name, value) in overrides {
-                        Self::overlay_slim_agent(&mut agents, name, value);
-                    }
-                }
-                Value::Object(agents)
-            })
-        } else {
-            None
-        }
-        .or_else(|| root.cloned());
+        let agents = obj.get("agents").cloned();
         let categories = if v.has_categories {
             obj.get("categories").cloned()
         } else {
@@ -1369,7 +1277,7 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
-    fn slim_import_and_form_read_use_the_active_preset_without_pinning_it() {
+    fn slim_import_preserves_only_explicit_overrides_across_preset_switches() {
         let home = crate::test_support::TestHome::new();
         let dir = home.path().join(".config").join("opencode");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1378,115 +1286,30 @@ mod tests {
             // Preserve this on startup.
             "preset": "go",
             "presets": {
-                "unused": {"oracle": {"model": "other/model"}},
+                "other": {"orchestrator": {"model": "other/model"}},
                 "go": {"orchestrator": {"model": "go/model", "variant": "high"}}
-            }
+            },
+            "agents": {"orchestrator": {"variant": "high"}}
         }"#;
         std::fs::write(&path, source).unwrap();
-        let original: Value = json5::from_str(source).unwrap();
+        let mut original: Value = json5::from_str(source).unwrap();
         let state = AppState::new(std::sync::Arc::new(crate::Database::memory().unwrap()));
         let data = OmoService::read_local_file(&SLIM).unwrap();
         let mut provider = OmoService::import_from_local(&state, &SLIM).unwrap();
 
-        assert_eq!(data.agents.unwrap(), original["presets"]["go"]);
-        assert_eq!(
-            provider.settings_config["agents"],
-            original["presets"]["go"]
-        );
-        assert_eq!(provider.settings_config["otherFields"], original);
+        assert_eq!(data.agents.unwrap(), original["agents"]);
+        assert_eq!(provider.settings_config["agents"], original["agents"]);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
-        let config = crate::opencode_config::get_opencode_config_path().unwrap();
-        assert_eq!(
-            OmoService::read_jsonc_object(&config).unwrap()["plugin"][0],
-            SLIM.plugin_name
-        );
+        let config = crate::opencode_config::read_opencode_config().unwrap();
+        assert_eq!(config["plugin"][0], SLIM.plugin_name);
 
-        OmoService::write_config_to_file(&state, &SLIM).unwrap();
+        provider.settings_config["otherFields"]["preset"] = "other".into();
+        OmoService::write_provider_config_to_file(&provider, &SLIM).unwrap();
+        original["preset"] = "other".into();
         assert_eq!(
             Value::Object(OmoService::read_jsonc_object(&path).unwrap()),
             original
         );
-        provider.settings_config["agents"]["orchestrator"]["model"] = "new/model".into();
-        OmoService::write_provider_config_to_file(&provider, &SLIM).unwrap();
-        let written = OmoService::read_jsonc_object(&path).unwrap();
-        assert_eq!(
-            written["agents"],
-            serde_json::json!({"orchestrator": {"model": "new/model"}})
-        );
-        assert_eq!(written["presets"], original["presets"]);
-    }
-
-    #[test]
-    fn slim_inherits_flat_and_wrapped_agents_then_applies_root_overrides() {
-        let source = serde_json::json!({
-            "preset": "child",
-            "presets": {
-                "base": {"oracle": {"model": "base/model"}, "custom": {"model": "base/custom"}},
-                "parent": {
-                    "extends": "base",
-                    "agents": {"oracle": {"variant": "high", "future_option": {"a": 1}}}
-                },
-                "child": {
-                    "extends": "parent",
-                    "designer": {"model": "inline/model"},
-                    "agents": {"designer": {"model": "child/model"}, "custom": {"inheritModelFrom": "session"}},
-                    "marketplace": {"agents": ["package"]}
-                }
-            },
-            "agents": {"oracle": {"variant": "max"}, "fixer": {"model": "root/model"}}
-        });
-        let obj = source.as_object().unwrap();
-        let data = OmoService::build_local_file_data(&SLIM, obj, String::new(), None);
-        assert_eq!(
-            data.agents.as_ref().unwrap(),
-            &serde_json::json!({
-                "oracle": {"model": "base/model", "variant": "max", "future_option": {"a": 1}},
-                "custom": {"inheritModelFrom": "session"},
-                "designer": {"model": "child/model"},
-                "fixer": {"model": "root/model"}
-            })
-        );
-        let profile = (data.agents, data.categories, data.other_fields);
-        assert_eq!(OmoService::build_config(&SLIM, Some(&profile)), source);
-        let standard = OmoService::build_local_file_data(&STANDARD, obj, String::new(), None);
-        assert_eq!(standard.agents.unwrap(), source["agents"]);
-    }
-
-    #[test]
-    fn slim_preserves_flat_custom_agent_names() {
-        let source = serde_json::json!({
-            "preset": "custom",
-            "presets": {"custom": {"agents": {"model": "custom/agent"}, "extends": {"model": "custom/parent"}}}
-        });
-        let data = OmoService::build_local_file_data(
-            &SLIM,
-            source.as_object().unwrap(),
-            String::new(),
-            None,
-        );
-        assert_eq!(data.agents.unwrap(), source["presets"]["custom"]);
-    }
-
-    #[test]
-    fn slim_broken_preset_chains_keep_only_root_agents() {
-        for presets in [
-            serde_json::json!({"unselected": {"oracle": {}}}),
-            serde_json::json!({"a": {"extends": "missing", "oracle": {}}}),
-            serde_json::json!({"a": {"extends": 42, "oracle": {}}}),
-            serde_json::json!({"a": {"extends": "b", "oracle": {}}, "b": {"extends": "a"}}),
-        ] {
-            let source = serde_json::json!({
-                "preset": "a", "presets": presets, "agents": {"fixer": {"model": "root/model"}}
-            });
-            let data = OmoService::build_local_file_data(
-                &SLIM,
-                source.as_object().unwrap(),
-                String::new(),
-                None,
-            );
-            assert_eq!(data.agents.unwrap(), source["agents"]);
-            assert_eq!(data.other_fields.unwrap()["presets"], presets);
-        }
     }
 
     #[test]
