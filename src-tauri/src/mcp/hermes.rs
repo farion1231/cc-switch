@@ -13,8 +13,8 @@
 //! - Hermes has NO explicit `type` field -- it infers stdio (has `command`) vs HTTP (has `url`)
 //! - Hermes connects to a `url` over Streamable HTTP and falls back to SSE; `transport: sse`
 //!   makes it use SSE only. Import maps `transport: sse` to `sse` and any other `url` to `http`
-//! - Hermes has extra fields: `enabled`, `timeout`, `connect_timeout`, `tools`, `sampling`
-//! - These Hermes-specific fields are preserved on merge-on-write and stripped on import
+//! - Every other field Hermes knows (`enabled`, `timeout`, `tools`, `trust`, ...) is preserved on
+//!   merge-on-write and stripped on import
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -25,21 +25,12 @@ use crate::hermes_config;
 
 use super::validation::{spec_transport_type, validate_server_spec};
 
-/// Hermes-specific fields preserved on merge-on-write, stripped on import.
-/// Update this list when Hermes adds new per-server config fields.
+/// Fields CC Switch owns in a Hermes entry. Everything else belongs to the user or to Hermes
+/// (`trust`, `spend_limit`, `ssl_verify`, `auth`, ...) and survives a re-sync untouched.
 ///
-/// `auth` ("oauth" / absent) is an OAuth-type declaration read by Hermes —
-/// CC Switch has no OAuth UI, but losing the field on round-trip downgrades
-/// the server to unauthenticated calls.
-const HERMES_EXTRA_FIELDS: &[&str] = &[
-    "enabled",
-    "timeout",
-    "connect_timeout",
-    "tools",
-    "sampling",
-    "roots",
-    "auth",
-];
+/// `transport` is listed because it follows the connection: [`merge_into_existing_entry`]
+/// puts it back when it still applies.
+const MANAGED_FIELDS: &[&str] = &["command", "args", "env", "url", "headers", "transport"];
 
 // ============================================================================
 // Helper Functions
@@ -177,7 +168,7 @@ fn convert_from_hermes_format(id: &str, spec: &Value) -> Result<Value, AppError>
 ///
 /// Strategy:
 /// 1. Read existing mcp_servers from config.yaml
-/// 2. If server already exists, merge: keep Hermes-specific fields, overwrite core fields
+/// 2. If server already exists, merge: replace only the connection fields, keep the rest
 /// 3. Set `enabled: true`
 /// 4. Write back
 pub fn sync_single_server_to_hermes(id: &str, server_spec: &Value) -> Result<(), AppError> {
@@ -221,30 +212,22 @@ fn merge_into_existing_entry(existing: &Value, hermes_spec: &Value, server_spec:
     merged
 }
 
-/// Merge new spec into existing Hermes spec, preserving Hermes-specific fields.
+/// Merge new spec into existing Hermes spec, replacing only [`MANAGED_FIELDS`].
 ///
-/// Core fields (command, args, env, url, headers) come from `new_spec`.
-/// Hermes-specific fields (enabled, tools, sampling, etc.) are kept from
-/// `existing` — this prevents CC Switch from overwriting user customizations.
+/// Any other key already on the entry wins over `new_spec` (that is how a user's
+/// `enabled: false` is kept); keys it lacks are filled in from `new_spec`.
 fn merge_hermes_spec(existing: &Value, new_spec: &Value) -> Value {
-    let mut result = serde_json::Map::new();
+    let mut result = existing.as_object().cloned().unwrap_or_default();
+    let empty = serde_json::Map::new();
+    let new_obj = new_spec.as_object().unwrap_or(&empty);
 
-    // Copy Hermes-specific fields from existing config
-    if let Some(existing_obj) = existing.as_object() {
-        for &field in HERMES_EXTRA_FIELDS {
-            if let Some(val) = existing_obj.get(field) {
-                result.insert(field.to_string(), val.clone());
-            }
+    for &field in MANAGED_FIELDS {
+        if !new_obj.contains_key(field) {
+            result.shift_remove(field);
         }
     }
-
-    // Overwrite with core fields from new spec; for Hermes-specific fields,
-    // only apply from new_spec if existing didn't already have them
-    if let Some(new_obj) = new_spec.as_object() {
-        for (key, val) in new_obj {
-            if HERMES_EXTRA_FIELDS.contains(&key.as_str()) && result.contains_key(key) {
-                continue; // Existing Hermes-specific field takes precedence
-            }
+    for (key, val) in new_obj {
+        if MANAGED_FIELDS.contains(&key.as_str()) || !result.contains_key(key) {
             result.insert(key.clone(), val.clone());
         }
     }
@@ -629,6 +612,45 @@ mod tests {
         assert_eq!(merged["tools"]["include"][0], "read_file");
         assert_eq!(merged["sampling"]["enabled"], true);
         assert_eq!(merged["enabled"], true);
+    }
+
+    #[test]
+    fn test_merge_keeps_every_field_cc_switch_does_not_manage() {
+        let existing = json!({
+            "url": "https://old.example.com/mcp",
+            "headers": { "X-Old": "1" },
+            "trust": "untrusted",
+            "spend_limit": 5,
+            "ssl_verify": "/etc/ca.pem",
+            "client_cert": "/etc/client.pem",
+            "added_by_a_future_hermes": { "nested": [1, 2] },
+            "enabled": false
+        });
+
+        // 连接字段整组替换：新配置没有 headers，旧的就要去掉
+        let merged = merge_hermes_spec(
+            &existing,
+            &json!({ "url": "https://new.example.com/mcp", "enabled": true }),
+        );
+        assert_eq!(
+            merged,
+            json!({
+                "url": "https://new.example.com/mcp",
+                "trust": "untrusted",
+                "spend_limit": 5,
+                "ssl_verify": "/etc/ca.pem",
+                "client_cert": "/etc/client.pem",
+                "added_by_a_future_hermes": { "nested": [1, 2] },
+                "enabled": false
+            })
+        );
+
+        // 改成本地命令后不能留下远程地址，否则同一条里两种连接方式并存
+        let merged = merge_hermes_spec(&existing, &json!({ "command": "npx", "enabled": true }));
+        assert!(merged.get("url").is_none(), "{merged}");
+        assert!(merged.get("headers").is_none(), "{merged}");
+        assert_eq!(merged["command"], "npx");
+        assert_eq!(merged["trust"], "untrusted");
     }
 
     #[test]
