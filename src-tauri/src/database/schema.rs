@@ -267,6 +267,7 @@ impl Database {
             pricing_tier TEXT,
             input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
             cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
+            cache_creation_1h_tokens INTEGER NOT NULL DEFAULT 0,
             input_token_semantics INTEGER NOT NULL DEFAULT 0,
             input_cost_usd TEXT NOT NULL DEFAULT '0', output_cost_usd TEXT NOT NULL DEFAULT '0',
             cache_read_cost_usd TEXT NOT NULL DEFAULT '0', cache_creation_cost_usd TEXT NOT NULL DEFAULT '0',
@@ -413,6 +414,13 @@ impl Database {
             conn,
             "proxy_request_logs",
             "model_inferred",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        // Claude 的后续块可能省略 1 小时缓存写入量，补全回复时仍须按原 TTL 计价。
+        Self::add_column_if_missing(
+            conn,
+            "proxy_request_logs",
+            "cache_creation_1h_tokens",
             "INTEGER NOT NULL DEFAULT 0",
         )?;
 
@@ -5791,6 +5799,7 @@ mod tests {
         conn.execute_batch(
             "ALTER TABLE proxy_request_logs DROP COLUMN reasoning_effort;
              ALTER TABLE proxy_request_logs DROP COLUMN model_inferred;
+             ALTER TABLE proxy_request_logs DROP COLUMN cache_creation_1h_tokens;
              ALTER TABLE session_log_sync DROP COLUMN reasoning_effort_synced;
              ALTER TABLE session_log_sync DROP COLUMN model_hints;
              INSERT INTO proxy_request_logs (
@@ -5820,12 +5829,13 @@ mod tests {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )?;
         assert_eq!(usage, ("gpt-5".to_string(), 123, "0.25".to_string(), None));
-        let inferred: bool = conn.query_row(
-            "SELECT model_inferred FROM proxy_request_logs WHERE request_id = 'existing'",
+        let (inferred, writes_1h): (bool, u32) = conn.query_row(
+            "SELECT model_inferred, cache_creation_1h_tokens FROM proxy_request_logs WHERE request_id = 'existing'",
             [],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         assert!(!inferred);
+        assert_eq!(writes_1h, 0);
         let hints: Option<String> = conn.query_row(
             "SELECT model_hints FROM session_log_sync WHERE file_path = 'session.jsonl'",
             [],

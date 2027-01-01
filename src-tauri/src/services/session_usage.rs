@@ -14,7 +14,7 @@ use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::model_mapper::strip_one_m_suffix_for_upstream;
 use crate::proxy::usage::calculator::{CostCalculator, ModelPricing};
-use crate::proxy::usage::parser::{claude_cache_creation_1h_tokens, TokenUsage};
+use crate::proxy::usage::parser::TokenUsage;
 use crate::services::usage_stats::{
     find_model_pricing, has_matching_proxy_usage_log, is_placeholder_pricing_model, DedupKey,
 };
@@ -306,14 +306,24 @@ struct ParsedAssistantUsage {
     model: String,
     model_inferred: bool,
     reasoning_effort: Option<String>,
-    input_tokens: u32,
+    // 网关会在末块修正首块的输入与缓存分摊，显式 0 与省略字段含义不同。
+    input_tokens: Option<u32>,
     output_tokens: u32,
-    cache_read_tokens: u32,
-    cache_creation_tokens: u32,
-    cache_creation_1h_tokens: u32,
+    cache_read_tokens: Option<u32>,
+    cache_creation_tokens: Option<u32>,
+    cache_creation_1h_tokens: Option<u32>,
     stop_reason: Option<String>,
     timestamp: Option<String>,
     session_id: Option<String>,
+}
+
+impl ParsedAssistantUsage {
+    fn has_billable_tokens(&self) -> bool {
+        self.output_tokens > 0
+            || self.input_tokens.unwrap_or_default() > 0
+            || self.cache_read_tokens.unwrap_or_default() > 0
+            || self.cache_creation_tokens.unwrap_or_default() > 0
+    }
 }
 
 fn is_placeholder_session_model(model: &str) -> bool {
@@ -1102,28 +1112,22 @@ fn sync_single_file(
             None => continue,
         };
 
+        let tokens = |path: &str| {
+            usage
+                .pointer(path)
+                .and_then(|v| v.as_u64())
+                .map(|n| n as u32)
+        };
         let mut parsed = ParsedAssistantUsage {
             message_id: msg_id.clone(),
             reasoning_effort: claude_reasoning_effort(&value),
             model: model.to_owned(),
             model_inferred: false,
-            input_tokens: usage
-                .get("input_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
-            output_tokens: usage
-                .get("output_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
-            cache_read_tokens: usage
-                .get("cache_read_input_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
-            cache_creation_tokens: usage
-                .get("cache_creation_input_tokens")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
-            cache_creation_1h_tokens: claude_cache_creation_1h_tokens(usage),
+            input_tokens: tokens("/input_tokens"),
+            output_tokens: tokens("/output_tokens").unwrap_or_default(),
+            cache_read_tokens: tokens("/cache_read_input_tokens"),
+            cache_creation_tokens: tokens("/cache_creation_input_tokens"),
+            cache_creation_1h_tokens: tokens("/cache_creation/ephemeral_1h_input_tokens"),
             stop_reason: message
                 .get("stop_reason")
                 .and_then(|v| v.as_str())
@@ -1144,41 +1148,27 @@ fn sync_single_file(
                     parsed.model.clone_from(&existing.model);
                 }
             }
-            parsed.input_tokens = parsed.input_tokens.max(existing.input_tokens);
-            parsed.cache_read_tokens = parsed.cache_read_tokens.max(existing.cache_read_tokens);
+            parsed.input_tokens = parsed.input_tokens.or(existing.input_tokens);
+            parsed.output_tokens = parsed.output_tokens.max(existing.output_tokens);
+            parsed.cache_read_tokens = parsed.cache_read_tokens.or(existing.cache_read_tokens);
             parsed.cache_creation_tokens = parsed
                 .cache_creation_tokens
-                .max(existing.cache_creation_tokens);
+                .or(existing.cache_creation_tokens);
             parsed.cache_creation_1h_tokens = parsed
                 .cache_creation_1h_tokens
-                .max(existing.cache_creation_1h_tokens);
+                .or(existing.cache_creation_1h_tokens);
             if parsed.reasoning_effort.is_none() {
                 parsed.reasoning_effort = existing.reasoning_effort.clone();
             } else if existing.reasoning_effort.is_none() {
                 existing.reasoning_effort = parsed.reasoning_effort.clone();
             }
-        }
-
-        // 按 message.id 去重：优先保留有 stop_reason 的条目，否则保留最新的
-        let should_replace = match messages.get(&msg_id) {
-            None => true,
-            Some((existing, _)) => {
-                // 新条目有 stop_reason 而旧条目没有 → 替换
-                if parsed.stop_reason.is_some() && existing.stop_reason.is_none() {
-                    true
-                }
-                // 两个都有或都没有 stop_reason → 取 output_tokens 更大的
-                else if parsed.stop_reason.is_some() == existing.stop_reason.is_some() {
-                    parsed.output_tokens > existing.output_tokens
-                } else {
-                    false
-                }
+            if existing.stop_reason.is_some() && parsed.stop_reason.is_none() {
+                continue;
             }
-        };
-
-        if should_replace {
-            messages.insert(msg_id, (parsed, None));
         }
+
+        // 输出相同时后一个块也可能修正输入与缓存的分摊。
+        messages.insert(msg_id, (parsed, None));
     }
 
     // 先估算每条回复的计时，普通窗口只查一次。需要时在取数据库锁前按需回看一次。
@@ -1193,14 +1183,8 @@ fn sync_single_file(
         // 非空 + output>0 双重过滤，会把这类请求整条丢弃，实测系统性低估约 4.1%，
         // 且 92% 集中在 workflow/subagent。这里改为「任一计费维度 > 0 即导入」。
         //
-        // 去重选择逻辑（上方按 message.id 取 stop_reason 优先 / output 最大者）保持
-        // 不变：它选出的代表行的 input/cache 本就准确；request_id = session:msg_id
-        // 主键 + INSERT OR IGNORE 保证一个 message 仍只落库一次，放宽 gate 不会双算。
-        let has_billable_tokens = msg.input_tokens > 0
-            || msg.output_tokens > 0
-            || msg.cache_read_tokens > 0
-            || msg.cache_creation_tokens > 0;
-        if !has_billable_tokens {
+        // 增量块可能只有一项修正成零，先与已入库的用量合并再判断。
+        if start_byte == 0 && !msg.has_billable_tokens() {
             return false;
         }
 
@@ -1490,6 +1474,7 @@ struct StoredSessionRow {
     output_tokens: u32,
     cache_read_tokens: u32,
     cache_creation_tokens: u32,
+    cache_creation_1h_tokens: u32,
     latency_ms: i64,
     first_token_ms: Option<i64>,
     model: String,
@@ -1502,7 +1487,8 @@ fn find_stored_session_row(
 ) -> Result<Option<StoredSessionRow>, AppError> {
     conn.prepare_cached(
         "SELECT COALESCE(data_source, 'proxy'), output_tokens, latency_ms, first_token_ms,
-                model, model_inferred, input_tokens, cache_read_tokens, cache_creation_tokens
+                model, model_inferred, input_tokens, cache_read_tokens, cache_creation_tokens,
+                cache_creation_1h_tokens
          FROM proxy_request_logs WHERE request_id = ?1",
     )
     .and_then(|mut stmt| {
@@ -1517,6 +1503,7 @@ fn find_stored_session_row(
                 input_tokens: row.get(6)?,
                 cache_read_tokens: row.get(7)?,
                 cache_creation_tokens: row.get(8)?,
+                cache_creation_1h_tokens: row.get(9)?,
             })
         })
         .optional()
@@ -1559,11 +1546,11 @@ fn session_costs(
     pricing_cache: &mut SessionPricingCache,
 ) -> [String; 5] {
     let usage = TokenUsage {
-        input_tokens: msg.input_tokens,
+        input_tokens: msg.input_tokens.unwrap_or_default(),
         output_tokens: msg.output_tokens,
-        cache_read_tokens: msg.cache_read_tokens,
-        cache_creation_tokens: msg.cache_creation_tokens,
-        cache_creation_1h_tokens: msg.cache_creation_1h_tokens,
+        cache_read_tokens: msg.cache_read_tokens.unwrap_or_default(),
+        cache_creation_tokens: msg.cache_creation_tokens.unwrap_or_default(),
+        cache_creation_1h_tokens: msg.cache_creation_1h_tokens.unwrap_or_default(),
         model: Some(msg.model.clone()),
         message_id: None,
     };
@@ -1601,8 +1588,7 @@ pub(crate) fn cost_columns(
 ///
 /// 子代理的日志是逐块写的，前面的块只带当时的中间用量（输出 token 只有个位数）。
 /// 同步恰好落在一条回复写到一半的时候，就会按中间值入库；最终块到了以后要把
-/// 输出 token、成本和耗时补上，否则这条回复的输出永远少记。输入和缓存 token
-/// 在第一块里就是准的。
+/// 输出 token、成本和耗时补上。部分网关在末块才会把缓存命中从输入中扣除。
 ///
 /// 只动会话日志导入的明细行。30 天前的明细已经汇总后删除，但一条回复的各块
 /// 不会隔这么久才写完，所以不存在「补全一条已汇总的回复」的情况。
@@ -1624,7 +1610,11 @@ fn refresh_session_log_entry_on_conn(
         "session_log",
         msg.reasoning_effort.as_deref(),
     )? > 0;
-    let output_grew = msg.output_tokens > stored.output_tokens;
+    let usage_changed = msg.output_tokens != stored.output_tokens
+        || dedup_key.input_tokens != stored.input_tokens
+        || dedup_key.cache_read_tokens != stored.cache_read_tokens
+        || dedup_key.cache_creation_tokens != stored.cache_creation_tokens
+        || msg.cache_creation_1h_tokens != Some(stored.cache_creation_1h_tokens);
     let model_changed = msg.model_inferred != stored.model_inferred
         || (msg.model != "unknown" && msg.model != stored.model);
     let latency_ms = timing.map_or(stored.latency_ms, |timing| {
@@ -1634,7 +1624,7 @@ fn refresh_session_log_entry_on_conn(
     let first_token_ms = stored
         .first_token_ms
         .or(timing.and_then(|timing| timing.first_token_ms));
-    if !output_grew
+    if !usage_changed
         && !model_changed
         && latency_ms == stored.latency_ms
         && first_token_ms == stored.first_token_ms
@@ -1646,7 +1636,7 @@ fn refresh_session_log_entry_on_conn(
         });
     }
 
-    if !output_grew && !model_changed {
+    if !usage_changed && !model_changed {
         conn.execute(
             "UPDATE proxy_request_logs SET latency_ms = ?1, first_token_ms = ?2
              WHERE request_id = ?3",
@@ -1675,14 +1665,14 @@ fn refresh_session_log_entry_on_conn(
             cache_creation_tokens = ?4, input_cost_usd = ?5, output_cost_usd = ?6,
             cache_read_cost_usd = ?7, cache_creation_cost_usd = ?8, total_cost_usd = ?9,
             latency_ms = ?10, first_token_ms = ?11,
-            model = ?13, request_model = ?13, model_inferred = ?14,
+            model = ?13, request_model = ?13, model_inferred = ?14, cache_creation_1h_tokens = ?15,
             pricing_tier = CASE WHEN model = ?13 THEN pricing_tier END
          WHERE request_id = ?12",
         rusqlite::params![
-            msg.input_tokens,
+            dedup_key.input_tokens,
             msg.output_tokens,
-            msg.cache_read_tokens,
-            msg.cache_creation_tokens,
+            dedup_key.cache_read_tokens,
+            dedup_key.cache_creation_tokens,
             input_cost,
             output_cost,
             cache_read_cost,
@@ -1693,6 +1683,7 @@ fn refresh_session_log_entry_on_conn(
             request_id,
             msg.model,
             msg.model_inferred,
+            msg.cache_creation_1h_tokens,
         ],
     )
     .map_err(|e| AppError::Database(format!("补全会话日志失败: {e}")))?;
@@ -1734,11 +1725,20 @@ fn upsert_session_log_entry_on_conn(
         if !row.model_inferred && !is_placeholder_session_model(&row.model) {
             msg.model.clone_from(&row.model);
         }
-        // 补模型的块可能不带完整用量，不能把已有的计费 token 改小。
-        msg.input_tokens = msg.input_tokens.max(row.input_tokens);
+        // 仅补缺失的字段。新块里输入量变小可能是网关已扣除了缓存命中。
+        msg.input_tokens.get_or_insert(row.input_tokens);
         msg.output_tokens = msg.output_tokens.max(row.output_tokens);
-        msg.cache_read_tokens = msg.cache_read_tokens.max(row.cache_read_tokens);
-        msg.cache_creation_tokens = msg.cache_creation_tokens.max(row.cache_creation_tokens);
+        msg.cache_read_tokens.get_or_insert(row.cache_read_tokens);
+        msg.cache_creation_tokens
+            .get_or_insert(row.cache_creation_tokens);
+        msg.cache_creation_1h_tokens
+            .get_or_insert(row.cache_creation_1h_tokens);
+    } else if !msg.has_billable_tokens() {
+        return Ok(SessionRowOutcome::Skipped);
+    }
+    // 1 小时写入是缓存写入总量的子集，总量修正后不能留下过大的旧值。
+    if let Some(one_hour) = &mut msg.cache_creation_1h_tokens {
+        *one_hour = (*one_hour).min(msg.cache_creation_tokens.unwrap_or_default());
     }
     if msg.model == "unknown" {
         if let Some(model) = model_hint {
@@ -1755,10 +1755,10 @@ fn upsert_session_log_entry_on_conn(
         } else {
             &msg.model
         },
-        input_tokens: msg.input_tokens,
+        input_tokens: msg.input_tokens.unwrap_or_default(),
         output_tokens: msg.output_tokens,
-        cache_read_tokens: msg.cache_read_tokens,
-        cache_creation_tokens: msg.cache_creation_tokens,
+        cache_read_tokens: msg.cache_read_tokens.unwrap_or_default(),
+        cache_creation_tokens: msg.cache_creation_tokens.unwrap_or_default(),
         created_at,
     };
     if let Some(stored) = stored {
@@ -1786,18 +1786,19 @@ fn upsert_session_log_entry_on_conn(
             input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
             input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
             latency_ms, first_token_ms, status_code, error_message, session_id,
-            provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort, model_inferred
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
+            provider_type, is_streaming, cost_multiplier, created_at, data_source, reasoning_effort, model_inferred,
+            cache_creation_1h_tokens
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
             rusqlite::params![
                 request_id,
                 "_session",         // provider_id: 标记为会话来源
                 "claude",           // app_type
                 msg.model,
                 msg.model,          // request_model = model
-                msg.input_tokens,
+                dedup_key.input_tokens,
                 msg.output_tokens,
-                msg.cache_read_tokens,
-                msg.cache_creation_tokens,
+                dedup_key.cache_read_tokens,
+                dedup_key.cache_creation_tokens,
                 input_cost,
                 output_cost,
                 cache_read_cost,
@@ -1815,6 +1816,7 @@ fn upsert_session_log_entry_on_conn(
                 "session_log",      // data_source
                 msg.reasoning_effort,
                 msg.model_inferred,
+                msg.cache_creation_1h_tokens.unwrap_or_default(),
             ],
         )
         .map_err(|e| AppError::Database(format!("插入会话日志失败: {e}")))?;
@@ -1846,11 +1848,11 @@ mod tests {
             message_id: "pricing-test".to_string(),
             model: model.to_string(),
             model_inferred: false,
-            input_tokens: 100,
+            input_tokens: Some(100),
             output_tokens: 20,
-            cache_read_tokens: 10,
-            cache_creation_tokens: 5,
-            cache_creation_1h_tokens: 2,
+            cache_read_tokens: Some(10),
+            cache_creation_tokens: Some(5),
+            cache_creation_1h_tokens: Some(2),
             stop_reason: Some("end_turn".to_string()),
             timestamp: Some("2026-06-07T13:01:23Z".to_string()),
             session_id: Some("pricing-session".to_string()),
@@ -2141,11 +2143,11 @@ mod tests {
             model_inferred: false,
             message_id: "msg_1".to_string(),
             model: "claude-opus-4-6".to_string(),
-            input_tokens: 3,
+            input_tokens: Some(3),
             output_tokens: 26,
-            cache_read_tokens: 5000,
-            cache_creation_tokens: 10000,
-            cache_creation_1h_tokens: 0,
+            cache_read_tokens: Some(5000),
+            cache_creation_tokens: Some(10000),
+            cache_creation_1h_tokens: Some(0),
             stop_reason: None,
             timestamp: Some("2026-04-05T12:00:00Z".to_string()),
             session_id: None,
@@ -2158,11 +2160,11 @@ mod tests {
             model_inferred: false,
             message_id: "msg_1".to_string(),
             model: "claude-opus-4-6".to_string(),
-            input_tokens: 3,
+            input_tokens: Some(3),
             output_tokens: 1349,
-            cache_read_tokens: 5000,
-            cache_creation_tokens: 10000,
-            cache_creation_1h_tokens: 0,
+            cache_read_tokens: Some(5000),
+            cache_creation_tokens: Some(10000),
+            cache_creation_1h_tokens: Some(0),
             stop_reason: Some("end_turn".to_string()),
             timestamp: Some("2026-04-05T12:00:00Z".to_string()),
             session_id: None,
@@ -2212,11 +2214,11 @@ mod tests {
             model_inferred: false,
             message_id: "msg_1".to_string(),
             model: "claude-sonnet-4-5".to_string(),
-            input_tokens: 100,
+            input_tokens: Some(100),
             output_tokens: 20,
-            cache_read_tokens: 10,
-            cache_creation_tokens: 5,
-            cache_creation_1h_tokens: 0,
+            cache_read_tokens: Some(10),
+            cache_creation_tokens: Some(5),
+            cache_creation_1h_tokens: Some(0),
             stop_reason: Some("end_turn".to_string()),
             timestamp: Some("1970-01-01T00:16:45Z".to_string()),
             session_id: Some("session-1".to_string()),
@@ -2280,11 +2282,11 @@ mod tests {
             message_id: "msg_rewritten_1".to_string(),
             model_inferred: false,
             model: "claude-fable-5".to_string(),
-            input_tokens: 100,
+            input_tokens: Some(100),
             output_tokens: 20,
-            cache_read_tokens: 10,
-            cache_creation_tokens: 5,
-            cache_creation_1h_tokens: 0,
+            cache_read_tokens: Some(10),
+            cache_creation_tokens: Some(5),
+            cache_creation_1h_tokens: Some(0),
             stop_reason: Some("end_turn".to_string()),
             reasoning_effort: None,
             timestamp: Some("1970-01-01T00:16:45Z".to_string()),
@@ -3113,6 +3115,105 @@ mod tests {
         drop(conn);
 
         fs::remove_dir_all(&tmp).ok();
+        Ok(())
+    }
+
+    #[test]
+    fn claude_corrected_input_and_cache_replace_earlier_counts_before_pricing_and_dedup(
+    ) -> Result<(), AppError> {
+        use serde_json::json;
+        let line = |id: &str, usage| {
+            json!({
+                "type": "assistant", "timestamp": "2026-06-07T13:01:23Z",
+                "message": {"id": id, "model": "claude-opus-4-8", "usage": usage}
+            })
+            .to_string()
+        };
+        let initial = |id, output| line(id, json!({"input_tokens":12000, "output_tokens":output}));
+        let corrected = |id, output| {
+            line(
+                id,
+                json!({
+                    "input_tokens":1000, "cache_read_input_tokens":11000, "output_tokens":output
+                }),
+            )
+        };
+        let with_writes = |id| {
+            line(
+                id,
+                json!({
+                    "input_tokens":2, "output_tokens":1, "cache_read_input_tokens":20,
+                    "cache_creation_input_tokens":1000, "cache_creation":{"ephemeral_1h_input_tokens":600}
+                }),
+            )
+        };
+        for split in [false, true] {
+            let db = Database::memory()?;
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("session.jsonl");
+            append_lines(
+                &file,
+                &[
+                    initial("growing", 1),
+                    initial("steady", 500),
+                    initial("routed", 499),
+                    with_writes("omitted"),
+                    with_writes("zero"),
+                ],
+            );
+            if split {
+                sync_with_cursor(&db, &file)?;
+            }
+            lock_conn!(db.conn).execute(
+                "INSERT INTO proxy_request_logs (
+                    request_id, provider_id, app_type, model, input_tokens, output_tokens,
+                    cache_read_tokens, latency_ms, status_code, created_at, data_source
+                 ) VALUES ('proxy-id', 'p', 'claude', 'claude-opus-4-8', 1000, 499,
+                           11000, 100, 200, ?1, 'proxy')",
+                [parse_timestamp_millis("2026-06-07T13:01:23Z").unwrap() / 1000],
+            )?;
+            append_lines(
+                &file,
+                &[
+                    corrected("growing", 500),
+                    corrected("steady", 500),
+                    corrected("routed", 499),
+                    line("omitted", json!({"output_tokens":2})),
+                    line(
+                        "zero",
+                        json!({
+                            "input_tokens":0, "cache_read_input_tokens":0, "cache_creation_input_tokens":0
+                        }),
+                    ),
+                ],
+            );
+            sync_with_cursor(&db, &file)?;
+            for id in ["growing", "steady"] {
+                let row = db.get_request_detail(&format!("session:{id}"))?.unwrap();
+                assert_eq!((row.input_tokens, row.cache_read_tokens), (1000, 11000));
+                assert_eq!(
+                    row.total_cost_usd.parse::<Decimal>().unwrap(),
+                    Decimal::new(23, 3)
+                );
+            }
+            assert!(stored_row(&db, "routed").is_none());
+            let omitted = db.get_request_detail("session:omitted")?.unwrap();
+            assert_eq!((omitted.input_tokens, omitted.cache_read_tokens), (2, 20));
+            assert_eq!(
+                omitted.cache_creation_cost_usd.parse::<Decimal>().unwrap(),
+                Decimal::new(85, 4)
+            );
+            let zero = db.get_request_detail("session:zero")?.unwrap();
+            assert_eq!(
+                (
+                    zero.input_tokens,
+                    zero.cache_read_tokens,
+                    zero.cache_creation_tokens,
+                    zero.output_tokens
+                ),
+                (0, 0, 0, 1)
+            );
+        }
         Ok(())
     }
 
