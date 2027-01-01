@@ -5413,6 +5413,27 @@ mod codex_stack {
         assert_eq!(upstream.seen.lock().await.len(), 1);
     }
 
+    /// 第三方不认识加密片段，报错只在 `param` 里点名它（#11253）：同样说明原因，不把笼统的
+    /// “请求无效”交给 Codex。
+    #[tokio::test]
+    async fn sub_agent_task_named_by_param_returns_an_explanation() {
+        let request = sub_agent_request(Vec::new());
+        let task = request["input"].as_array().unwrap().len() - 1;
+        let rejection = json!({ "error": {
+            "type": "invalid_request_error", "code": "invalid_request_error",
+            "message": "The request is invalid. Please check the request parameters.",
+            "param": format!("input[{task}].content[1]")
+        } })
+        .to_string();
+        let upstream = raw_upstream(vec![(400, "application/json", rejection)]).await;
+        let error = forward_sub_agent(&upstream, request)
+            .await
+            .err()
+            .expect("rejected");
+        assert!(is_unreadable_task_error(&error.error), "{:?}", error.error);
+        assert_eq!(upstream.seen.lock().await.len(), 1);
+    }
+
     /// 缓冲阶段只有一个截止时间：上游在输出前一直发心跳，也不能无限期压着流不交给客户端。
     #[tokio::test(start_paused = true)]
     async fn sub_agent_hold_has_one_deadline_despite_heartbeats() {

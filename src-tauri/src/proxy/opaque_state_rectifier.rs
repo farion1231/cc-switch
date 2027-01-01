@@ -43,8 +43,9 @@ const ENCRYPTED_PART_PLACEHOLDER: &str = "[encrypted content omitted]";
 /// 子 agent 读不到任务时返回给 Codex 的错误码（与 opencodex 的同名错误一致）。
 const UNREADABLE_AGENT_TASK_CODE: &str = "unreadable_encrypted_agent_task";
 
-/// 子 agent 读不到任务时返回给 Codex 的说明。
-const UNREADABLE_AGENT_TASK_MESSAGE: &str = "子 agent 的任务由主 agent 那家供应商加密，当前供应商解不开（主、子 agent 不在同一家）。可以在 CC Switch 设置 → 应用配置 → Codex 里打开「聚合模式下子 agent 用经典工具」后重启 Codex，或让子 agent 用和主 agent 同一家的模型。 (The sub-agent task was encrypted by the main agent's provider and this provider cannot read it. Turn on \"Classic sub-agent tools in aggregation\" under CC Switch Settings > App config > Codex and restart Codex, or give the sub-agent a model from the main agent's provider.)";
+/// 子 agent 读不到任务时返回给 Codex 的说明。用哪套子 agent 工具在对话创建时就定下了（Codex 记在
+/// 会话历史里，恢复、分叉都沿用），所以开关打开后旧对话仍会走到这里（#11253）。
+const UNREADABLE_AGENT_TASK_MESSAGE: &str = "子 agent 的任务由主 agent 那家供应商加密，当前供应商解不开（主、子 agent 不在同一家）。请确认 CC Switch 的 Codex「聚合设置」里打开了「聚合模式下子 agent 用经典工具」，再新开一个对话：旧对话会一直沿用创建时的工具，开关对它不生效。要留在这个对话里，就让子 agent 用和主 agent 同一家的模型。 (The sub-agent task was encrypted by the main agent's provider and this provider cannot read it. Make sure \"Classic sub-agent tools in aggregation\" is on in CC Switch's Codex Aggregation settings, then start a new conversation: existing conversations keep the tools they were created with. To stay in this conversation, give the sub-agent a model from the main agent's provider.)";
 
 /// 上游拒绝了请求里的密文，重试前要去掉哪些状态。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +144,7 @@ fn is_self_identified_rejection(
 ) -> bool {
     is_encrypted_function_output_rejection(body, messages)
         || payload.is_some_and(is_coded_rejection)
+        || payload.is_some_and(|payload| names_agent_task_part(payload, request))
         || messages.iter().any(|message| is_rejection_message(message))
         // 不是 JSON 的错误体（中转直接回异常文本）只认 Bedrock 这一句。
         || (payload.is_none() && body.contains(INVALID_ENCRYPTED_REASONING))
@@ -274,6 +276,40 @@ fn is_coded_rejection(payload: &Value) -> bool {
                 error.starts_with("Could not decode the compaction blob")
                     || error.starts_with("Could not decrypt the provided encrypted_content")
             })
+}
+
+/// 错误的 `param` 点名了子 agent 任务的加密片段。有的第三方 Responses 不认识 `encrypted_content`
+/// 这种内容，`message` 只说请求无效，位置写在 `param` 里（`input[5].content[1]`，#11253）。
+/// `request = None` 时只看 `param` 的写法。
+fn names_agent_task_part(payload: &Value, request: Option<&Value>) -> bool {
+    let Some((item, part)) = payload
+        .pointer("/error/param")
+        .and_then(Value::as_str)
+        .and_then(content_part_position)
+    else {
+        return false;
+    };
+    let Some(request) = request else {
+        return true;
+    };
+    if !carries_encrypted_agent_task(request) {
+        return false;
+    }
+    let Some(items) = request.get("input").and_then(Value::as_array) else {
+        return false;
+    };
+    // 转发前删过条目时上游数到的位置会靠前，对不上就按普通错误处理，不去猜。
+    current_input_index(items) == Some(item)
+        && items[item]
+            .pointer(&format!("/content/{part}"))
+            .is_some_and(is_encrypted_part)
+}
+
+/// `input[5].content[1]`（后面可以再跟字段名）里的两个下标。
+fn content_part_position(param: &str) -> Option<(usize, usize)> {
+    let (item, rest) = param.strip_prefix("input[")?.split_once("].content[")?;
+    let (part, _) = rest.split_once(']')?;
+    Some((item.parse().ok()?, part.parse().ok()?))
 }
 
 fn is_rejection_message(message: &str) -> bool {
@@ -985,6 +1021,37 @@ mod tests {
             &request
         )
         .is_none());
+    }
+
+    /// 第三方不认识加密片段，只在 `param` 里点名位置（#11253）：点名的是这一轮任务的加密片段才算。
+    #[test]
+    fn a_param_naming_the_task_ciphertext_is_a_rejection() {
+        let rejection = |param: &str| {
+            upstream(
+                400,
+                json!({ "error": { "type": "invalid_request_error", "code": "invalid_request_error", "param": param,
+                                   "message": "The request is invalid. Please check the request parameters." } }),
+            )
+        };
+        let user = json!({ "type": "message", "role": "user",
+                           "content": [{ "type": "input_text", "text": "a" }, { "type": "input_image", "image_url": "x" }] });
+        let task = json!({ "input": [user, agent_message("gAAAA")] });
+        for (param, request, expected) in [
+            ("input[1].content[1]", &task, true),
+            ("input[1].content[1].type", &task, true),
+            ("input[1].content[0]", &task, false),
+            ("input[0].content[1]", &task, false),
+            ("input[1].content[9]", &task, false),
+            ("input[1]", &task, false),
+            ("tools[0]", &task, false),
+            ("input[0].content[1]", &json!({ "input": [user] }), false),
+        ] {
+            assert_eq!(
+                detect_with(&rejection(param), request, THIRD_PARTY).is_some(),
+                expected,
+                "{param} {request}"
+            );
+        }
     }
 
     #[test]
