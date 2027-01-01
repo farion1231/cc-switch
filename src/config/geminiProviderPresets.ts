@@ -1273,6 +1273,24 @@ export const geminiProviderPresets: GeminiProviderPreset[] = [
     icon: "aicoming",
   },
   {
+    name: "OλiV",
+    websiteUrl: "https://oaiv.top",
+    apiKeyUrl: "https://oaiv.top/register",
+    settingsConfig: {
+      env: {
+        GOOGLE_GEMINI_BASE_URL: "https://api.oaiv.top",
+        GEMINI_API_KEY: "",
+        GEMINI_MODEL: "gemini-3.8-flash",
+      },
+    },
+    baseURL: "https://api.oaiv.top",
+    model: "gemini-3.8-flash",
+    description: "OλiV",
+    category: "aggregator",
+    endpointCandidates: ["https://api.oaiv.top"],
+    icon: "oaiv",
+  },
+  {
     // 后端将以 "Google " 开头的名称识别为 OAuth 登录，API Key 卡用 Gemini API。
     name: "Gemini API",
     websiteUrl: "https://ai.google.dev/gemini-api",
