@@ -226,9 +226,11 @@ pub async fn set_feature_enabled(
         }
         Feature::Prompts => {
             // 不重写文件：启用的那条提示词以应用里的文件为准（`PromptService::get_prompts`
-            // 每次读列表都把文件里的改动回填进来），关着时手改的内容和开着时手改的一样读回来
+            // 每次读列表都把文件里的改动回填进来），关着时手改的内容和开着时手改的一样读回来。
+            // 只有勾选了共用提示词的应用要补写共用部分：关着时它可能随云同步变了
             let task_state = state.inner().clone();
             let imported = tauri::async_runtime::spawn_blocking(move || {
+                crate::services::PromptService::resume_shared(&task_state);
                 crate::services::PromptService::import_when_empty(&task_state)
             })
             .await;

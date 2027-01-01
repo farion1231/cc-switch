@@ -1327,6 +1327,24 @@ describe("App integration with MSW", () => {
     );
   });
 
+  it("keeps the shared prompts page open when some apps are disabled", async () => {
+    localStorage.setItem("cc-switch-last-view", "prompts");
+    setSettings({ managedApps: ["claude", "gemini"] });
+    const { default: App } = await import("@/App");
+    renderApp(App);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /prompts\.appLabel/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /prompts\.shared\.title/ }),
+    );
+
+    expect(
+      await screen.findByText("prompts.shared.emptyTitle"),
+    ).toBeInTheDocument();
+  });
+
   it("navigates OpenClaw and Hermes pages with underline tabs", async () => {
     const { default: App } = await import("@/App");
     renderApp(App);

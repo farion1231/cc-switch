@@ -97,6 +97,7 @@ import { Sidebar } from "@/components/shell/Sidebar";
 import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { AutoUpdatePrompt } from "@/components/AutoUpdatePrompt";
+import type { PromptScope } from "@/components/prompts/PromptPageFrame";
 import { NewLayoutDialog } from "@/components/shell/NewLayoutDialog";
 import {
   AppPageHeader,
@@ -274,7 +275,7 @@ function App() {
   const settingsReturnViewRef = useRef<View>("providers");
   const [openclawConfigTab, setOpenclawConfigTab] =
     useState<OpenClawConfigTab>("env");
-  const [promptsApp, setPromptsApp] = useState<AppId>(() =>
+  const [promptsApp, setPromptsApp] = useState<PromptScope>(() =>
     appHas(sharedFeatureApp, "prompts") ? sharedFeatureApp : "claude",
   );
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -376,7 +377,8 @@ function App() {
   const promptsHomeApp = featureAppFor(APP_IDS_WITH.prompts) ?? "claude";
   // 选中的应用被停用了（比如启动时停在提示词页、设置还没读到）就换一个
   useEffect(() => {
-    if (!isAppManaged(settingsData, promptsApp)) setPromptsApp(promptsHomeApp);
+    if (promptsApp !== "shared" && !isAppManaged(settingsData, promptsApp))
+      setPromptsApp(promptsHomeApp);
   }, [settingsData, promptsApp, promptsHomeApp]);
   const sessionsApp = featureAppFor(SESSION_APP_IDS) ?? sharedFeatureApp;
 
