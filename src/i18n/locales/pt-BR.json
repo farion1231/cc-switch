@@ -2029,7 +2029,7 @@
     "authField": "Campo de Autenticação",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Padrão)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
-    "authFieldHint": "No modo direto, este é o nome da variável gravado em settings.json; pelo roteamento, AUTH_TOKEN é enviado ao upstream como Bearer e API_KEY como x-api-key.",
+    "authFieldHint": "No modo direto, este é o nome da variável gravado em settings.json; pelo roteamento, AUTH_TOKEN é enviado ao upstream como Bearer e API_KEY como x-api-key. Se o modo direto retornar 401 mesmo com a chave correta, selecione ANTHROPIC_API_KEY.",
     "apiHintResponses": "💡 Preencha o endpoint de serviço compatível com a API OpenAI Responses, evite barra no final",
     "modelPlaceholder": "",
     "modelMappingLabel": "Mapeamento de Modelo",

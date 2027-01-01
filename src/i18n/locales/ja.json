@@ -2029,7 +2029,7 @@
     "authField": "認証フィールド",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN（デフォルト）",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
-    "authFieldHint": "直結では settings.json に書き込む変数名です。ルーティング経由では AUTH_TOKEN は Bearer、API_KEY は x-api-key として上流へ送られます。",
+    "authFieldHint": "直結では settings.json に書き込む変数名です。ルーティング経由では AUTH_TOKEN は Bearer、API_KEY は x-api-key として上流へ送られます。キーが正しいのに直結で 401 が返る場合は、ANTHROPIC_API_KEY に切り替えてください。",
     "apiHintResponses": "💡 OpenAI Responses API 互換サービスのエンドポイントを入力してください。末尾にスラッシュを付けないでください",
     "modelPlaceholder": "",
     "modelMappingLabel": "モデルマッピング",

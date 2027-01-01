@@ -2029,7 +2029,7 @@
     "authField": "Поле auth",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (по умолчанию)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
-    "authFieldHint": "В режиме прямого подключения это имя переменной, записываемое в settings.json; при маршрутизации AUTH_TOKEN отправляется в upstream как Bearer, а API_KEY — как x-api-key.",
+    "authFieldHint": "В режиме прямого подключения это имя переменной, записываемое в settings.json; при маршрутизации AUTH_TOKEN отправляется в upstream как Bearer, а API_KEY — как x-api-key. Если ключ верный, но при прямом подключении возвращается 401, выберите ANTHROPIC_API_KEY.",
     "apiHintResponses": "💡 Укажите endpoint, совместимый с OpenAI Responses API; не добавляйте завершающий слэш",
     "modelPlaceholder": "",
     "modelMappingLabel": "Сопоставление моделей",

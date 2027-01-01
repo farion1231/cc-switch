@@ -2029,7 +2029,7 @@
     "authField": "인증 필드",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN(기본값)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
-    "authFieldHint": "직접 연결 모드에서 settings.json에 저장할 변수 이름입니다. 라우팅 모드에서는 AUTH_TOKEN을 Bearer 인증으로, API_KEY를 x-api-key 헤더로 업스트림에 전송합니다.",
+    "authFieldHint": "직접 연결 모드에서 settings.json에 저장할 변수 이름입니다. 라우팅 모드에서는 AUTH_TOKEN을 Bearer 인증으로, API_KEY를 x-api-key 헤더로 업스트림에 전송합니다. 키가 올바른데도 직접 연결에서 401이 반환되면 ANTHROPIC_API_KEY로 바꾸세요.",
     "apiHintResponses": "💡 OpenAI Responses API 호환 서비스의 엔드포인트를 입력하세요. 끝에 슬래시를 붙이지 마세요",
     "modelPlaceholder": "",
     "modelMappingLabel": "모델 매핑",

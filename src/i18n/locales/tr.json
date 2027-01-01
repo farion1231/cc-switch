@@ -1962,7 +1962,7 @@
     "authField": "Kimlik Doğrulama Alanı",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Varsayılan)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
-    "authFieldHint": "Doğrudan modda bu, settings.json'a yazılan değişken adıdır; Yönlendirme yoluyla AUTH_TOKEN, Taşıyıcı olarak yukarı yönde ve API_KEY, x-api-key olarak gönderilir.",
+    "authFieldHint": "Doğrudan modda bu, settings.json'a yazılan değişken adıdır; Yönlendirme yoluyla AUTH_TOKEN, Taşıyıcı olarak yukarı yönde ve API_KEY, x-api-key olarak gönderilir. Anahtar doğru olduğu hâlde doğrudan modda 401 hatası alıyorsanız ANTHROPIC_API_KEY seçin.",
     "apiHintResponses": "💡 OpenAI Yanıtlarını doldurun API uyumlu hizmet uç noktası, sondaki eğik çizgiden kaçının",
     "modelPlaceholder": "",
     "modelMappingLabel": "Model Eşleme",

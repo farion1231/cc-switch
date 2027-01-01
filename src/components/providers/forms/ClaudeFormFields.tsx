@@ -1057,7 +1057,7 @@ export function ClaudeFormFields({
         <HelpTip title={authFieldLabel}>
           {t("providerForm.authFieldHint", {
             defaultValue:
-              "直连时是写进 settings.json 的变量名；经过路由时，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 发给上游。",
+              "直连时是写进 settings.json 的变量名；经过路由时，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 发给上游。Key 没错、直连却报 401 时，改选 ANTHROPIC_API_KEY。",
           })}
         </HelpTip>
       </div>

@@ -2029,7 +2029,7 @@
     "authField": "Auth-Feld",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN (Standard)",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
-    "authFieldHint": "Im Direktmodus ist dies der Variablenname, der in settings.json geschrieben wird; beim Routing wird AUTH_TOKEN als Bearer und API_KEY als x-api-key an den Upstream gesendet.",
+    "authFieldHint": "Im Direktmodus ist dies der Variablenname, der in settings.json geschrieben wird; beim Routing wird AUTH_TOKEN als Bearer und API_KEY als x-api-key an den Upstream gesendet. Meldet der Direktmodus trotz gültigem Schlüssel 401, wählen Sie ANTHROPIC_API_KEY.",
     "apiHintResponses": "💡 Tragen Sie den Endpunkt eines mit der OpenAI Responses API kompatiblen Dienstes ein, ohne abschließenden Schrägstrich",
     "modelPlaceholder": "",
     "modelMappingLabel": "Modellzuordnung",

@@ -2029,7 +2029,7 @@
     "authField": "驗證欄位",
     "authFieldAuthToken": "ANTHROPIC_AUTH_TOKEN（預設）",
     "authFieldApiKey": "ANTHROPIC_API_KEY",
-    "authFieldHint": "直連時是寫進 settings.json 的變數名；經過路由時，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 發給上游。",
+    "authFieldHint": "直連時是寫進 settings.json 的變數名；經過路由時，AUTH_TOKEN 以 Bearer、API_KEY 以 x-api-key 發給上游。Key 沒錯、直連卻報 401 時，改選 ANTHROPIC_API_KEY。",
     "apiHintResponses": "填寫相容 OpenAI Responses API 的伺服器端點位址，請勿以斜線結尾",
     "modelPlaceholder": "",
     "modelMappingLabel": "模型對應",
