@@ -3754,12 +3754,12 @@
       "rateLimitDelayPlaceholder": "空欄で制限なし"
     },
     "webui": {
-      "offline": "Hermes Web UI が起動していません。まず `hermes dashboard` を実行してください。",
+      "offline": "直接開ける Hermes Web UI が見つかりません。ターミナルで `hermes webapp`（旧バージョンでは `hermes dashboard`）を実行してください。",
       "openFailed": "Hermes Web UI を開けませんでした",
-      "launchConfirmTitle": "Hermes Dashboard が起動していません",
-      "launchConfirmMessage": "ターミナルを開いて `hermes dashboard` を実行しますか？\n\n起動完了後、ブラウザが自動的に開きます。\n\nターミナルに `hermes` が見つからない、または web 依存が不足するというエラーが表示される場合は、まず次を実行してください：\npip install hermes-agent[web]",
-      "launchConfirmAction": "ターミナルを開いて起動",
-      "launching": "ターミナルで hermes dashboard を起動しました。",
+      "launchConfirmTitle": "Hermes Web UI を開く",
+      "launchConfirmMessage": "ターミナルを開いて `hermes webapp`（旧バージョンでは `hermes dashboard`）を実行します。準備ができるとブラウザが自動的に開きます。\n\n`hermes webapp` は初回実行時に Hermes の設定で Web ページを有効にし、ゲートウェイを起動します。",
+      "launchConfirmAction": "ターミナルを開いて実行",
+      "launching": "ターミナルで Hermes Web UI を起動しました。",
       "launchFailed": "ターミナルを開けませんでした"
     },
     "memory": {

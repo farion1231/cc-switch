@@ -3754,12 +3754,12 @@
       "rateLimitDelayPlaceholder": "Пусто — без ограничения"
     },
     "webui": {
-      "offline": "Hermes Web UI не запущен. Сначала запустите его командой `hermes dashboard`.",
+      "offline": "Hermes Web UI, который можно открыть напрямую, не найден. Выполните `hermes webapp` в терминале (в старых версиях — `hermes dashboard`).",
       "openFailed": "Не удалось открыть Hermes Web UI",
-      "launchConfirmTitle": "Панель Hermes не запущена",
-      "launchConfirmMessage": "Открыть терминал и запустить её сейчас командой `hermes dashboard`?\n\nПосле завершения запуска браузер откроется автоматически.\n\nЕсли терминал сообщает, что `hermes` не найден или web extras отсутствуют, сначала выполните:\npip install hermes-agent[web]",
-      "launchConfirmAction": "Открыть терминал и запустить",
-      "launching": "Команда `hermes dashboard` запущена в терминале.",
+      "launchConfirmTitle": "Открыть Hermes Web UI",
+      "launchConfirmMessage": "Откроется терминал и выполнится `hermes webapp` (в старых версиях — `hermes dashboard`). Когда всё будет готово, браузер откроется автоматически.\n\nПри первом запуске `hermes webapp` включает веб-страницу в конфигурации Hermes и запускает шлюз.",
+      "launchConfirmAction": "Открыть терминал и выполнить",
+      "launching": "Hermes Web UI запущен в терминале.",
       "launchFailed": "Не удалось открыть терминал"
     },
     "memory": {

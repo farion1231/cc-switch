@@ -3754,12 +3754,12 @@
       "rateLimitDelayPlaceholder": "Leer = kein Limit"
     },
     "webui": {
-      "offline": "Hermes Web UI läuft nicht. Starten Sie es zuerst mit `hermes dashboard`.",
+      "offline": "Es wurde keine direkt aufrufbare Hermes Web UI gefunden. Führen Sie `hermes webapp` in einem Terminal aus (bei älteren Versionen `hermes dashboard`).",
       "openFailed": "Hermes Web UI konnte nicht geöffnet werden",
-      "launchConfirmTitle": "Hermes Dashboard läuft nicht",
-      "launchConfirmMessage": "Ein Terminal öffnen und es jetzt mit `hermes dashboard` starten?\n\nDer Browser öffnet sich automatisch, sobald der Start abgeschlossen ist.\n\nMeldet das Terminal, dass `hermes` nicht gefunden wird oder die Web-Extras fehlen, führen Sie zuerst aus:\npip install hermes-agent[web]",
-      "launchConfirmAction": "Terminal öffnen und starten",
-      "launching": "`hermes dashboard` wurde in einem Terminal gestartet.",
+      "launchConfirmTitle": "Hermes Web UI öffnen",
+      "launchConfirmMessage": "Öffnet ein Terminal und führt `hermes webapp` aus (bei älteren Versionen `hermes dashboard`). Der Browser öffnet sich automatisch, sobald alles bereit ist.\n\nBeim ersten Start aktiviert `hermes webapp` die Weboberfläche in der Hermes-Konfiguration und startet das Gateway.",
+      "launchConfirmAction": "Terminal öffnen und ausführen",
+      "launching": "Hermes Web UI wurde in einem Terminal gestartet.",
       "launchFailed": "Terminal konnte nicht geöffnet werden"
     },
     "memory": {

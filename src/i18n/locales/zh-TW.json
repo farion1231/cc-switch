@@ -3754,12 +3754,12 @@
       "rateLimitDelayPlaceholder": "留空不限制"
     },
     "webui": {
-      "offline": "Hermes Web UI 未啟動，請先執行 `hermes dashboard` 啟動服務。",
+      "offline": "沒有偵測到可直接開啟的 Hermes Web UI，請在終端機執行 `hermes webapp`（舊版用 `hermes dashboard`）。",
       "openFailed": "開啟 Hermes Web UI 失敗",
-      "launchConfirmTitle": "Hermes Dashboard 未啟動",
-      "launchConfirmMessage": "是否開啟終端機並執行 `hermes dashboard` 啟動服務？\n\n啟動完成後會自動開啟瀏覽器。\n\n若終端機提示找不到 hermes 或缺少 web 相依套件，請先執行：\npip install hermes-agent[web]",
-      "launchConfirmAction": "開啟終端機並啟動",
-      "launching": "已在終端機啟動 hermes dashboard",
+      "launchConfirmTitle": "開啟 Hermes Web UI",
+      "launchConfirmMessage": "將開啟終端機執行 `hermes webapp`（舊版用 `hermes dashboard`），準備好後會自動開啟瀏覽器。\n\n第一次執行 `hermes webapp` 會在 Hermes 設定裡啟用網頁，並啟動閘道。",
+      "launchConfirmAction": "開啟終端機並執行",
+      "launching": "已在終端機啟動 Hermes Web UI",
       "launchFailed": "開啟終端機失敗"
     },
     "memory": {

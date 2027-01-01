@@ -3754,12 +3754,12 @@
       "rateLimitDelayPlaceholder": "留空不限制"
     },
     "webui": {
-      "offline": "Hermes Web UI 未启动，请先运行 `hermes dashboard` 启动服务。",
+      "offline": "没有检测到可直接打开的 Hermes Web UI，请在终端运行 `hermes webapp`（旧版用 `hermes dashboard`）。",
       "openFailed": "打开 Hermes Web UI 失败",
-      "launchConfirmTitle": "Hermes Dashboard 未启动",
-      "launchConfirmMessage": "是否打开终端并运行 `hermes dashboard` 启动服务？\n\n启动完成后会自动打开浏览器。\n\n若终端提示找不到 hermes 或缺少 web 依赖，请先运行：\npip install hermes-agent[web]",
-      "launchConfirmAction": "打开终端并启动",
-      "launching": "已在终端启动 hermes dashboard",
+      "launchConfirmTitle": "打开 Hermes Web UI",
+      "launchConfirmMessage": "将打开终端运行 `hermes webapp`（旧版用 `hermes dashboard`），准备好后会自动打开浏览器。\n\n第一次运行 `hermes webapp` 会在 Hermes 配置里启用网页，并启动网关。",
+      "launchConfirmAction": "打开终端并运行",
+      "launching": "已在终端启动 Hermes Web UI",
       "launchFailed": "打开终端失败"
     },
     "memory": {

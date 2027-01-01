@@ -3687,12 +3687,12 @@
       "rateLimitDelayPlaceholder": "Boş = sınırsız"
     },
     "webui": {
-      "offline": "Hermes Web kullanıcı arayüzü çalışmıyor. Önce `hermes dashboard` ile başlayın.",
+      "offline": "Doğrudan açılabilecek bir Hermes Web kullanıcı arayüzü bulunamadı. Terminalde `hermes webapp` komutunu çalıştırın (eski sürümlerde `hermes dashboard`).",
       "openFailed": "Hermes Web kullanıcı arayüzü açılamadı",
-      "launchConfirmTitle": "Hermes Kontrol Paneli çalışmıyor",
-      "launchConfirmMessage": "Bir terminal açın ve şimdi `hermes dashboard` ile başlatılsın mı?\n\nBaşlatma tamamlandığında tarayıcı otomatik olarak açılacaktır.\n\nTerminal, `hermes`'nin bulunamadığını veya web ekstralarının eksik olduğunu bildirirse önce şunu çalıştırın:\npip install hermes-agent[web]",
-      "launchConfirmAction": "Terminali aç ve başlat",
-      "launching": "Bir terminalde `hermes dashboard` başlatıldı.",
+      "launchConfirmTitle": "Hermes Web kullanıcı arayüzünü aç",
+      "launchConfirmMessage": "Bir terminal açılır ve `hermes webapp` çalıştırılır (eski sürümlerde `hermes dashboard`). Hazır olduğunda tarayıcı otomatik olarak açılır.\n\n`hermes webapp` ilk çalıştırıldığında Hermes yapılandırmasında web sayfasını etkinleştirir ve ağ geçidini başlatır.",
+      "launchConfirmAction": "Terminali aç ve çalıştır",
+      "launching": "Hermes Web kullanıcı arayüzü terminalde başlatıldı.",
       "launchFailed": "Terminal açılamadı"
     },
     "memory": {

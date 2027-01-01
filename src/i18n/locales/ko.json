@@ -3754,12 +3754,12 @@
       "rateLimitDelayPlaceholder": "비워 두면 제한 없음"
     },
     "webui": {
-      "offline": "Hermes 웹 UI가 실행되고 있지 않습니다. 먼저 `hermes dashboard`로 시작하세요.",
+      "offline": "바로 열 수 있는 Hermes 웹 UI를 찾지 못했습니다. 터미널에서 `hermes webapp`(이전 버전은 `hermes dashboard`)을 실행하세요.",
       "openFailed": "Hermes 웹 UI를 열지 못했습니다.",
-      "launchConfirmTitle": "Hermes 대시보드가 실행 중이 아닙니다.",
-      "launchConfirmMessage": "터미널을 열고 `hermes dashboard`로 서비스를 시작하시겠습니까?\n\n시작이 완료되면 브라우저가 자동으로 열립니다.\n\n터미널에 `hermes`를 찾을 수 없거나 웹 의존성이 없다는 메시지가 나오면 먼저 다음 명령을 실행하세요:\npip install hermes-agent[web]",
-      "launchConfirmAction": "터미널 열기 및 실행",
-      "launching": "터미널에서 `hermes dashboard`를 시작했습니다.",
+      "launchConfirmTitle": "Hermes 웹 UI 열기",
+      "launchConfirmMessage": "터미널을 열고 `hermes webapp`(이전 버전은 `hermes dashboard`)을 실행합니다. 준비가 끝나면 브라우저가 자동으로 열립니다.\n\n`hermes webapp`을 처음 실행하면 Hermes 설정에서 웹 페이지를 켜고 게이트웨이를 시작합니다.",
+      "launchConfirmAction": "터미널 열고 실행",
+      "launching": "터미널에서 Hermes 웹 UI를 시작했습니다.",
       "launchFailed": "터미널을 열지 못했습니다."
     },
     "memory": {

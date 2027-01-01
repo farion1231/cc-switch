@@ -84,7 +84,7 @@ describe("Turkish locale", () => {
       translations.get("settings.s3Sync.presets.minioRegionPlaceholder"),
     ).toContain("us-east-1");
     expect(translations.get("hermes.webui.launchConfirmMessage")).toContain(
-      "pip install hermes-agent[web]",
+      "hermes webapp",
     );
     expect(
       translations.get("settings.manualUninstallBunLauncherHint"),
@@ -132,7 +132,7 @@ describe("Korean locale", () => {
       translations.get("settings.s3Sync.presets.minioRegionPlaceholder"),
     ).toContain("us-east-1");
     expect(translations.get("hermes.webui.launchConfirmMessage")).toContain(
-      "pip install hermes-agent[web]",
+      "hermes webapp",
     );
     expect(
       translations.get("settings.manualUninstallBunLauncherHint"),
@@ -169,7 +169,7 @@ describe("Russian locale", () => {
       ["usageScript.fieldExtra", "• extra:"],
       ["settings.s3Sync.presets.r2RegionPlaceholder", "auto"],
       ["settings.s3Sync.presets.minioRegionPlaceholder", "us-east-1"],
-      ["hermes.webui.launchConfirmMessage", "pip install hermes-agent[web]"],
+      ["hermes.webui.launchConfirmMessage", "hermes webapp"],
       ["settings.manualUninstallBunLauncherHint", "OpenClaw Bun launcher"],
     ];
     for (const [key, literal] of embeddedLiterals.filter(([key]) =>
@@ -209,7 +209,7 @@ describe("Brazilian Portuguese locale", () => {
       // The Nextcloud preset fills in this address; the hint names its parts.
       ["settings.webdavSync.presets.nextcloudHint", "your-server"],
       ["settings.webdavSync.presets.nextcloudHint", "USERNAME"],
-      ["hermes.webui.launchConfirmMessage", "pip install hermes-agent[web]"],
+      ["hermes.webui.launchConfirmMessage", "hermes webapp"],
       ["settings.manualUninstallBunLauncherHint", "OpenClaw Bun launcher"],
     ];
     for (const [key, literal] of embeddedLiterals) {
