@@ -4,6 +4,7 @@ import _tokenplus from "./tokenplus.png";
 
 import { getIconMetadata, isTileIcon } from "./metadata";
 import _88api from "./88api.png";
+import _oaiv from "./oaiv.png";
 import _alltokens from "./alltokens.png";
 import _alltokensSi from "./alltokens-si.png";
 import _a6api from "./a6-icon.png";
@@ -175,6 +176,7 @@ export const icons: Record<string, string> = {
 
 export const iconUrls: Record<string, string> = {
   "88api": _88api,
+  oaiv: _oaiv,
   alltokens: _alltokens,
   "alltokens-si": _alltokensSi,
   a6api: _a6api,
