@@ -372,7 +372,9 @@ pub fn read_json_file<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, AppE
 }
 
 /// Create a directory and provide a useful error when a Windows directory
-/// reparse point exists but its target cannot be reached.
+/// reparse point exists but its target cannot be reached. Besides a missing
+/// target, a process running under RedirectionGuard (inherited from `msiexec`)
+/// cannot follow the link either, so the message also suggests a restart.
 pub fn ensure_dir_exists(path: &Path) -> Result<(), AppError> {
     match fs::create_dir_all(path) {
         Ok(()) => Ok(()),
@@ -380,11 +382,11 @@ pub fn ensure_dir_exists(path: &Path) -> Result<(), AppError> {
         Err(_) if is_unreachable_directory_reparse_point(path) => Err(AppError::localized(
             "config.directory_junction_unreachable",
             format!(
-                "配置目录是一个指向不可达目标的目录联接：{}。请确认目标磁盘已挂载且该目录可访问。",
+                "无法访问配置目录链接指向的位置：{}。请确认目标磁盘已挂载、目录还在；如果目录能正常打开，请完全退出 CC Switch 后重新打开。",
                 path.display()
             ),
             format!(
-                "The configuration directory is a directory junction whose target is unreachable: {}. Make sure the target drive is mounted and the directory is accessible.",
+                "Cannot access the location that the configuration directory link points to: {}. Make sure the target drive is mounted and the directory still exists. If the directory opens normally, quit CC Switch completely and open it again.",
                 path.display()
             ),
         )),
@@ -1070,9 +1072,9 @@ mod tests {
                 AppError::Localized { key, zh, en } => {
                     assert_eq!(key, "config.directory_junction_unreachable");
                     assert!(zh.contains(&junction.display().to_string()));
-                    assert!(zh.contains("不可达目标的目录联接"));
+                    assert!(zh.contains("无法访问配置目录链接指向的位置"));
                     assert!(en.contains(&junction.display().to_string()));
-                    assert!(en.contains("target is unreachable"));
+                    assert!(en.contains("Cannot access the location"));
                 }
                 other => panic!("expected localized junction diagnostic, got {other:?}"),
             }
