@@ -1331,6 +1331,8 @@ describe("App integration with MSW", () => {
     localStorage.setItem("cc-switch-last-view", "prompts");
     setSettings({ managedApps: ["claude", "gemini"] });
     const { default: App } = await import("@/App");
+    // 面板是懒加载的：先载好，免得机器忙时首次加载超过 findBy 的 1 秒。
+    await import("@/components/prompts/PromptPanel");
     renderApp(App);
 
     fireEvent.click(

@@ -21,7 +21,8 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value as TomlValue};
 
 use crate::app_config::AppType;
 use crate::codex_config::{
-    codex_single_model_catalog, get_codex_config_dir, plan_codex_model_catalog,
+    codex_model_catalog_from_settings, codex_single_model_catalog, codex_uses_remote_model_catalog,
+    get_codex_config_dir,
 };
 use crate::database::Database;
 use crate::error::AppError;
@@ -220,14 +221,18 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
         .and_then(|(_, value)| value.as_str())
         .map(str::to_string);
 
-    if row_catalog_pointer(&projection.top).is_none() {
+    // 自动拉取列表的卡不生成目录；但 `-c` 删不掉上一家留下的指针，那时照样用卡上的列表盖过去。
+    let leftover_pointer = live.get("model_catalog_json").is_some();
+    if row_catalog_pointer(&projection.top).is_none()
+        && (leftover_pointer || !codex_uses_remote_model_catalog(&provider.settings_config))
+    {
         let config_text = projection.catalog_input_text();
         let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
         let mut catalog =
-            plan_codex_model_catalog(&provider.settings_config, &config_text, profile)?.catalog;
+            codex_model_catalog_from_settings(&provider.settings_config, &config_text, profile)?;
         // 切换时没有目录的卡会删掉 `model_catalog_json`，`-c` 删不掉：上一家留着指针就给这张卡
         // 的模型生成一份目录盖过去，否则 Codex 只认上一家的模型。
-        if catalog.is_none() && live.get("model_catalog_json").is_some() {
+        if catalog.is_none() && leftover_pointer {
             if let Some(model) = model.as_deref() {
                 catalog = Some(codex_single_model_catalog(model, &config_text, profile)?);
             }
@@ -682,6 +687,27 @@ default_subagent_model = "other-mini"
             .overrides
             .iter()
             .all(|o| !o.starts_with("model_catalog_json=")));
+    }
+
+    // 自动拉取列表的卡平时不带本地目录；上一家留着指针时用卡上的列表盖过去，不拒绝打开。
+    #[test]
+    fn remote_catalog_card_only_writes_a_catalog_over_a_leftover_pointer() {
+        let mut card = provider(KIMI, "sk-kimi");
+        card.settings_config["modelCatalog"] = json!({
+            "models": [{ "model": "kimi-k2" }, { "model": "kimi-k3" }],
+            "useRemoteCatalogUrl": true,
+        });
+        assert!(build(&card, "").unwrap().catalog.is_none());
+
+        let launch = build(&card, "model_catalog_json = \"/old/catalog.json\"\n").unwrap();
+        let catalog: Value = serde_json::from_slice(&launch.catalog.expect("catalog")).unwrap();
+        let slugs: Vec<&str> = catalog["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["slug"].as_str())
+            .collect();
+        assert_eq!(slugs, vec!["kimi-k2", "kimi-k3"]);
     }
 
     // Codex 0.177 的 `-c` 不认 `model_supports_reasoning_summaries`，传了就启动失败（#10510）。
