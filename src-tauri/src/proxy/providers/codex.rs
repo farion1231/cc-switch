@@ -45,7 +45,7 @@ pub fn codex_provider_uses_chat_completions(provider: &Provider) -> bool {
         .settings_config
         .get("config")
         .and_then(|v| v.as_str())
-        .and_then(extract_codex_wire_api_from_toml)
+        .and_then(extract_codex_or_grok_api)
     {
         return is_chat_wire_api(&wire_api);
     }
@@ -162,7 +162,7 @@ pub fn inject_codex_chat_prompt_cache_key(
 /// Messages protocol (`/v1/messages`). The local Codex client always talks to CC
 /// Switch through the Responses API, so CC Switch bridges Responses ⇄ Anthropic.
 ///
-/// Determined solely from explicit config (apiFormat / wire_api); no base_url
+/// Determined solely from explicit config (apiFormat / wire_api / api_backend); no base_url
 /// guessing — Anthropic gateway addresses vary widely and guessing easily misfires.
 pub fn codex_provider_uses_anthropic(provider: &Provider) -> bool {
     if let Some(api_format) = provider
@@ -189,7 +189,7 @@ pub fn codex_provider_uses_anthropic(provider: &Provider) -> bool {
         .settings_config
         .get("config")
         .and_then(|v| v.as_str())
-        .and_then(extract_codex_wire_api_from_toml)
+        .and_then(extract_codex_or_grok_api)
         .map(|wire_api| is_anthropic_wire_api(&wire_api))
         .unwrap_or(false)
 }
@@ -1187,6 +1187,13 @@ pub fn is_origin_only_url(value: &str) -> bool {
 fn extract_codex_wire_api_from_toml(config_text: &str) -> Option<String> {
     let doc = config_text.parse::<TomlValue>().ok()?;
     active_provider_str(&doc, "wire_api").map(str::to_string)
+}
+
+// Grok Build 接管时仅把 live 的 api_backend 改成 responses，供应商行仍保留上游协议。
+fn extract_codex_or_grok_api(config_text: &str) -> Option<String> {
+    extract_codex_wire_api_from_toml(config_text).or_else(|| {
+        crate::grok_config::extract_model_config(config_text).map(|model| model.api_backend)
+    })
 }
 
 fn extract_codex_model_from_toml(config_text: &str) -> Option<String> {

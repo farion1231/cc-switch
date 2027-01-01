@@ -150,7 +150,7 @@ model = "grok-4.5"
 base_url = "https://relay.example.com/v1"
 name = "Chat Relay"
 api_key = "secret-key"
-api_backend = "chat_completions"
+api_backend = "responses"
 context_window = 500000
 `;
     render(
@@ -519,14 +519,77 @@ context_window = 500000
     ).toBeInTheDocument();
   });
 
-  const relayCard = (meta?: ProviderMeta) => ({
+  const relayCard = (meta?: ProviderMeta, backend = "responses") => ({
     name: "Relay",
     category: "custom" as const,
     settingsConfig: {
-      config:
-        '[models]\ndefault = "grok-4.7"\n\n[model."grok-4.7"]\nmodel = "grok-4.7"\nbase_url = "https://relay.example.com/v1"\nname = "Relay"\napi_key = "sk"\napi_backend = "responses"\ncontext_window = 500000\n',
+      config: `[models]\ndefault = "grok-4.7"\n\n[model."grok-4.7"]\nmodel = "grok-4.7"\nbase_url = "https://relay.example.com/v1"\nname = "Relay"\napi_key = "sk"\napi_backend = "${backend}"\ncontext_window = 500000\n`,
     },
     meta,
+  });
+
+  it("keeps an imported Chat backend without adding a proxy override", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="relay"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={relayCard(undefined, "chat_completions")}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /高级选项/ }));
+    expect(
+      screen.getByRole("combobox", { name: /上游格式/ }),
+    ).toHaveTextContent("Chat Completions");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const saved = onSubmit.mock.calls[0][0];
+    expect(saved.meta).not.toHaveProperty("apiFormat");
+    expect(JSON.parse(saved.settingsConfig).config).toContain(
+      'api_backend = "chat_completions"',
+    );
+  });
+
+  it("keeps a raw Messages backend through key entry and an explicit format change", async () => {
+    const onSubmit = vi.fn();
+    render(
+      <GrokBuildProviderForm
+        providerId="relay"
+        submitLabel="Save"
+        onSubmit={onSubmit}
+        onCancel={() => {}}
+        initialData={relayCard({ grokDesktopSync: true })}
+      />,
+    );
+    const raw = screen.getByLabelText<HTMLTextAreaElement>("raw-config");
+    fireEvent.change(raw, {
+      target: {
+        value: raw.value
+          .replace('"responses"', '"messages"')
+          .replace('api_key = "sk"', ""),
+      },
+    });
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "new-key" },
+    });
+    expect(raw.value).toContain('api_backend = "messages"');
+    const desktop = screen.getByRole("switch", {
+      name: "同步到 Grok Build Desktop",
+    });
+    await userEvent.click(desktop);
+    expect(desktop).toBeDisabled();
+    const format = screen.getByRole("combobox", { name: /上游格式/ });
+    expect(format).toHaveTextContent("Anthropic Messages");
+    fireEvent.keyDown(format, { key: "R" });
+    expect(format).toHaveTextContent("Responses");
+    expect(desktop).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    const saved = onSubmit.mock.calls[0][0];
+    expect(saved.meta.apiFormat).toBe("openai_responses");
+    expect(JSON.parse(saved.settingsConfig).config).toContain(
+      'api_backend = "messages"',
+    );
   });
 
   it("keeps desktop sync off until the user turns it on", async () => {
