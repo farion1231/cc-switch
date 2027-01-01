@@ -41,6 +41,8 @@ pub const CLAUDE_FLOOR_ENV_KEYS: &[&str] = &[
     "CLAUDE_CODE_OAUTH_SCOPES",
     // 与顶层 apiKeyHelper 配套。
     "CLAUDE_CODE_API_KEY_HELPER_TTL_MS",
+    // 与顶层 customHeadersHelper 配套。
+    "CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS",
 ];
 
 /// Claude Code `settings.json` 的 `env` 里，这个键是否是关键字段。
@@ -59,6 +61,8 @@ pub fn claude_floor_env(key: &str) -> bool {
 /// Claude Code `settings.json` 顶层的关键字段。
 pub const CLAUDE_FLOOR_TOP: &[&str] = &[
     "apiKeyHelper",
+    // 运行命令取网关的附加请求头，里面常是短期令牌，不能带给下一家。
+    "customHeadersHelper",
     "apiBaseUrl",
     "primaryModel",
     "smallFastModel",
