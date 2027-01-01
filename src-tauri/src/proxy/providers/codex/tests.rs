@@ -164,10 +164,11 @@ fn grok_build_toml_exposes_upstream_credentials_and_model() {
 
 #[test]
 fn grok_build_api_backend_routes_responses_without_an_explicit_format() {
-    for (backend, chat, anthropic) in [
-        ("chat_completions", true, false),
-        ("messages", false, true),
-        ("responses", false, false),
+    for (backend, chat, anthropic, gemini) in [
+        ("chat_completions", true, false, false),
+        ("messages", false, true, false),
+        ("gemini_native", false, false, true),
+        ("responses", false, false, false),
     ] {
         let provider = grok_build_provider(backend);
         assert_eq!(
@@ -177,6 +178,18 @@ fn grok_build_api_backend_routes_responses_without_an_explicit_format() {
         assert_eq!(
             should_convert_codex_responses_to_anthropic(&provider, "/responses"),
             anthropic
+        );
+        assert_eq!(
+            should_convert_codex_responses_to_gemini_native(&provider, "/responses"),
+            gemini
+        );
+        assert_eq!(
+            CodexAdapter::new()
+                .extract_auth(&provider)
+                .unwrap()
+                .strategy
+                == AuthStrategy::Google,
+            gemini
         );
     }
 }

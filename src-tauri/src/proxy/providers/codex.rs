@@ -200,7 +200,7 @@ pub fn should_convert_codex_responses_to_anthropic(provider: &Provider, endpoint
 
 /// Whether this Codex provider's real upstream speaks the Gemini Native
 /// `generateContent` protocol. Determined solely from explicit config
-/// (`apiFormat` / `wire_api`); no base_url guessing.
+/// (`apiFormat` / `wire_api` / `api_backend`); no base_url guessing.
 pub fn codex_provider_uses_gemini_native(provider: &Provider) -> bool {
     if let Some(api_format) = provider
         .meta
@@ -226,7 +226,7 @@ pub fn codex_provider_uses_gemini_native(provider: &Provider) -> bool {
         .settings_config
         .get("config")
         .and_then(|v| v.as_str())
-        .and_then(extract_codex_wire_api_from_toml)
+        .and_then(extract_codex_or_grok_api)
         .map(|wire_api| is_gemini_native_wire_api(&wire_api))
         .unwrap_or(false)
 }
