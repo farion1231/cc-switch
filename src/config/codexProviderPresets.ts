@@ -68,7 +68,7 @@ export function generateThirdPartyAuth(apiKey: string): Record<string, any> {
 export function generateThirdPartyConfig(
   providerName: string,
   baseUrl: string,
-  modelName = "gpt-5.6-sol",
+  modelName = "gpt-6.2-sol",
   options?: {
     // 托管 OAuth 预设（requiresOAuth 卡）必须传 false：这类卡无静态 key，
     // requires_openai_auth = true 会被后端 keyless 安全闸拒绝切换
