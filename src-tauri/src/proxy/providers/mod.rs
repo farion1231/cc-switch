@@ -61,6 +61,20 @@ use crate::app_config::AppType;
 pub const CHATGPT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
 pub const XAI_API_BASE_URL: &str = "https://api.x.ai/v1";
 
+/// OpenAI 兼容端点的版本段只认 /v 加数字，例如智谱的 /api/paas/v4。
+pub(crate) fn ends_with_version_segment(base_url: &str) -> bool {
+    let path = base_url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    !is_origin_only_url(path)
+        && path
+            .rsplit_once('/')
+            .and_then(|(_, last)| last.strip_prefix('v'))
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// 上游是不是 Mistral 官方 API。只认 `api.mistral.ai` 这个主机：名字、路径或
 /// 模型名里带 "mistral" 的中转站不算，它们照各自的协议处理。
 pub fn is_mistral_api(base_url: &str) -> bool {

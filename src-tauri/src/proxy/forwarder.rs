@@ -2028,7 +2028,13 @@ impl RequestForwarder {
                 let api_format = resolved_claude_api_format
                     .as_deref()
                     .unwrap_or_else(|| super::providers::get_claude_api_format(provider));
-                rewrite_claude_transform_endpoint(endpoint, api_format, is_copilot, &mapped_body)
+                rewrite_claude_transform_endpoint(
+                    &base_url,
+                    endpoint,
+                    api_format,
+                    is_copilot,
+                    &mapped_body,
+                )
             } else {
                 (
                     endpoint.to_string(),
