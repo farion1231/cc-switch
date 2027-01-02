@@ -1358,23 +1358,6 @@
       "stackNeedsRouting": "먼저 라우팅을 켜세요."
     }
   },
-  "apps": {
-    "claude": "Claude",
-    "claude-desktop": "Claude Desktop",
-    "codex": "Codex",
-    "gemini": "Gemini",
-    "grokbuild": "Grok Build",
-    "opencode": "OpenCode",
-    "openclaw": "OpenClaw",
-    "hermes": "Hermes",
-    "pi": "Pi",
-    "mcode": "MiniMax Code",
-    "workbuddy": "WorkBuddy",
-    "agy": "Antigravity",
-    "copilot": "Copilot CLI",
-    "omp": "Oh My Pi",
-    "stepcode": "Step Code"
-  },
   "mcode": {
     "empty": {
       "title": "아직 사용자 지정 공급자가 없습니다.",

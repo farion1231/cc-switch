@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
 import type { Provider } from "@/types";
 import type { AppMode } from "@/types/proxy";
+import { getAppLabel } from "@/config/appConfig";
+import { APP_IDS_WITH } from "@/config/appSpecs";
 import { getOpencodeDeclaredModels } from "@/components/providers/forms/helpers/opencodeFormUtils";
 import {
   buildAdditiveSections,
@@ -670,6 +672,24 @@ describe("buildAdditiveSections", () => {
     // CodeBuddy 没登录（或正在登录新号）：没有官方卡在「已添加」
     sections = build(null);
     expect(ids(sections, "added")).toEqual(["deepseek"]);
+  });
+
+  it("names every app in the added-section help by its product name", () => {
+    const withOptions = ((key: string, options?: Record<string, unknown>) =>
+      `${key}|${String(options?.app)}`) as unknown as TFunction;
+    // DSH 有自己的说明，不带应用名
+    for (const app of APP_IDS_WITH.additive.filter((id) => id !== "dsh")) {
+      const [added] = buildAdditiveSections({
+        app,
+        t: withOptions,
+        providers: [],
+        isInConfig: () => false,
+        actions: additiveActions(),
+      });
+      expect(added.help?.body).toBe(
+        `providerCard.section.addedHelp|${getAppLabel(app)}`,
+      );
+    }
   });
 
   it("keeps CodeBuddy without official cards to the two model sections", () => {

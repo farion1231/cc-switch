@@ -1556,7 +1556,7 @@ describe("ProviderList Component", () => {
         }),
       );
 
-      await screen.findByText("无法读取 apps.hermes 配置文件");
+      await screen.findByText("无法读取 Hermes 配置文件");
       await waitFor(() =>
         expect(latestPresentation()?.deleteDisabledReason).toBe(
           "provider.managedByHermesHint",
@@ -1614,7 +1614,7 @@ describe("ProviderList Component", () => {
       />,
     );
 
-    await screen.findByText("无法读取 apps.hermes 配置文件");
+    await screen.findByText("无法读取 Hermes 配置文件");
     expect(
       screen.getByText(/Failed to parse Hermes config as YAML/),
     ).toBeInTheDocument();

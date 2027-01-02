@@ -17,6 +17,7 @@ import {
   supportsFailover,
   supportsOfficialProxyTakeover,
 } from "@/utils/providerCapabilities";
+import { APP_ICON_MAP } from "@/config/appConfig";
 import { appHas } from "@/config/appSpecs";
 
 /**
@@ -1714,7 +1715,7 @@ export function buildAdditiveSections(input: AdditiveInput): ProviderSection[] {
           app === "dsh"
             ? t("dsh.sharedProviders")
             : t("providerCard.section.addedHelp", {
-                app: t(`apps.${app}`),
+                app: APP_ICON_MAP[app].label,
               }),
       },
       emptyText: t("providerCard.section.addedEmpty"),

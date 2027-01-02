@@ -75,6 +75,7 @@ import {
   type ProviderSection,
   type SwitchModeInput,
 } from "@/components/providers/presentation";
+import { APP_ICON_MAP } from "@/config/appConfig";
 import { appHas } from "@/config/appSpecs";
 
 /** 切换式应用（Claude Code / Codex / Gemini CLI / Grok Build）的模式状态和动作，由供应商页传入。 */
@@ -607,7 +608,7 @@ export function ProviderList({
     <Notice
       tone="warning"
       title={t("provider.liveConfigReadFailed", {
-        app: t(`apps.${appId}`),
+        app: APP_ICON_MAP[appId].label,
         defaultValue: "无法读取 {{app}} 配置文件",
       })}
     >
