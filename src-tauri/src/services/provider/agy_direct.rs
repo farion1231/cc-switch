@@ -170,11 +170,8 @@ fn save_row(
             previous.as_ref(),
             written,
         )?;
-        return Ok(super::ProviderMutationResult {
-            client_config_changed: !edits.is_empty()
-                || resync_changed
-                || (binding_changed && is_current),
-        });
+        let changed = !edits.is_empty() || resync_changed || (binding_changed && is_current);
+        return Ok(super::ProviderMutationResult::changed(changed));
     }
     if !is_current && current.is_some() {
         state.db.save_provider(&app, &provider)?;
@@ -186,9 +183,7 @@ fn save_row(
             previous.as_ref(),
             written,
         )?;
-        return Ok(super::ProviderMutationResult {
-            client_config_changed: !edits.is_empty(),
-        });
+        return Ok(super::ProviderMutationResult::changed(!edits.is_empty()));
     }
 
     state.db.save_provider(&app, &provider)?;
@@ -204,9 +199,7 @@ fn save_row(
         Ok(())
     })();
     ProviderService::keep_row_if_written(state, &app, &provider.id, previous.as_ref(), written)?;
-    Ok(super::ProviderMutationResult {
-        client_config_changed: true,
-    })
+    Ok(super::ProviderMutationResult::changed(true))
 }
 
 /// 切到 `id`（供应商列表的「启用」）。官方卡绑了授权中心账号时，先换 agy 的登录（`accounts`

@@ -13,7 +13,7 @@
 | 资源                            | CC Switch 行为                                                | 状态来源         |
 | ------------------------------- | ------------------------------------------------------------- | ---------------- |
 | `models.json`                   | 管理 `providers` 中的全部显式供应商节点；精确新增、替换和移除 | 文件中的实际条目 |
-| 全局 `settings.json`            | 只读 `defaultProvider`、`defaultModel`、`sessionDir`          | Pi 原生设置      |
+| 全局 `settings.json`            | 读 `defaultProvider`、`defaultModel`、`sessionDir`；仅在用户为某供应商打开「同步为 Pi 默认」后写前两个键 | Pi 原生设置      |
 | `auth.json`                     | 只读顶层 provider ID；不复制、不写入、不刷新凭证              | Pi `/login`      |
 | `AGENTS.md`                     | 提示库中与文件内容精确匹配的项视为正在使用                    | 文件存在及内容   |
 | `SYSTEM.md`、`APPEND_SYSTEM.md` | 直接编辑固定原生文件；不存在即未配置                          | 文件存在         |
@@ -32,7 +32,9 @@
 
 `auth.json` 只消费顶层非空 provider ID，用于把实际通过 `/login` 配置的渠道投影为只读卡片；空白 ID 和 `null` 占位条目被忽略，API Key、OAuth Token 等值不会进入 Provider 配置、SQLite、备份或云同步。若同一 ID 同时存在于 `models.json.providers`，显式配置优先并保持可编辑；登录投影不参与显式供应商 CRUD，也不占用数据库中的 provider ID。
 
-Pi 在全局设置中保存的当前供应商和模型不进入供应商列表状态。启用供应商只把条目加入 `models.json`，不会写 `defaultProvider` 或 `defaultModel`。移除或删除全局默认供应商时，前端在原有确认框内给出非阻塞提醒，后端允许继续且不改写默认项。编辑显式供应商同样不修改当前供应商或模型；失效引用和回退由 Pi 原生处理。
+Pi 在全局设置中保存的当前供应商和模型不进入供应商列表状态。启用供应商只把条目加入 `models.json`，默认不写 `defaultProvider` 或 `defaultModel`。移除或删除全局默认供应商时，前端在原有确认框内给出非阻塞提醒，后端允许继续且不改写默认项。编辑显式供应商同样默认不修改当前供应商或模型；失效引用和回退由 Pi 原生处理。
+
+唯一的例外是每供应商的「将首个模型同步为 Pi 默认」开关（`meta.piDefaultModelSync`），默认关闭。打开后，保存或启用该供应商时会把 `defaultProvider` / `defaultModel` 写成该供应商和其模型列表的第一个模型，`settings.json` 的其他键原样保留；两个键已经一致时不重写文件，读取后文件被 Pi 改动则放弃本次写入并提示。复制卡片或尚未启用的供应商不会触发写入。同步失败只给出提示，不影响供应商本身的保存或启用。
 
 项目级 `.pi/settings.json` 会按启动 Pi 时的工作目录覆盖全局默认项。供应商页没有项目上下文，因此不扫描项目目录或猜测活动会话；条件提醒只读取全局默认供应商。项目级默认项继续由对应 Pi 会话和 `/model` 管理。
 
@@ -53,7 +55,7 @@ Pi 在全局设置中保存的当前供应商和模型不进入供应商列表�
 ## 明确不做
 
 - Pi `/login` 操作，以及 `auth.json` 中 OAuth/API Key 凭证内容的读取、保存和刷新
-- 默认供应商或默认模型写入
+- 默认供应商或默认模型写入，除非用户为某个供应商显式打开了「同步为 Pi 默认」开关
 - 路由、网关、代理、故障转移和请求头合成
 - Pi 运行时内置供应商与内置模型目录的复制
 - 完整 `compat`、`modelOverrides` 和费用编辑器；思考档位只提供 Pi 原生 `thinkingLevelMap` 的轻量入口
