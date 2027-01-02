@@ -297,6 +297,9 @@ function createCatalogRow(seed?: Partial<CodexCatalogModel>): CodexCatalogRow {
     ...(typeof seed?.fast === "boolean" ? { fast: seed.fast } : {}),
     ...(typeof seed?.lite === "boolean" ? { lite: seed.lite } : {}),
     ...(seed?.toolMode ? { toolMode: seed.toolMode } : {}),
+    ...(typeof seed?.searchTool === "boolean"
+      ? { searchTool: seed.searchTool }
+      : {}),
     // Carry native-profile overrides verbatim (not user-editable in the row UI,
     // but must survive load->save so the official catalog fidelity is kept).
     ...(seed?.supportsParallelToolCalls !== undefined
@@ -433,6 +436,7 @@ function catalogRowsMatchModels(
       (row.fast ?? null) === (incoming.fast ?? null) &&
       (row.lite ?? null) === (incoming.lite ?? null) &&
       (row.toolMode ?? null) === (incoming.toolMode ?? null) &&
+      (row.searchTool ?? null) === (incoming.searchTool ?? null) &&
       (row.supportsParallelToolCalls ?? null) ===
         (incoming.supportsParallelToolCalls ?? null) &&
       (row.baseInstructions ?? "") === (incoming.baseInstructions ?? "") &&
@@ -1915,6 +1919,7 @@ export function CodexFormFields({
                           renderCatalogTierSelect(row, index, tier),
                         )}
                         {renderCatalogToolModeSelect(row, index)}
+                        {renderCatalogSearchToolSelect(row, index)}
                       </div>
                     )}
                   <GptContextWindowHint
@@ -2167,6 +2172,64 @@ export function CodexFormFields({
             </SelectItem>
             <SelectItem value="code_mode_only">
               {t("codexConfig.toolModeCode", { defaultValue: "Code Mode" })}
+            </SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    );
+  };
+
+  // 模型列表每行的 MCP 工具按需加载（`supports_search_tool`）。不选跟全局默认策略走；
+  // 开了之后 Codex 只把工具搜索工具发给模型，用到哪个 MCP 工具再按需取定义（#10608）。
+  // 只给原生 Responses：转换协议不认这个字段（Gemini Native 转换层自己处理）。
+  const renderCatalogSearchToolSelect = (
+    row: CodexCatalogRow,
+    index: number,
+  ) => {
+    if (isXaiOauthPreset) return null;
+    const label = t("codexConfig.catalogSearchToolLabel", {
+      defaultValue: "MCP 按需加载",
+    });
+    return (
+      <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-0.5">
+          <span>{label}</span>
+          <HelpTip title={label}>
+            {t("codexConfig.catalogSearchToolHint", {
+              defaultValue:
+                "开启后 Codex 只把工具搜索工具发给模型，用到哪个 MCP 工具再按需取定义，首轮上下文会小很多。上游不支持 Tool Search（如部分第三方 Responses 网关）时保持默认或关闭。改完需要重启 Codex。",
+            })}
+          </HelpTip>
+        </div>
+        <Select
+          value={
+            row.searchTool === undefined
+              ? TIER_DEFAULT
+              : row.searchTool
+                ? "true"
+                : "false"
+          }
+          onValueChange={(next) =>
+            handleUpdateCatalogRow(index, {
+              searchTool: next === TIER_DEFAULT ? undefined : next === "true",
+            })
+          }
+        >
+          <SelectTrigger
+            aria-label={label}
+            className="h-7 w-auto gap-1.5 px-2 text-xs"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={TIER_DEFAULT}>
+              {t("codexConfig.toolModeDefault", { defaultValue: "默认" })}
+            </SelectItem>
+            <SelectItem value="true">
+              {t("codexConfig.tierEnabled", { defaultValue: "开启" })}
+            </SelectItem>
+            <SelectItem value="false">
+              {t("codexConfig.tierDisabled", { defaultValue: "关闭" })}
             </SelectItem>
           </SelectContent>
         </Select>

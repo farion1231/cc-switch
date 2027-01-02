@@ -1363,6 +1363,13 @@
       "willLeaveRoute": "Turning this off returns the apps using it to direct.",
       "leftRoute": "Back to direct: {{apps}}.",
       "stackNeedsRouting": "Turn on Routing first."
+    },
+    "codexToolSearch": {
+      "title": "MCP tool search",
+      "help": "When on, Codex loads MCP and plugin tools on demand: only the tool-search tool is sent on the first turn, and the rest are fetched when the model looks them up, so a large MCP setup no longer fills the context. Applies to native Responses providers (the official models already enable it); a per-model choice on the model list wins. Some third-party gateways reject tool search, so keep Auto or Off there. Restart Codex after changes.",
+      "auto": "Auto (recommended)",
+      "enabled": "Force on",
+      "disabled": "Force off"
     }
   },
   "apps": {
@@ -2368,7 +2375,9 @@
     "inactiveFieldCopied": "Copied",
     "upstreamFormatCopilotRouteHint": "Every mode requires routing, which injects the Copilot account credentials. A protocol you pick explicitly fails for models that don't support it.",
     "maxOutputTokensWarning": "Don't exceed the real output limit of the model or gateway, or requests return 400.",
-    "routeOnlySettingsHint": "The settings below only apply in routing and Aggregation modes."
+    "routeOnlySettingsHint": "The settings below only apply in routing and Aggregation modes.",
+    "catalogSearchToolLabel": "MCP tool search",
+    "catalogSearchToolHint": "When on, Codex sends only the tool-search tool and loads each MCP tool definition on demand, which shrinks the first-turn context a lot. Keep Default or Off where the upstream does not support Tool Search (some third-party Responses gateways). Restart Codex after changes."
   },
   "geminiConfig": {
     "envFile": "Environment Variables (.env)",

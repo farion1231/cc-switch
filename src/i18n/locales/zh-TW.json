@@ -1363,6 +1363,13 @@
       "willLeaveRoute": "關掉後，正在使用這項功能的應用會退回直連。",
       "leftRoute": "{{apps}} 已退回直連。",
       "stackNeedsRouting": "需要先開啟「路由」。"
+    },
+    "codexToolSearch": {
+      "title": "MCP 工具按需載入",
+      "help": "開啟後 Codex 只把工具搜尋工具發給模型，用到哪個 MCP / 外掛工具再按需取定義，裝了很多 MCP 也不會一上來就佔滿上下文。只對原生 Responses 的供應商生效（官方模型預設已開啟）；模型列表裡單獨設過的行優先。部分第三方閘道不支援 Tool Search，保持自動或關閉即可。改完需要重新啟動 Codex。",
+      "auto": "自動（推薦）",
+      "enabled": "強制開啟",
+      "disabled": "強制關閉"
     }
   },
   "apps": {
@@ -2368,7 +2375,9 @@
     "inactiveFieldCopied": "已複製",
     "upstreamFormatCopilotRouteHint": "所有模式都需要開啟路由，由路由注入 Copilot 帳號憑證；手動指定的協定模型不支援時會報錯。",
     "maxOutputTokensWarning": "不要超過模型或閘道的真實輸出上限，否則會回傳 400。",
-    "routeOnlySettingsHint": "以下設定只在路由、聚合模式下生效。"
+    "routeOnlySettingsHint": "以下設定只在路由、聚合模式下生效。",
+    "catalogSearchToolLabel": "MCP 按需載入",
+    "catalogSearchToolHint": "開啟後 Codex 只把工具搜尋工具發給模型，用到哪個 MCP 工具再按需取定義，首輪上下文會小很多。上游不支援 Tool Search（如部分第三方 Responses 閘道）時保持預設或關閉。改完需要重新啟動 Codex。"
   },
   "geminiConfig": {
     "envFile": "環境變數 (.env)",

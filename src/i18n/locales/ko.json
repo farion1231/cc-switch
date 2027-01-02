@@ -1363,6 +1363,13 @@
       "willLeaveRoute": "끄면 이 기능을 사용 중인 앱은 직접 연결로 돌아갑니다.",
       "leftRoute": "직접 연결로 돌아온 앱: {{apps}}.",
       "stackNeedsRouting": "먼저 라우팅을 켜세요."
+    },
+    "codexToolSearch": {
+      "title": "MCP 도구 온디맨드 로드",
+      "help": "켜면 Codex가 첫 턴에는 도구 검색 도구만 보내고, 사용하는 MCP / 플러그인 도구 정의는 필요할 때 가져옵니다. MCP를 많이 설치해도 컨텍스트를 차지하지 않습니다. 네이티브 Responses 공급자에 적용되며(공식 모델은 기본으로 켜짐), 모델 목록에서 개별 설정한 행이 우선합니다. 일부 서드파티 게이트웨이는 Tool Search를 지원하지 않으니 자동 또는 끔으로 두세요. 변경 후 Codex를 다시 시작하세요.",
+      "auto": "자동(권장)",
+      "enabled": "강제 켬",
+      "disabled": "강제 끔"
     }
   },
   "apps": {
@@ -2368,7 +2375,9 @@
     "inactiveFieldCopied": "복사됨",
     "upstreamFormatCopilotRouteHint": "모든 모드에서 라우팅을 켜야 하며, 라우팅이 요청에 Copilot 계정 자격 증명을 추가합니다. 모델이 수동으로 선택한 프로토콜을 지원하지 않으면 오류가 발생합니다.",
     "maxOutputTokensWarning": "모델이나 게이트웨이가 실제로 지원하는 출력 한도를 초과하지 않도록 입력하세요. 초과하면 400 오류가 발생합니다.",
-    "routeOnlySettingsHint": "아래 설정은 라우팅 및 통합 모드에서만 적용됩니다."
+    "routeOnlySettingsHint": "아래 설정은 라우팅 및 통합 모드에서만 적용됩니다.",
+    "catalogSearchToolLabel": "MCP 도구 온디맨드 로드",
+    "catalogSearchToolHint": "켜면 Codex가 도구 검색 도구만 보내고 각 MCP 도구 정의를 필요할 때 가져와 첫 턴 컨텍스트가 크게 줄어듭니다. 업스트림이 Tool Search를 지원하지 않으면(일부 서드파티 Responses 게이트웨이 등) 기본 또는 끔으로 두세요. 변경 후 Codex를 다시 시작하세요."
   },
   "geminiConfig": {
     "envFile": "환경 변수(.env)",

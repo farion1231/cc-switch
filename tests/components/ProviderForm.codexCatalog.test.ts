@@ -163,6 +163,25 @@ describe("ProviderForm Codex catalog helpers", () => {
     ]);
   });
 
+  it("round-trips the per-model MCP tool search flag", () => {
+    const save = (models: unknown[]) =>
+      normalizeCodexCatalogModelsForSave(
+        models.map(mapCodexCatalogModelForForm),
+      );
+    const stored = [
+      { model: "deepseek-v4-flash", searchTool: true },
+      { model: "gpt-6-sol", searchTool: false },
+      { model: "unset" },
+      { model: "invalid", searchTool: "true" },
+    ];
+    expect(save(stored)).toEqual([
+      { model: "deepseek-v4-flash", searchTool: true },
+      { model: "gpt-6-sol", searchTool: false },
+      { model: "unset" },
+      { model: "invalid" },
+    ]);
+  });
+
   it("ignores non-boolean tier values", () => {
     const stored = [
       { model: "invalid", fast: "true", lite: "false" },

@@ -1912,6 +1912,32 @@ pub async fn resync_codex_proxy(state: &AppState) -> Result<(), String> {
         .map(|_| ())
 }
 
+/// 只影响模型目录的全局设置变了（如 MCP 工具按需加载策略 `codexToolSearch`）：代理 / 聚合
+/// 模式按新契约重写 Codex（契约没变就什么都不做），直连模式只换目录文件，不碰 `config.toml`
+///（避免冲掉用户在 Codex 里选的模型）也不碰 `auth.json`。
+pub async fn resync_codex_catalog(state: &AppState) -> Result<(), String> {
+    let app = AppType::Codex;
+    if !crate::scope::app_enabled(&app) {
+        return Ok(());
+    }
+    let _guard = lock_settled(state, &app).await.map_err(err)?;
+    if current::is_proxy(&app) {
+        let Some((mode, route)) = attached_route(state, &app)? else {
+            return Ok(());
+        };
+        let live_now = LiveNow::of(state, &app, &mode)?;
+        return write_proxy(state, &app, op::APPLY, &route, &live_now, mode, None)
+            .await
+            .map(|_| ());
+    }
+    let Some(provider) = direct_provider(state, &app)? else {
+        return Ok(());
+    };
+    codex_direct::refresh_catalog_now(&state.db, &provider)
+        .map(|_| ())
+        .map_err(err)
+}
+
 /// 路由供应商的行或代理地址变了：按新契约重写客户端（契约没变就什么都不做）。调用方
 /// 持有切换锁。返回客户端配置文件是否发生变化。
 pub async fn resync_route_locked(state: &AppState, app: &AppType) -> Result<bool, String> {

@@ -317,6 +317,10 @@ export type CodexCopilotApiFormat = "auto" | "openai_responses" | "openai_chat";
 // 由模型写代码调用其余工具。不选就跟随生成目录的默认值。
 export type CodexToolMode = "direct" | "code_mode_only";
 
+// MCP 工具按需加载（目录行的 `supports_search_tool`）：开启后 Codex 只把工具搜索工具发给模型，
+// 用到哪个 MCP 工具再按需取定义，首轮上下文小很多（#10608）。不选就跟随全局默认策略。
+export type CodexToolSearchPolicy = "auto" | "enabled" | "disabled";
+
 export interface CodexCatalogModel {
   model: string;
   displayName?: string;
@@ -324,6 +328,7 @@ export interface CodexCatalogModel {
   fast?: boolean;
   lite?: boolean;
   toolMode?: CodexToolMode;
+  searchTool?: boolean;
   // Hidden provider capability metadata for the generated model catalog.
   // supportsParallelToolCalls is native-profile-only; inputModalities wins over
   // automatic text-only model detection for every profile.
@@ -516,6 +521,10 @@ export interface Settings {
   // Codex aggregation: Auto Review (approval reviewer) model, a published
   // `ccs-<key>/<model>` id. Unset = Codex's default reviewer.
   codexStackAutoReviewModel?: string;
+  // Codex native Responses: default policy for MCP tool search
+  // (`supports_search_tool`). "auto" keeps the built-in rule, "enabled" /
+  // "disabled" force it on every catalog row; per-model `searchTool` wins.
+  codexToolSearch?: CodexToolSearchPolicy;
   // User has confirmed the failover toggle first-run notice
   failoverConfirmed?: boolean;
   // User has confirmed the first-run welcome notice

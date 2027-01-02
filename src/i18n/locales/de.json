@@ -1363,6 +1363,13 @@
       "willLeaveRoute": "Beim Ausschalten kehren Apps, die diese Funktion nutzen, zu Direkt zurück.",
       "leftRoute": "Zurück zu Direkt: {{apps}}.",
       "stackNeedsRouting": "Schalten Sie zuerst Routing ein."
+    },
+    "codexToolSearch": {
+      "title": "MCP-Tool-Suche",
+      "help": "Wenn aktiviert, lädt Codex MCP- und Plugin-Tools bei Bedarf: In der ersten Runde wird nur das Tool-Suche-Werkzeug gesendet, die übrigen werden beim Nachschlagen geladen, sodass viele MCP-Server den Kontext nicht mehr füllen. Gilt für native Responses-Anbieter (offizielle Modelle aktivieren es bereits); eine Auswahl pro Modell in der Modellliste hat Vorrang. Manche Drittanbieter-Gateways lehnen die Tool-Suche ab – dort Automatisch oder Aus lassen. Codex nach Änderungen neu starten.",
+      "auto": "Automatisch (empfohlen)",
+      "enabled": "Erzwungen an",
+      "disabled": "Erzwungen aus"
     }
   },
   "apps": {
@@ -2368,7 +2375,9 @@
     "inactiveFieldCopied": "Kopiert",
     "upstreamFormatCopilotRouteHint": "Jeder Modus erfordert Routing, das die Zugangsdaten des Copilot-Kontos einfügt. Ein ausdrücklich gewähltes Protokoll schlägt bei Modellen fehl, die es nicht unterstützen.",
     "maxOutputTokensWarning": "Überschreiten Sie nicht das tatsächliche Ausgabelimit des Modells oder Gateways, sonst geben Anfragen 400 zurück.",
-    "routeOnlySettingsHint": "Die Einstellungen unten gelten nur im Routing- und im Aggregationsmodus."
+    "routeOnlySettingsHint": "Die Einstellungen unten gelten nur im Routing- und im Aggregationsmodus.",
+    "catalogSearchToolLabel": "MCP-Tool-Suche",
+    "catalogSearchToolHint": "Wenn aktiviert, sendet Codex nur das Tool-Suche-Werkzeug und lädt jede MCP-Tool-Definition bei Bedarf, was den Kontext der ersten Runde stark verkleinert. Wo das Upstream die Tool-Suche nicht unterstützt (manche Drittanbieter-Responses-Gateways), Standard oder Aus lassen. Codex nach Änderungen neu starten."
   },
   "geminiConfig": {
     "envFile": "Umgebungsvariablen (.env)",
