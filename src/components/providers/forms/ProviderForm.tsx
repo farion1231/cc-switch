@@ -218,6 +218,7 @@ import {
   hasLegacyOpencodeDefinition,
   hasNativeOpencodeDefinition,
   isNativeOpencodeConfig,
+  withTextModelIds,
 } from "./helpers/opencodeFormUtils";
 import { normalizeProviderKey } from "./helpers/providerKey";
 import { HERMES_DEFAULT_CONFIG } from "./hooks/useHermesFormState";
@@ -2168,6 +2169,8 @@ function ProviderFormFull({
         }
       }
       settingsConfig = JSON.stringify(omoConfig);
+    } else if (appId === "openclaw" || appId === "hermes") {
+      settingsConfig = withTextModelIds(values.settingsConfig.trim());
     } else {
       settingsConfig = values.settingsConfig.trim();
     }

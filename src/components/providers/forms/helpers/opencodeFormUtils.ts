@@ -479,3 +479,22 @@ export function modelRowsFromJson<T extends { id: string }>(
       model.id == null ? model : { ...model, id: String(model.id) },
     ) as unknown as T[];
 }
+
+/**
+ * Saves a numeric model ID as the text its row shows. The backend leaves out a
+ * Hermes model whose ID is not a string, so it would be lost without notice.
+ */
+export function withTextModelIds(settingsConfig: string): string {
+  try {
+    const config = JSON.parse(settingsConfig);
+    if (!Array.isArray(config?.models)) return settingsConfig;
+    config.models = config.models.map((model: unknown) =>
+      isPlainObject(model) && typeof model.id === "number"
+        ? { ...model, id: String(model.id) }
+        : model,
+    );
+    return JSON.stringify(config);
+  } catch {
+    return settingsConfig;
+  }
+}

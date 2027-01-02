@@ -69,7 +69,7 @@ const apps = [
       api_key: "new-key",
       api_mode: "anthropic_messages",
       models: pastedModels,
-      rate_limit_delay: 2,
+      rate_limit_delay: 0.25,
     },
   },
 ];
@@ -83,21 +83,27 @@ beforeEach(() => {
 });
 
 describe.each(apps)("$appId form and Config JSON", (app) => {
-  const mount = async () => {
+  const mount = async (
+    saved: Record<string, unknown> = app.saved,
+    shownId = "old-model",
+  ) => {
     const onSubmit = vi.fn();
+    const client = createTestQueryClient();
     render(
-      <QueryClientProvider client={createTestQueryClient()}>
+      <QueryClientProvider client={client}>
         <ProviderForm
           appId={app.appId}
           providerId="fixture-provider"
-          initialData={{ name: "Fixture", settingsConfig: app.saved }}
+          initialData={{ name: "Fixture", settingsConfig: saved }}
           submitLabel="save-provider"
           onSubmit={onSubmit}
           onCancel={vi.fn()}
         />
       </QueryClientProvider>,
     );
-    await screen.findByDisplayValue("old-model");
+    await screen.findByDisplayValue(shownId);
+    // Saving is refused until the form knows which provider keys are in use.
+    await waitFor(() => expect(client.isFetching()).toBe(0));
     return onSubmit;
   };
   const editor = () =>
@@ -140,8 +146,11 @@ describe.each(apps)("$appId form and Config JSON", (app) => {
 
     expect(protocol()).toBeTruthy();
     expect(protocol()).not.toBe(savedProtocol);
-    if (app.appId === "hermes")
-      expect(screen.getByDisplayValue("2")).toBeVisible();
+    if (app.appId === "hermes") {
+      const delay = screen.getByDisplayValue("0.25");
+      fireEvent.change(delay, { target: { value: "0.75" } });
+      expect(JSON.parse(editor().value).rate_limit_delay).toBe(0.75);
+    }
     expect(screen.getByDisplayValue("https://new.example/v1")).toBeVisible();
     expect(screen.getByDisplayValue("new-key")).toBeVisible();
     for (const { id } of pastedModels)
@@ -218,14 +227,32 @@ describe.each(apps)("$appId form and Config JSON", (app) => {
     expect(screen.queryByDisplayValue("old-model")).toBeNull();
   });
 
-  it("saves a numeric model ID as pasted, with its row open", async () => {
+  it("saves a numeric model ID as the text its row shows", async () => {
     const onSubmit = await mount();
-    const pasted = { ...app.pasted, models: [{ id: 5, name: "Five" }] };
-    typeJson(pasted);
-    fireEvent.click(screen.getByLabelText("展开或收起模型详情"));
+    const five = { id: 5, name: "Five", context_length: 200000 };
+    typeJson({ ...app.pasted, models: [null, five, ...pastedModels] });
+    fireEvent.click(screen.getAllByLabelText("展开或收起模型详情")[0]);
 
     expect(screen.getByDisplayValue("5")).toBeVisible();
+    expect(await save(onSubmit)).toEqual({
+      ...app.pasted,
+      models: [null, { ...five, id: "5" }, ...pastedModels],
+    });
+  });
+
+  it("saves models that are not a list as pasted", async () => {
+    const onSubmit = await mount();
+    const pasted = { ...app.pasted, models: { "model-a": {} } };
+    typeJson(pasted);
+
     expect(await save(onSubmit)).toEqual(pasted);
+  });
+
+  it("opens a provider that was saved with a numeric model ID", async () => {
+    const five = { id: 5, name: "Five" };
+    const onSubmit = await mount({ ...app.saved, models: [five] }, "5");
+
+    expect((await save(onSubmit)).models).toEqual([{ ...five, id: "5" }]);
   });
 
   it("does not undo a trailing slash typed in the address field", async () => {

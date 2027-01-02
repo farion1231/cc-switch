@@ -118,7 +118,9 @@ export function useHermesFormState({
 
   const [hermesModels, setHermesModels] = useState<HermesModel[]>(() => {
     if (appId !== "hermes") return [];
-    return parseHermesField<HermesModel[]>(initialData, "models", []);
+    return modelRowsFromJson<HermesModel>(
+      parseHermesField<unknown>(initialData, "models", []),
+    );
   });
 
   const [hermesRateLimitDelay, setHermesRateLimitDelay] = useState<

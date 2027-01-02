@@ -520,7 +520,7 @@ export function HermesFormFields({
         <Input
           id="hermes-rate-limit-delay"
           type="number"
-          step="0.1"
+          step="any"
           min="0"
           value={rateLimitDelay ?? ""}
           onChange={(e) => {

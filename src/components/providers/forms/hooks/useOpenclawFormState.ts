@@ -99,7 +99,9 @@ export function useOpenclawFormState({
 
   const [openclawModels, setOpenclawModels] = useState<OpenClawModel[]>(() => {
     if (appId !== "openclaw") return [];
-    return parseOpenclawField<OpenClawModel[]>(initialData, "models", []);
+    return modelRowsFromJson<OpenClawModel>(
+      parseOpenclawField<unknown>(initialData, "models", []),
+    );
   });
 
   const [openclawUserAgent, setOpenclawUserAgent] = useState<boolean>(() => {
