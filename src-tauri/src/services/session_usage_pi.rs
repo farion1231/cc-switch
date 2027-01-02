@@ -3721,6 +3721,7 @@ mod tests {
             last_byte_offset: Some(revision.file_size as i64),
             last_tail_fingerprint: None,
             parser_state: Some("{}".to_string()),
+            model_hints: None,
             last_synced_at: revision.encoded(&PI),
             reasoning_effort_synced: false,
         };

@@ -1219,7 +1219,7 @@ pub(crate) fn effective_usage_log_filter(log_alias: &str) -> String {
                   AND proxy_dedup.created_at BETWEEN
                       {log_alias}.created_at - {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
                       AND {log_alias}.created_at + {SESSION_PROXY_DEDUP_WINDOW_SECONDS}
-                  AND {model_match}
+                  AND ({log_alias}.model_hint_source IS NOT NULL OR {model_match})
             )
         )"
     )
@@ -1311,7 +1311,7 @@ pub(crate) fn effective_usage_log_filter_for_range(
                      AND {ds_source} = 'codex_session'
                  )
              )
-             AND {model_match}
+             AND (dedup_s.model_hint_source IS NOT NULL OR {model_match})
             WHERE {dp_source} = 'proxy'
               AND dedup_p.status_code >= 200
               AND dedup_p.status_code < 300
