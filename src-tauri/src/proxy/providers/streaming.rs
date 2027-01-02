@@ -66,7 +66,9 @@ impl Delta {
 
 #[derive(Debug, Deserialize, Serialize)]
 struct DeltaToolCall {
-    index: usize,
+    /// 协议里必填，但有的上游不发（如 Gemini 的 OpenAI 兼容端点）。
+    #[serde(default)]
+    index: Option<usize>,
     #[serde(default)]
     id: Option<String>,
     #[serde(rename = "type", default)]
@@ -177,6 +179,7 @@ where
 
 #[derive(Debug, Clone)]
 struct ToolBlockState {
+    upstream_index: Option<usize>,
     anthropic_index: u32,
     id: String,
     name: String,
@@ -187,6 +190,36 @@ struct ToolBlockState {
     consecutive_whitespace: usize,
     /// 是否已因无限空白 bug 被中止
     aborted: bool,
+}
+
+/// 这一帧属于哪个已有的工具调用（`blocks` 的下标）；`None` 表示是新调用。
+///
+/// 上游的 `index` 不能直接当身份：有的上游把并行调用全标成 0（Ollama v0.4.7–v0.9.x），
+/// 有的根本不发。`latest` 记录每个 `index` 最近的调用，键 `None` 是不分 `index` 的最近一个。
+fn find_tool_block(
+    blocks: &[ToolBlockState],
+    latest: &HashMap<Option<usize>, usize>,
+    tool_call: &DeltaToolCall,
+) -> Option<usize> {
+    let id = tool_call.id.as_deref().filter(|id| !id.is_empty());
+    if let Some(id) = id {
+        let same_call = blocks.iter().position(|block| {
+            block.id == id && (tool_call.index.is_none() || block.upstream_index == tool_call.index)
+        });
+        if same_call.is_some() {
+            return same_call;
+        }
+    }
+
+    let current = *latest.get(&tool_call.index)?;
+    let has_name = tool_call
+        .function
+        .as_ref()
+        .and_then(|function| function.name.as_deref())
+        .is_some_and(|name| !name.is_empty());
+    // 只换 id、不带函数名的是续帧；当前调用还没凑齐 id 和函数名时，这一帧是来补齐它的。
+    let is_new_call = id.is_some() && has_name && blocks[current].started;
+    (!is_new_call).then_some(current)
 }
 
 /// 无限空白 bug 的连续空白字符阈值
@@ -441,7 +474,8 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
         let mut current_non_tool_block_type: Option<&'static str> = None;
         let mut current_non_tool_block_index: Option<u32> = None;
         let mut inline_think = InlineThinkSplitter::default();
-        let mut tool_blocks_by_index: HashMap<usize, ToolBlockState> = HashMap::new();
+        let mut tool_blocks: Vec<ToolBlockState> = Vec::new();
+        let mut latest_tool_block: HashMap<Option<usize>, usize> = HashMap::new();
         let mut open_tool_block_indices: HashSet<u32> = HashSet::new();
 
         tokio::pin!(stream);
@@ -706,33 +740,43 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                                         pending_after_start,
                                                         immediate_delta,
                                                     ) = {
-                                                        let state = tool_blocks_by_index
-                                                            .entry(tool_call.index)
-                                                            .or_insert_with(|| {
-                                                                let index = next_content_index;
-                                                                next_content_index += 1;
-                                                                ToolBlockState {
-                                                                    anthropic_index: index,
-                                                                    id: String::new(),
-                                                                    name: String::new(),
-                                                                    started: false,
-                                                                    pending_args: String::new(),
-                                                                    consecutive_whitespace: 0,
-                                                                    aborted: false,
-                                                                }
+                                                        let position = find_tool_block(
+                                                            &tool_blocks,
+                                                            &latest_tool_block,
+                                                            tool_call,
+                                                        )
+                                                        .unwrap_or_else(|| {
+                                                            tool_blocks.push(ToolBlockState {
+                                                                upstream_index: tool_call.index,
+                                                                anthropic_index: next_content_index,
+                                                                id: String::new(),
+                                                                name: String::new(),
+                                                                started: false,
+                                                                pending_args: String::new(),
+                                                                consecutive_whitespace: 0,
+                                                                aborted: false,
                                                             });
+                                                            next_content_index += 1;
+                                                            tool_blocks.len() - 1
+                                                        });
+                                                        latest_tool_block.insert(tool_call.index, position);
+                                                        latest_tool_block.insert(None, position);
+                                                        let state = &mut tool_blocks[position];
 
                                                         // 如果此 tool call 已被中止（无限空白 bug），跳过后续处理
                                                         if state.aborted {
                                                             continue;
                                                         }
 
-                                                        if let Some(id) = &tool_call.id {
-                                                            state.id = id.clone();
-                                                        }
-                                                        if let Some(function) = &tool_call.function {
-                                                            if let Some(name) = &function.name {
-                                                                state.name = name.clone();
+                                                        // 开块后 id 就是这个调用的身份，续帧里换掉的 id 不能覆盖它。
+                                                        if !state.started {
+                                                            if let Some(id) = &tool_call.id {
+                                                                state.id = id.clone();
+                                                            }
+                                                            if let Some(function) = &tool_call.function {
+                                                                if let Some(name) = &function.name {
+                                                                    state.name = name.clone();
+                                                                }
                                                             }
                                                         }
 
@@ -893,7 +937,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                             // Late start for blocks that accumulated args before id/name arrived.
                                             let mut late_tool_starts: Vec<(u32, String, String, String)> =
                                                 Vec::new();
-                                            for (tool_idx, state) in tool_blocks_by_index.iter_mut() {
+                                            for (position, state) in tool_blocks.iter_mut().enumerate() {
                                                 if state.started {
                                                     continue;
                                                 }
@@ -904,6 +948,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                                     continue;
                                                 }
                                                 let fallback_id = if state.id.is_empty() {
+                                                    let tool_idx = state.upstream_index.unwrap_or(position);
                                                     format!("tool_call_{tool_idx}")
                                                 } else {
                                                     state.id.clone()
@@ -1343,6 +1388,186 @@ mod tests {
             event.get("type").and_then(|v| v.as_str()) == Some("message_delta")
                 && event.pointer("/delta/stop_reason").and_then(|v| v.as_str()) == Some("tool_use")
         }));
+    }
+
+    /// 每帧是一个 `delta.tool_calls` 数组；期望按内容块顺序列出 (id, 函数名, 拼好的参数)。
+    #[tokio::test]
+    async fn tool_call_frames_are_grouped_into_the_right_call() {
+        let named = |index: Option<usize>, id: &str, name: &str, args: &str| {
+            let mut call = json!({
+                "id": id,
+                "type": "function",
+                "function": { "name": name, "arguments": args }
+            });
+            if let Some(index) = index {
+                call["index"] = json!(index);
+            }
+            call
+        };
+        let args_only = |index: Option<usize>, id: Option<&str>, args: &str| {
+            let mut call = json!({ "function": { "arguments": args } });
+            if let Some(index) = index {
+                call["index"] = json!(index);
+            }
+            if let Some(id) = id {
+                call["id"] = json!(id);
+            }
+            call
+        };
+        let (a, b) = (("a", "f", "{\"x\":1}"), ("b", "g", "{\"x\":2}"));
+
+        let cases = [
+            (
+                "OpenAI: distinct indexes, interleaved id-less continuations",
+                vec![
+                    json!([named(Some(0), "a", "f", "")]),
+                    json!([named(Some(1), "b", "g", "")]),
+                    json!([args_only(Some(1), None, "{\"x\":")]),
+                    json!([args_only(Some(0), None, "{\"x\":")]),
+                    json!([
+                        args_only(Some(0), None, "1}"),
+                        args_only(Some(1), None, "2}")
+                    ]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "same index, whole calls in separate frames",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":1}")]),
+                    json!([named(Some(0), "b", "g", "{\"x\":2}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "same index, whole calls of one function in one frame",
+                vec![json!([
+                    named(Some(0), "a", "f", "{\"x\":1}"),
+                    named(Some(0), "b", "f", "{\"x\":2}")
+                ])],
+                vec![a, ("b", "f", "{\"x\":2}")],
+            ),
+            (
+                "same index, id-less continuation follows the latest call",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":1}")]),
+                    json!([named(Some(0), "b", "g", "{\"x\":")]),
+                    json!([args_only(Some(0), None, "2")]),
+                    json!([args_only(Some(0), Some(""), "}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "same index, continuation repeating an id returns to that call",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":")]),
+                    json!([named(Some(0), "b", "g", "{\"x\":")]),
+                    json!([named(Some(0), "a", "f", "1")]),
+                    json!([args_only(Some(0), None, "}")]),
+                    json!([args_only(Some(0), Some("b"), "2}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "changed id without a function name is a continuation",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":")]),
+                    json!([args_only(Some(0), Some("other"), "1")]),
+                    json!([named(Some(0), "another", "", "}")]),
+                ],
+                vec![a],
+            ),
+            (
+                "distinct indexes sharing one id stay separate",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":1}")]),
+                    json!([named(Some(1), "a", "g", "{\"x\":2}")]),
+                ],
+                vec![a, ("a", "g", "{\"x\":2}")],
+            ),
+            (
+                "no index, whole calls",
+                vec![json!([
+                    named(None, "a", "f", "{\"x\":1}"),
+                    named(None, "b", "g", "{\"x\":2}")
+                ])],
+                vec![a, b],
+            ),
+            (
+                "no index, continuations follow the latest call or their id",
+                vec![
+                    json!([named(None, "a", "f", "{\"x\":")]),
+                    json!([args_only(None, None, "1")]),
+                    json!([named(None, "b", "g", "{\"x\":")]),
+                    json!([args_only(None, None, "2}")]),
+                    json!([args_only(None, Some("a"), "}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "no index, arguments arrive before id and name",
+                vec![
+                    json!([args_only(None, None, "{\"x\":")]),
+                    json!([named(None, "a", "f", "1}")]),
+                ],
+                vec![a],
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (case, frames, expected) in cases {
+            let mut input = String::new();
+            for tool_calls in frames {
+                let chunk = json!({
+                    "id": "chatcmpl_1",
+                    "model": "m",
+                    "choices": [{ "delta": { "tool_calls": tool_calls } }]
+                });
+                input.push_str(&format!("data: {chunk}\n\n"));
+            }
+            input.push_str(
+                "data: {\"id\":\"chatcmpl_1\",\"model\":\"m\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+            );
+            let events = collect_anthropic_events(&input).await;
+
+            // 内容块下标从 0 连续递增，直接当数组下标用。
+            let mut calls: Vec<(String, String, String)> = Vec::new();
+            let mut stopped = Vec::new();
+            for event in &events {
+                let index = event["index"].as_u64().unwrap_or_default() as usize;
+                match event_type(event) {
+                    Some("content_block_start") => {
+                        assert_eq!(index, calls.len(), "{case}: block index");
+                        let block = &event["content_block"];
+                        calls.push((
+                            block["id"].as_str().unwrap().to_string(),
+                            block["name"].as_str().unwrap().to_string(),
+                            String::new(),
+                        ));
+                    }
+                    Some("content_block_delta") => calls[index]
+                        .2
+                        .push_str(event["delta"]["partial_json"].as_str().unwrap()),
+                    Some("content_block_stop") => stopped.push(index),
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                stopped,
+                (0..calls.len()).collect::<Vec<_>>(),
+                "{case}: every block closes once"
+            );
+            let calls: Vec<_> = calls
+                .iter()
+                .map(|(id, name, args)| (id.as_str(), name.as_str(), args.as_str()))
+                .collect();
+            if calls != expected {
+                failures.push(format!(
+                    "{case}\n  got      {calls:?}\n  expected {expected:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[tokio::test]
