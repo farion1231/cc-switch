@@ -14,9 +14,12 @@
 //! - `ai-title`：`aiTitle`；`session-meta` / `file-history-snapshot` 不是对话内容。
 //!
 //! WorkBuddy 没有可在终端里恢复会话的 CLI，所以不提供恢复命令。
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
+use rusqlite::{Connection, OpenFlags};
 use serde_json::Value;
 
 use crate::session_manager::model::{MessageMeta, SessionBlock, ToolStatus};
@@ -117,10 +120,26 @@ pub(crate) fn usage_files(projects: &Path) -> Vec<(PathBuf, Option<String>)> {
     files
 }
 
+/// WorkBuddy 软删除后可能保留 JSONL。按数据目录分别查询，避免国内版与国际版互相影响。
+/// NULL 和负值（如 -1）仍是有效会话，归档也不等于删除。
+fn deleted_session_ids(projects: &Path) -> Option<HashSet<String>> {
+    let path = projects.parent()?.join("workbuddy.db");
+    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    db.busy_timeout(Duration::from_millis(100)).ok()?;
+    let mut query = db
+        .prepare("SELECT id FROM sessions WHERE typeof(deleted_at) = 'integer' AND deleted_at >= 0")
+        .ok()?;
+    let ids = query.query_map([], |row| row.get(0)).ok()?;
+    ids.collect::<rusqlite::Result<_>>().ok()
+}
+
 fn scan(projects: &Path) -> Vec<SessionMeta> {
+    // 旧版或数据库暂不可读时仍按 JSONL 列出会话。用量导入共用的 session_files 保持不变。
+    let deleted = deleted_session_ids(projects).unwrap_or_default();
     session_files(projects)
         .iter()
         .filter_map(|path| parse_session(path))
+        .filter(|session| !deleted.contains(&session.session_id))
         .collect()
 }
 
@@ -495,6 +514,54 @@ mod tests {
         let path = project.join("wb-1.jsonl");
         fs::write(&path, SESSION).unwrap();
         path
+    }
+
+    #[test]
+    fn workbuddy_scan_hides_soft_deleted_sessions_but_keeps_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_session(dir.path());
+        let projects = dir.path().join("projects");
+        let db = Connection::open(dir.path().join("workbuddy.db")).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode=WAL;
+             CREATE TABLE sessions (id TEXT PRIMARY KEY, deleted_at INTEGER);
+             INSERT INTO sessions VALUES ('wb-1', NULL);",
+        )
+        .unwrap();
+        assert_eq!(scan(&projects).len(), 1);
+
+        // WorkBuddy 只更新数据库，保留完整的 JSONL。
+        db.execute("UPDATE sessions SET deleted_at = 1792764370000", [])
+            .unwrap();
+        assert!(scan(&projects).is_empty());
+        assert_eq!(usage_files(&projects), vec![(path.clone(), None)]);
+        assert_eq!(fs::read_to_string(path).unwrap(), SESSION);
+
+        // WorkBuddy 也用 -1 表示未删除。下一次扫描应重新列出，无需改动日志。
+        db.execute("UPDATE sessions SET deleted_at = -1", [])
+            .unwrap();
+        assert_eq!(scan(&projects).len(), 1);
+    }
+
+    #[test]
+    fn workbuddy_scan_keeps_unindexed_logs_and_supports_legacy_databases() {
+        let dir = tempfile::tempdir().unwrap();
+        write_session(dir.path());
+        let projects = dir.path().join("projects");
+        let database = dir.path().join("workbuddy.db");
+        assert_eq!(scan(&projects).len(), 1);
+        assert!(!database.exists());
+
+        let db = Connection::open(database).unwrap();
+        db.execute_batch("CREATE TABLE sessions (id TEXT PRIMARY KEY);")
+            .unwrap();
+        assert_eq!(scan(&projects).len(), 1);
+        db.execute_batch(
+            "ALTER TABLE sessions ADD COLUMN deleted_at INTEGER;
+             INSERT INTO sessions VALUES ('other', 1792764370000);",
+        )
+        .unwrap();
+        assert_eq!(scan(&projects).len(), 1);
     }
 
     #[test]
