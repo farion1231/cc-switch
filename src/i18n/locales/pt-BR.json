@@ -3460,6 +3460,14 @@
     }
   },
   "prompts": {
+    "fileProtection": {
+      "label": "Proteger {{file}} neste dispositivo",
+      "help": "Ative se você gerencia este arquivo. As ações de prompts deste aplicativo, a sincronização na nuvem e as restaurações não poderão sobrescrevê-lo. Após desativar a proteção, ative um modelo ou faça uma restauração para retomar o gerenciamento.",
+      "protected": "Com a proteção ativa, a biblioteca de prompts fica disponível apenas para leitura e os modelos não são aplicados a este arquivo. Desativar a proteção não altera o arquivo de imediato nem copia o texto local para os modelos.",
+      "readOnly": "Os prompts deste aplicativo estão disponíveis apenas para leitura.",
+      "loadFailed": "Não foi possível verificar a proteção. As alterações nos prompts estão temporariamente desativadas.",
+      "saveFailed": "Não foi possível salvar a proteção do arquivo de regras. {{error}}"
+    },
     "add": "Adicionar Prompt",
     "addTitle": "Adicionar prompt · {{appName}}",
     "editTitle": "Editar prompt",

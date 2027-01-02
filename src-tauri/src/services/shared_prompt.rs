@@ -9,7 +9,7 @@ use crate::app_config::AppType;
 use crate::config::write_text_file;
 use crate::database::Database;
 use crate::error::AppError;
-use crate::prompt_files::{prompt_file_path, validate_prompt_content};
+use crate::prompt_files::{prompt_file_path, validate_prompt_content, PromptFileAccess};
 use crate::proxy::json_canonical::short_sha256_hex;
 use crate::scope::Feature;
 use crate::services::pi_prompt_files::PiAgentsFileGuard;
@@ -310,6 +310,13 @@ impl SharedPromptSet {
             }
             AppType::Pi => Ok(()),
             _ => {
+                // A shared edit must not take ownership of a local rule file.
+                let access = PromptFileAccess::acquire(app)?;
+                if discarded_edit.is_some() {
+                    access.require_managed()?;
+                } else if access.detached {
+                    return Ok(());
+                }
                 let _guard = prompt_write_lock(app).map(lock_file_operation);
                 self.project_file(app, discarded_edit)
             }
@@ -328,6 +335,10 @@ impl SharedPromptSet {
                 .map(|(_, id)| id)
         };
         for app in find_apps(app_ids) {
+            let access = PromptFileAccess::acquire(&app)?;
+            if access.detached {
+                continue;
+            }
             let live = read_live(&prompt_file_path(&app)?)?;
             self.refresh(&app, &live, discarded_for(&app))?;
         }
@@ -441,6 +452,10 @@ impl SharedPromptService {
         }
         let mut issues = Vec::new();
         for app in prompt_apps() {
+            let access = PromptFileAccess::acquire(&app)?;
+            if access.detached {
+                continue;
+            }
             let Ok(live) = prompt_file_path(&app).and_then(|path| read_live(&path)) else {
                 continue;
             };
@@ -464,8 +479,12 @@ impl SharedPromptService {
         Feature::Prompts.require_for(app)?;
         let _guard = lock_file_operation(&PROMPT_FILE_LOCK);
         let mut set = SharedPromptSet::load(&state.db)?;
-        let live = read_live(&prompt_file_path(app)?)?;
-        let edits = set.split(app, &live)?.edits;
+        let edits = {
+            let access = PromptFileAccess::acquire(app)?;
+            access.require_managed()?;
+            let live = read_live(&prompt_file_path(app)?)?;
+            set.split(app, &live)?.edits
+        };
         let Some(edit) = edits.into_iter().find(|edit| edit.id == id) else {
             return Ok(());
         };
@@ -807,6 +826,45 @@ mod tests {
             assert!(set.split(&app, &damaged).is_err());
             assert!(set.compose_over(&app, "own", &damaged).is_err());
         }
+    }
+
+    #[test]
+    #[serial]
+    fn shared_writes_skip_local_rules_until_explicit_activation() {
+        let _home = TestHome::new();
+        let state = create_state();
+        let (claude, codex) = (AppType::Claude, AppType::Codex);
+        save_own(&state, &claude, "own", "template", true);
+        let mut base = create_shared("base", "base v1", &[AppType::Claude, AppType::Codex]);
+        SharedPromptService::upsert(&state, base.clone()).unwrap();
+        crate::prompt_files::set_prompt_file_protection(&claude, true).unwrap();
+        edit_live(&claude, "base v1", "local edit");
+        let original = live(&claude);
+        assert!(SharedPromptService::find_issues(&state).unwrap().is_empty());
+        assert!(SharedPromptService::keep_edit(&state, &claude, "base").is_err());
+        assert!(SharedPromptService::discard_edit(&state, &claude, "base").is_err());
+        assert_eq!(shared_content(&state, "base"), "base v1");
+        assert_eq!(live(&claude), original);
+
+        std::fs::write(live_path(&claude), "private").unwrap();
+        for protected in [true, false] {
+            crate::prompt_files::set_prompt_file_protection(&claude, protected).unwrap();
+            base.content.push('!');
+            SharedPromptService::upsert(&state, base.clone()).unwrap();
+            PromptService::resume_for_app(&state, claude.clone()).unwrap();
+            PromptService::sync_to_live_preserving_existing(&state, claude.clone()).unwrap();
+            assert_eq!(live(&claude), "private");
+            assert_eq!(visible(&codex), base.content);
+            assert_eq!(state.db.get_prompts(&claude).unwrap().len(), 1);
+        }
+        PromptService::enable_prompt(&state, claude.clone(), "own").unwrap();
+        assert_eq!(visible(&claude), "template\n\nbase v1!!");
+        assert!(state
+            .db
+            .get_prompts(&claude)
+            .unwrap()
+            .values()
+            .any(|p| !p.enabled && p.content == "private"));
     }
 
     #[test]

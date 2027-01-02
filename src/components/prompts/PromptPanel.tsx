@@ -14,6 +14,10 @@ import {
   filterPromptEntries,
 } from "./PromptLibrary";
 import { PromptCopyDialog } from "./PromptCopyDialog";
+import {
+  PromptFileProtection,
+  usePromptFileProtection,
+} from "./PromptFileProtection";
 import { PromptPageFrame, type PromptScope } from "./PromptPageFrame";
 import { SharedPromptPanel } from "./SharedPromptPanel";
 import { toggleEffectText, usePromptPageCommon } from "./usePromptPageCommon";
@@ -65,6 +69,8 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
   } = usePromptActions(appId, { notify: false });
   const reloadRef = React.useRef(reload);
   reloadRef.current = reload;
+  const fileProtection = usePromptFileProtection(appId, reload);
+  const fileReadOnly = fileProtection.readOnly;
   const {
     displayPath,
     location,
@@ -124,12 +130,14 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
     }
   }, []);
 
-  const beginWrite = () => {
+  const acquireWriteLock = () => {
     if (loading || reloadLockRef.current || writeLockRef.current) return false;
     writeLockRef.current = true;
     setWritePending(true);
     return true;
   };
+
+  const beginWrite = () => !fileReadOnly && acquireWriteLock();
 
   const endWrite = () => {
     writeLockRef.current = false;
@@ -185,6 +193,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
   useTauriEvent("profile-applied", runExternalReload);
 
   const handleAdd = () => {
+    if (fileReadOnly) return;
     if (reloadLockRef.current || writeLockRef.current || interactionBlocked) {
       return;
     }
@@ -194,6 +203,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
   };
 
   const handleEdit = (id: string) => {
+    if (fileReadOnly) return;
     if (reloadLockRef.current || writeLockRef.current || interactionBlocked) {
       return;
     }
@@ -237,6 +247,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
   };
 
   const handleDelete = (id: string) => {
+    if (fileReadOnly) return;
     if (reloadLockRef.current || writeLockRef.current || interactionBlocked) {
       return;
     }
@@ -406,7 +417,8 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
   const handleCopyToApps = async (targets: AppId[]) => {
     const source = copyingId ? prompts[copyingId] : undefined;
     if (!source) return;
-    if (!beginWrite()) return;
+    // Copying only writes inactive templates to targets, each with its own policy.
+    if (!acquireWriteLock()) return;
     const timestamp = Math.floor(Date.now() / 1000);
     const created: Array<{ app: AppId; id: string }> = [];
     const failed: AppId[] = [];
@@ -494,13 +506,15 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
       primary={{
         label: t("prompts.add"),
         onClick: handleAdd,
-        disabled: controlsDisabled,
+        disabled: controlsDisabled || fileReadOnly,
       }}
       moreItems={moreItems(
         {
           key: "import",
           label: renderSegs(t("prompts.importCurrent", { file: fileName })),
-          reason: importReason,
+          reason: fileReadOnly
+            ? t("prompts.fileProtection.readOnly")
+            : importReason,
           onSelect: () => void handleImport(),
         },
         { label: t("prompts.copyFilePath"), path: location.data?.path },
@@ -510,6 +524,15 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
         path: displayPath,
         meta: ` · ${fileMeta}`,
       }}
+      notices={
+        fileProtection.supported ? (
+          <PromptFileProtection
+            state={fileProtection}
+            disabled={interactionBlocked}
+            fileName={fileName}
+          />
+        ) : undefined
+      }
       search={
         listEmpty
           ? null
@@ -532,7 +555,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
             app={appId}
             displayPath={displayPath}
             fileText={fileText}
-            disabled={controlsDisabled}
+            disabled={controlsDisabled || fileReadOnly}
             onImport={() => void handleImport()}
             onAdd={handleAdd}
           />
@@ -543,6 +566,7 @@ const StandardPromptPanel: React.FC<PromptPanelProps & { appId: AppId }> = ({
           searchQuery={searchQuery}
           listLabel={t("prompts.listLabel", { app: APP_DISPLAY_NAME[appId] })}
           disabled={controlsDisabled}
+          readOnly={fileReadOnly}
           onClearSearch={() => setSearchQuery("")}
           onToggle={(id, enabled) => void handleToggle(id, enabled)}
           onEdit={handleEdit}

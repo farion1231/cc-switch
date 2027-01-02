@@ -5,7 +5,10 @@ use crate::app_config::AppType;
 use crate::config::write_text_file;
 use crate::error::AppError;
 use crate::prompt::Prompt;
-use crate::prompt_files::{prompt_file_path, validate_prompt_content, warn_if_prompt_shadowed};
+use crate::prompt_files::{
+    prompt_file_path, read_independent_prompt, validate_prompt_content, warn_if_prompt_shadowed,
+    PromptFileAccess,
+};
 use crate::scope::Feature;
 use crate::services::pi_prompt_files::{PiAgentsFileGuard, PiAgentsFileSnapshot};
 use crate::services::shared_prompt::{read_live, SharedPromptService, SharedPromptSet};
@@ -62,6 +65,15 @@ impl PromptService {
         if !Feature::Prompts.enabled_for(&app) {
             return state.db.get_prompts(&app);
         }
+        let file_access = PromptFileAccess::acquire(&app)?;
+        if file_access.detached {
+            // A locally owned file is not the contents of the synced template.
+            let mut prompts = state.db.get_prompts(&app)?;
+            for prompt in prompts.values_mut() {
+                prompt.enabled = false;
+            }
+            return Ok(prompts);
+        }
         if matches!(app, AppType::Pi) {
             return get_pi_prompts(state);
         }
@@ -106,16 +118,16 @@ impl PromptService {
 
     pub fn delete_prompt(state: &AppState, app: AppType, id: &str) -> Result<(), AppError> {
         Feature::Prompts.require_for(&app)?;
+        let file_access = PromptFileAccess::acquire(&app)?;
+        file_access.require_write()?;
         if matches!(app, AppType::Pi) {
             return delete_pi_prompt(state, id);
         }
         let _guard = prompt_write_lock(&app).map(crate::sync_utils::lock_file_operation);
-        let prompts = Self::get_prompts(state, app.clone())?;
+        let prompts = state.db.get_prompts(&app)?;
 
-        if let Some(prompt) = prompts.get(id) {
-            if prompt.enabled {
-                return Err(AppError::InvalidInput("无法删除已启用的提示词".to_string()));
-            }
+        if !file_access.detached && prompts.get(id).is_some_and(|prompt| prompt.enabled) {
+            return Err(AppError::InvalidInput("无法删除已启用的提示词".to_string()));
         }
 
         state.db.delete_prompt(&app, id)?;
@@ -128,6 +140,29 @@ impl PromptService {
             return enable_pi_prompt(state, id);
         }
         enable_atomic_prompt(state, &app, id, &prompt_file_path(&app)?)
+    }
+
+    /// A restored enabled bit alone must not skip explicit adoption after protection.
+    pub fn enable_prompt_if_needed(
+        state: &AppState,
+        app: AppType,
+        id: &str,
+    ) -> Result<(), AppError> {
+        Feature::Prompts.require_for(&app)?;
+        {
+            let access = PromptFileAccess::acquire(&app)?;
+            access.require_write()?;
+            if !access.detached
+                && state
+                    .db
+                    .get_prompts(&app)?
+                    .get(id)
+                    .is_some_and(|p| p.enabled)
+            {
+                return Ok(());
+            }
+        }
+        Self::enable_prompt(state, app, id)
     }
 
     pub fn import_from_file(state: &AppState, app: AppType) -> Result<String, AppError> {
@@ -199,6 +234,10 @@ impl PromptService {
             return Ok(());
         }
         let _file_guard = crate::sync_utils::lock_file_operation(&PROMPT_FILE_LOCK);
+        let file_access = PromptFileAccess::acquire(&app)?;
+        if file_access.protected {
+            return Ok(());
+        }
         let shared = SharedPromptSet::load(&state.db)?;
         if matches!(app, AppType::Pi) {
             return shared.project(&app, None);
@@ -212,9 +251,14 @@ impl PromptService {
                 prompt.content = shared.compose_file(&app, &prompt.content, &target_path)?;
                 warn_if_prompt_shadowed(&app, &target_path);
             }
+            None if file_access.detached => return Ok(()),
             None => shared.project_file(&app, None)?,
         }
-        if let Some(warning) = project_prompt_set_to_path(&prompts, &target_path)? {
+        let warning = project_prompt_set_to_path(&prompts, &target_path)?;
+        if prompts.values().any(|prompt| prompt.enabled) {
+            file_access.record_managed_write(&app)?;
+        }
+        if let Some(warning) = warning {
             return Err(AppError::Message(warning));
         }
         Ok(())
@@ -233,6 +277,10 @@ impl PromptService {
             return Ok(());
         }
 
+        let access = PromptFileAccess::acquire(&app)?;
+        if access.detached {
+            return Ok(());
+        }
         let prompts = state.db.get_prompts(&app)?;
         if prompts.values().any(|prompt| prompt.enabled) {
             let target_path = prompt_file_path(&app)?;
@@ -269,6 +317,7 @@ impl PromptService {
             }
         }
 
+        drop(access);
         Self::sync_to_live(state, app)
     }
 
@@ -277,6 +326,9 @@ impl PromptService {
     /// 以库里的为准，先补写进文件再回填。
     pub fn resume_for_app(state: &AppState, app: AppType) -> Result<(), AppError> {
         if matches!(app, AppType::ClaudeDesktop) || !Feature::Prompts.enabled_for(&app) {
+            return Ok(());
+        }
+        if PromptFileAccess::acquire(&app)?.detached {
             return Ok(());
         }
         if matches!(app, AppType::Pi) {
@@ -365,6 +417,10 @@ impl PromptService {
         state: &AppState,
         app: AppType,
     ) -> Result<usize, AppError> {
+        let file_access = PromptFileAccess::acquire(&app)?;
+        if file_access.detached {
+            return Ok(0);
+        }
         // 幂等性保护：该应用已有提示词则跳过
         let existing = state.db.get_prompts(&app)?;
         if !existing.is_empty() {
@@ -506,10 +562,16 @@ fn upsert_atomic_prompt(
     target_path: &Path,
 ) -> Result<(), AppError> {
     let _file_guard = crate::sync_utils::lock_file_operation(&PROMPT_FILE_LOCK);
+    let file_access = PromptFileAccess::acquire(app)?;
     let _guard = prompt_write_lock(app).map(crate::sync_utils::lock_file_operation);
+    file_access.require_write()?;
+    if prompt.enabled {
+        file_access.require_managed()?;
+    }
     validate_prompt_content(app, &prompt.content)?;
     let prompts = state.db.get_prompts(app)?;
-    let clear_live = !prompt.enabled
+    let clear_live = !file_access.detached
+        && !prompt.enabled
         && prompts.get(id).is_some_and(|previous| previous.enabled)
         && !prompts
             .iter()
@@ -532,7 +594,9 @@ fn enable_atomic_prompt(
     target_path: &Path,
 ) -> Result<(), AppError> {
     let _file_guard = crate::sync_utils::lock_file_operation(&PROMPT_FILE_LOCK);
+    let file_access = PromptFileAccess::acquire(app)?;
     let _guard = prompt_write_lock(app).map(crate::sync_utils::lock_file_operation);
+    file_access.require_write()?;
     let mut prompts = state.db.get_prompts(app)?;
     let target = prompts
         .get(id)
@@ -540,16 +604,33 @@ fn enable_atomic_prompt(
     validate_prompt_content(app, &target.content)?;
 
     let shared = SharedPromptSet::load(&state.db)?;
-    let live = read_live(target_path)?;
-    let live_content = shared.split(app, &live)?.own;
-    if !live_content.trim().is_empty() {
+    let live = if file_access.detached {
+        read_independent_prompt(target_path)?.unwrap_or_default()
+    } else {
+        read_live(target_path)?
+    };
+    // Keep the independent file verbatim, not as an edit of the synced template.
+    let live_content = if file_access.detached {
+        live.clone()
+    } else {
+        shared.split(app, &live)?.own
+    };
+    let comparable: fn(&str) -> &str = if file_access.detached {
+        |text| text
+    } else {
+        str::trim
+    };
+    if !comparable(&live_content).is_empty() {
         let timestamp = get_unix_timestamp()?;
-        if let Some(current) = prompts.values_mut().find(|prompt| prompt.enabled) {
+        if let Some(current) = prompts
+            .values_mut()
+            .find(|prompt| !file_access.detached && prompt.enabled)
+        {
             current.content = live_content;
             current.updated_at = Some(timestamp);
         } else if !prompts
             .values()
-            .any(|prompt| prompt.content.trim() == live_content.trim())
+            .any(|prompt| comparable(&prompt.content) == comparable(&live_content))
         {
             let backup_id = format!("backup-{}", uuid::Uuid::new_v4());
             prompts.insert(
@@ -575,7 +656,8 @@ fn enable_atomic_prompt(
     let content = shared.compose_over(app, &prompts[id].content, &live)?;
     write_and_commit_prompt(app, target_path, &content, || {
         save_prompts_in_transaction(&state.db, app, &prompts)
-    })
+    })?;
+    file_access.record_managed_write(app)
 }
 
 fn pi_active_prompt_id(

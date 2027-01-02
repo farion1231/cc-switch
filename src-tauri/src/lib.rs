@@ -94,6 +94,8 @@ mod zcode_config;
 
 use crate::sync_utils::MutexExt;
 pub use app_config::{AppType, InstalledSkill, McpApps, McpServer, MultiAppConfig, SkillApps};
+#[doc(hidden)]
+pub use app_store::with_app_config_dir_override_for_test;
 pub use codex_config::{
     extract_codex_experimental_bearer_token, get_codex_auth_path, get_codex_config_path,
     read_codex_live_settings, write_codex_live_atomic,
@@ -1637,6 +1639,8 @@ pub fn run() {
             commands::keep_shared_prompt_edit,
             commands::discard_shared_prompt_edit,
             commands::get_prompt_file_location,
+            commands::get_prompt_file_protection,
+            commands::set_prompt_file_protection,
             commands::open_prompt_folder,
             commands::get_pi_prompt_file,
             commands::replace_pi_prompt_file,
