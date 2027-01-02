@@ -11,6 +11,8 @@ mod claude_plugin;
 mod codebuddy_config;
 mod codex_config;
 mod codex_history_migration;
+#[cfg(windows)]
+mod codex_quota_ipc;
 mod codex_rollout_file;
 mod codex_state_db;
 mod commands;
@@ -1345,6 +1347,8 @@ pub fn run() {
                 }
                 // 启动流程走完：托盘这时才开始报「路由服务没在运行」，并记下退回直连的应用。
                 crate::tray::mark_startup_settled(&app_handle);
+                #[cfg(windows)]
+                codex_quota_ipc::start(app_handle.clone());
                 // 旧版 AGY 读不了链接进 skills 目录的技能，后台把链接修复为真实目录
                 // （用户选了「只用软链接」时不动）。
                 {
