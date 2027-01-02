@@ -2231,10 +2231,6 @@ fn top_level_order_is_open_apps_lightweight_website_quit() {
             "Claude Code · Kimi For Coding",
             #[cfg(not(target_os = "linux"))]
             "Grok Build · 添加供应商…",
-            #[cfg(target_os = "linux")]
-            "---",
-            #[cfg(target_os = "linux")]
-            "添加供应商…",
             "---",
             "轻量模式",
             "---",
@@ -2263,15 +2259,14 @@ fn linux_tray_only_lists_configured_apps_and_bounds_the_menu() {
             .map(|app| app_entry(&zh(), app, now()))
             .collect();
         if configured.len() > 8 {
-            rows.push(TrayEntry::item("panel:more", "更多应用…"));
+            rows.push(TrayEntry::item(
+                crate::tray_panel::OPEN_PANEL_ID,
+                "更多应用…",
+            ));
         }
-        if start > 0 {
-            if !rows.is_empty() {
-                rows.push(TrayEntry::Separator);
-            }
-            rows.push(TrayEntry::item("panel:add", "添加供应商…"));
+        if !rows.is_empty() {
+            rows.push(TrayEntry::Separator);
         }
-        rows.push(TrayEntry::Separator);
         let mut expected = model(&[], &[]);
         expected.splice(2..2, rows);
         assert_eq!(menu, expected, "empty apps: {start}");

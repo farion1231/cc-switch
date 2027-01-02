@@ -960,8 +960,7 @@ export function TrayPanel() {
   const [state, setState] = useState<TrayPanelState | null>(null);
   const [storedTab, setTab] = useState<Tab>(readTab);
   // 用量统计功能关着（设置 → 通用）：没有「用量」页，标签条也不用显示
-  const adding = placement?.target === "addProvider";
-  const usageTabOn = !adding && state?.usageEnabled !== false;
+  const usageTabOn = state?.usageEnabled !== false;
   const tab: Tab = usageTabOn ? storedTab : "config";
   const [openApp, setOpenApp] = useState<string | null>(null);
   /** 子面板是从另一个应用换过来的（不是刚展开）：内容做一次很短的淡入 */
@@ -1006,10 +1005,8 @@ export function TrayPanel() {
   }, [pixelRatio]);
 
   const load = useCallback(async () => {
-    const seq = shownSeq.current;
     try {
       const next = await trayPanelApi.state();
-      if (seq !== shownSeq.current) return;
       // 额度刷新会连着通知好几次，内容没变就不重新渲染
       const key = JSON.stringify(next);
       if (key === lastState.current) return;
@@ -1040,7 +1037,7 @@ export function TrayPanel() {
             ? stored
             : languageFromLocale(navigator.language ?? ""),
         );
-        if (!next.target && stored && readTab() === "usage") {
+        if (stored && readTab() === "usage") {
           void import("@/i18n").then(({ syncLanguageFromSettings }) =>
             syncLanguageFromSettings(stored),
           );
@@ -1050,11 +1047,6 @@ export function TrayPanel() {
       }
       setOpenApp(null);
       setQuery("");
-      // 隐藏期间应用顺序或配置可能已变。定向入口不能按旧列表定位或提供添加操作。
-      if (next.target) {
-        lastState.current = "";
-        setState(null);
-      }
       const cold = !lastState.current;
       const loading = load();
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -1081,8 +1073,6 @@ export function TrayPanel() {
       lastLayout.current = "";
       setShownCount((count) => count + 1);
       setPixelRatio(window.devicePixelRatio || 1);
-      // 从原生菜单直达配置，不覆盖普通弹出时记住的标签页。
-      setTab(next.target ? "config" : readTab());
       setPlacement(next);
     },
     [load, queryClient],
@@ -1127,25 +1117,7 @@ export function TrayPanel() {
     document.documentElement.dataset.layout = layout;
   }, [glass, layout]);
 
-  const problems = adding ? [] : (state?.problems ?? []);
-  const apps =
-    (adding ? state?.apps.filter((app) => app.addId) : state?.apps) ?? [];
-  const focusedSeq = useRef(0);
-  useLayoutEffect(() => {
-    const target = placement?.target;
-    if (!target || target === "addProvider" || tab !== "config") return;
-    // 冷开时数据可能晚于方位到达。定位一次后，额度刷新不应抢回焦点。
-    if (focusedSeq.current === placement.seq) return;
-    const first = apps.filter((app) => !app.addId)[target.moreApps];
-    if (!first) return;
-    const row = mainRef.current?.querySelector<HTMLElement>(
-      `[data-app-row="${first.app}"]`,
-    );
-    if (!row) return;
-    focusedSeq.current = placement.seq;
-    row.scrollIntoView?.({ block: "start" });
-    row.focus({ preventScroll: true });
-  }, [apps, placement, tab]);
+  const apps = state?.apps ?? [];
   const openEntry =
     tab === "config"
       ? apps.find((app) => app.app === openApp && !app.addId)
@@ -1512,21 +1484,7 @@ export function TrayPanel() {
           data-other-item
           className="flex shrink-0 items-center px-4 pb-2 pt-3"
         >
-          {adding && (
-            <button
-              type="button"
-              aria-label={texts.openPanel}
-              className={cn("me-2 rounded-md p-1", FOCUS_RING, ROW_HOVER)}
-              onClick={() =>
-                setPlacement((p) => p && { ...p, target: undefined })
-              }
-            >
-              <ChevronLeft className="h-4 w-4" />
-            </button>
-          )}
-          <span className="text-[15px] font-semibold">
-            {adding ? (state?.apps[0]?.addText ?? "CC Switch") : "CC Switch"}
-          </span>
+          <span className="text-[15px] font-semibold">CC Switch</span>
           <button
             type="button"
             title={texts.settings}
@@ -1571,11 +1529,7 @@ export function TrayPanel() {
           </div>
         </div>
 
-        <div
-          key={placement.target ? placement.seq : "normal"}
-          className="tp-scroll min-h-0 flex-1"
-          onScroll={() => relayout()}
-        >
+        <div className="tp-scroll min-h-0 flex-1" onScroll={() => relayout()}>
           {tab === "config" ? (
             <div className="flex flex-col gap-0.5 px-1.5 pb-1.5">
               {/* 数据没到：列表区先转圈；头部、标签和底部的「打开主窗口 / 退出」照常可用 */}
@@ -1584,12 +1538,7 @@ export function TrayPanel() {
                   <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                 </div>
               )}
-              {adding && state && !apps.length && (
-                <div className="p-4 text-center text-xs text-muted-foreground">
-                  {texts.noMatch}
-                </div>
-              )}
-              {!adding && state?.update && (
+              {state?.update && (
                 <button
                   key={state.update.id}
                   type="button"
@@ -1605,7 +1554,7 @@ export function TrayPanel() {
                   <span>{state.update.text}</span>
                 </button>
               )}
-              {problems.map((problem) => (
+              {state?.problems.map((problem) => (
                 <button
                   key={problem.id}
                   type="button"
@@ -1621,7 +1570,7 @@ export function TrayPanel() {
                   <span>{problem.text}</span>
                 </button>
               ))}
-              {!adding && state?.feedback && (
+              {state?.feedback && (
                 <div className="px-2.5 py-1 text-[11.5px] text-muted-foreground">
                   {state.feedback}
                 </div>

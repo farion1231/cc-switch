@@ -27,7 +27,6 @@ use crate::provider::{PaceWindow, Provider, RemainingKind};
 use crate::provider_kind::ProviderKind;
 use crate::services::usage_cache::UsageCache;
 use crate::store::AppState;
-use crate::tray_panel::{show_at_cursor, PanelTarget, OPEN_PANEL_ID};
 
 const TEMPLATE_TYPE_OFFICIAL_SUBSCRIPTION: &str = "official_subscription";
 const TEMPLATE_TYPE_GITHUB_COPILOT: &str = "github_copilot";
@@ -3080,8 +3079,6 @@ fn app_entry(
 // GNOME 的 AppIndicator 菜单过高会裁掉底部的「退出」。只给已配置的应用
 // 留直达入口，其余操作交给可滚动的快捷面板。
 const DIRECT_APP_LIMIT: usize = 8;
-const MORE_APPS_ID: &str = "panel:more";
-const ADD_PROVIDER_ID: &str = "panel:add";
 
 fn build_menu_model(
     texts: &TrayTexts,
@@ -3130,21 +3127,20 @@ fn build_menu_model(
     menu.push(TrayEntry::Separator);
 
     if cfg!(target_os = "linux") {
-        let mut configured = 0;
-        for app in apps.iter().filter(|app| !app.providers.is_empty()) {
-            if configured < DIRECT_APP_LIMIT {
+        let mut configured = apps
+            .iter()
+            .filter(|app| !app.providers.is_empty())
+            .peekable();
+        if configured.peek().is_some() {
+            for app in configured.by_ref().take(DIRECT_APP_LIMIT) {
                 menu.push(app_entry(texts, app, now));
             }
-            configured += 1;
-        }
-        if configured > DIRECT_APP_LIMIT {
-            menu.push(TrayEntry::item(MORE_APPS_ID, texts.more_apps));
-        }
-        if configured > 0 {
-            menu.push(TrayEntry::Separator);
-        }
-        if configured < apps.len() {
-            menu.push(TrayEntry::item(ADD_PROVIDER_ID, texts.add_provider));
+            if configured.next().is_some() {
+                menu.push(TrayEntry::item(
+                    crate::tray_panel::OPEN_PANEL_ID,
+                    texts.more_apps,
+                ));
+            }
             menu.push(TrayEntry::Separator);
         }
     } else if !apps.is_empty() {
@@ -4503,9 +4499,7 @@ pub fn handle_tray_menu_event(app: &tauri::AppHandle, event_id: &str) {
             log::info!("退出应用");
             app.exit(0);
         }
-        OPEN_PANEL_ID => show_at_cursor(app, None),
-        MORE_APPS_ID => show_at_cursor(app, Some(PanelTarget::MoreApps(DIRECT_APP_LIMIT))),
-        ADD_PROVIDER_ID => show_at_cursor(app, Some(PanelTarget::AddProvider)),
+        crate::tray_panel::OPEN_PANEL_ID => crate::tray_panel::show_at_cursor(app),
         _ => {
             if let Some(navigation) = parse_nav_id(event_id) {
                 navigate(app, navigation);
