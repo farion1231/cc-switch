@@ -112,6 +112,13 @@ pub struct DiscoverableSkill {
     /// 分支名称
     #[serde(rename = "repoBranch")]
     pub repo_branch: String,
+    /// Immutable revision used by discovery when the host provides it.
+    #[serde(
+        rename = "repoCommit",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub repo_commit: Option<String>,
 }
 
 /// 仓库配置
@@ -616,6 +623,8 @@ struct LocalSkillMetadataCandidate {
     new_hash: String,
 }
 
+type InstallArchive = std::result::Result<(tempfile::TempDir, String), String>;
+
 /// 发现缓存的单仓记录：进程内带 TTL，落盘后跨重启按 commit SHA 复用。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct CachedRepoDiscovery {
@@ -637,6 +646,8 @@ pub(super) struct ProbedGitRef {
 }
 
 pub struct SkillService {
+    #[cfg(test)]
+    fixture_downloads: AtomicU64,
     #[cfg(test)]
     repo_fixture: Option<PathBuf>,
     /// 发现结果按仓库缓存，只存读成功的仓库；跨重启持久化在本地缓存文件，
@@ -675,7 +686,7 @@ const MAX_DISCOVERY_METADATA_BYTES: usize = 8 * 1024 * 1024;
 /// 本地发现缓存文件名（仅存本机，不进数据库和云同步）
 const DISCOVERY_CACHE_FILENAME: &str = "skill-discovery-cache.json";
 /// 扫描语义变化时使旧 SHA 缓存失效，避免沿用曾漏掉符号链接的技能列表。
-const DISCOVERY_SCAN_VERSION: u32 = 1;
+const DISCOVERY_SCAN_VERSION: u32 = 2;
 
 impl Default for SkillService {
     fn default() -> Self {
@@ -688,6 +699,8 @@ impl SkillService {
         Self {
             #[cfg(test)]
             repo_fixture: None,
+            #[cfg(test)]
+            fixture_downloads: AtomicU64::new(0),
             discovery_cache: Mutex::new(HashMap::new()),
             discovery_disk_lock: Mutex::new(()),
             discovery_cache_loaded: AtomicBool::new(false),
@@ -933,7 +946,13 @@ impl SkillService {
         Ok(skills.into_values().collect())
     }
 
-    /// Reuse an existing installation or reject a directory owned by another repo.
+    fn check_new_app_destination(source: &Path, directory: &str, app: &AppType) -> Result<()> {
+        let target =
+            Self::get_distinct_app_skills_dir(&Self::get_ssot_dir()?, app)?.join(directory);
+        Self::ensure_pi_skill_destination_matches(source, &target, directory, app)
+    }
+
+    /// Git picks require a free destination. Only legacy installs can reuse a repo by name.
     /// The caller must hold [`skill_state_write_guard`] because this can update the
     /// database and materialized app directory.
     fn reuse_existing_install(
@@ -941,18 +960,14 @@ impl SkillService {
         skill: &DiscoverableSkill,
         install_name: &str,
         current_app: &AppType,
+        require_selected_branch: bool,
     ) -> Result<Option<InstalledSkill>> {
-        let existing_skills = db.get_all_installed_skills()?;
-        for existing in existing_skills.values() {
-            if !existing.directory.eq_ignore_ascii_case(install_name) {
-                continue;
-            }
-
+        if let Some(existing) = db.get_skill_by_directory(install_name)? {
             let same_repo = existing.repo_owner.as_deref() == Some(&skill.repo_owner)
                 && existing.repo_name.as_deref() == Some(&skill.repo_name)
                 && existing.repo_host.as_deref().unwrap_or(GITHUB_HOST) == skill.repo_host;
-            if same_repo {
-                let mut updated = existing.clone();
+            if same_repo && !require_selected_branch {
+                let mut updated = existing;
                 updated.apps.set_enabled_for(current_app, true);
                 db.save_skill(&updated)?;
                 Self::sync_to_app_dir(&updated.directory, current_app)?;
@@ -1000,6 +1015,50 @@ impl SkillService {
         skill: &DiscoverableSkill,
         current_app: &AppType,
     ) -> Result<InstalledSkill> {
+        self.install_from_archive(db, skill, current_app, &mut None, false)
+            .await
+    }
+
+    /// Share one extracted archive for this request only. Keep per-Skill failures
+    /// independent, including errors synchronizing an individual application.
+    pub async fn install_repo_batch(
+        &self,
+        db: &Arc<Database>,
+        skills: &[DiscoverableSkill],
+        current_app: &AppType,
+    ) -> Result<Vec<std::result::Result<InstalledSkill, String>>> {
+        let Some(first) = skills.first() else {
+            return Ok(Vec::new());
+        };
+        if skills.iter().any(|s| {
+            s.repo_host != first.repo_host
+                || s.repo_owner != first.repo_owner
+                || s.repo_name != first.repo_name
+                || s.repo_branch != first.repo_branch
+                || s.repo_commit != first.repo_commit
+        }) {
+            return Err(anyhow!("Select Skills from a single repository and branch"));
+        }
+        let mut archive = None;
+        let mut results = Vec::with_capacity(skills.len());
+        for skill in skills {
+            results.push(
+                self.install_from_archive(db, skill, current_app, &mut archive, true)
+                    .await
+                    .map_err(|e| e.to_string()),
+            );
+        }
+        Ok(results)
+    }
+
+    async fn install_from_archive(
+        &self,
+        db: &Arc<Database>,
+        skill: &DiscoverableSkill,
+        current_app: &AppType,
+        archive: &mut Option<InstallArchive>,
+        require_selected_branch: bool,
+    ) -> Result<InstalledSkill> {
         let ssot_dir = Self::get_ssot_dir()?;
 
         // 允许多级目录（如 a/b/c），但必须是安全的相对路径。
@@ -1026,9 +1085,13 @@ impl SkillService {
         // row and app projection indivisible from a concurrent cloud snapshot.
         {
             let _state_guard = skill_state_write_guard();
-            if let Some(existing) =
-                Self::reuse_existing_install(db, skill, &install_name, current_app)?
-            {
+            if let Some(existing) = Self::reuse_existing_install(
+                db,
+                skill,
+                &install_name,
+                current_app,
+                require_selected_branch,
+            )? {
                 return Ok(existing);
             }
         }
@@ -1038,8 +1101,11 @@ impl SkillService {
         let mut repo_branch = skill.repo_branch.clone();
         // 真实解析出的源目录推导的文档路径（仅本次真正下载解析时可得）
         let mut resolved_doc_path: Option<String> = None;
-        let mut downloaded_source: Option<(tempfile::TempDir, PathBuf)> = None;
+        let mut downloaded_source: Option<PathBuf> = None;
 
+        if require_selected_branch && dest.exists() {
+            return Err(anyhow!("The Skill directory contains untracked local files; import or move it before installing from Git"));
+        }
         // 如果已存在则跳过下载
         if !dest.exists() {
             let repo = SkillRepo {
@@ -1050,21 +1116,79 @@ impl SkillService {
                 enabled: true,
             };
 
-            // 下载仓库
-            let (temp_guard, used_branch) = self.download_repo_bounded(&repo).await?;
+            let mut download_repo = repo.clone();
+            if require_selected_branch {
+                if let Some(commit) = &skill.repo_commit {
+                    if !matches!(commit.len(), 40 | 64)
+                        || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+                    {
+                        return Err(anyhow!(
+                            "Invalid discovered repository revision; fetch Skills again"
+                        ));
+                    }
+                    download_repo.branch.clone_from(commit);
+                }
+            }
+            if archive.is_none() {
+                *archive = Some(
+                    self.download_selected_repo_bounded(
+                        &repo,
+                        skill
+                            .repo_commit
+                            .as_deref()
+                            .filter(|_| require_selected_branch),
+                    )
+                    .await
+                    .map_err(|error| error.to_string()),
+                );
+            }
+            let (temp_guard, used_branch) = archive
+                .as_ref()
+                .expect("archive initialized")
+                .as_ref()
+                .map_err(|error| anyhow!("{error}"))?;
+            if require_selected_branch && used_branch != &download_repo.branch {
+                return Err(anyhow!(
+                    "The selected repository branch changed; fetch Skills again before installing"
+                ));
+            }
             let temp_dir = temp_guard.path();
-            repo_branch = used_branch;
+            repo_branch = if require_selected_branch {
+                repo.branch.clone()
+            } else {
+                used_branch.clone()
+            };
 
             // 复制到 SSOT
-            let source =
-                Self::resolve_skill_source_dir(temp_dir, &skill.directory).ok_or_else(|| {
-                    let missing = temp_dir.join(&source_rel).display().to_string();
-                    anyhow!(format_skill_error(
-                        "SKILL_DIR_NOT_FOUND",
-                        &[("path", &missing)],
-                        Some("checkRepoUrl"),
-                    ))
-                })?;
+            let exact_source = if require_selected_branch {
+                let root_doc = Self::build_skill_doc_url(
+                    self.known_platform(&repo.host),
+                    &repo.host,
+                    &repo.owner,
+                    &repo.name,
+                    &repo.branch,
+                    "SKILL.md",
+                );
+                let candidate = if skill.directory == repo.name
+                    && root_doc.is_some()
+                    && skill.readme_url.as_deref() == root_doc.as_deref()
+                {
+                    temp_dir.to_path_buf()
+                } else {
+                    temp_dir.join(&source_rel)
+                };
+                candidate.join("SKILL.md").is_file().then_some(candidate)
+            } else {
+                Self::resolve_skill_source_dir(temp_dir, &skill.directory)
+            };
+            let source = exact_source.ok_or_else(|| {
+                let missing = temp_dir.join(&source_rel).display().to_string();
+                anyhow!(format_skill_error(
+                    "SKILL_DIR_NOT_FOUND",
+                    &[("path", &missing)],
+                    Some("checkRepoUrl"),
+                ))
+            })?;
 
             let canonical_temp = temp_dir
                 .canonicalize()
@@ -1088,7 +1212,7 @@ impl SkillService {
             // skillId（末级目录名），嵌套目录场景直接拼接会丢路径、链接 404（#6111）
             resolved_doc_path = Self::doc_path_for_source(&canonical_temp, &canonical_source);
 
-            downloaded_source = Some((temp_guard, canonical_source));
+            downloaded_source = Some(canonical_source);
 
             // 使用实际下载成功的分支，避免 readme_url / repo_branch 与真实分支不一致。
             if repo_branch != skill.repo_branch {
@@ -1122,18 +1246,37 @@ impl SkillService {
         // Re-check after the network download: another install/uninstall may have
         // completed while the lock was intentionally released around `.await`.
         let _state_guard = skill_state_write_guard();
-        if let Some(existing) = Self::reuse_existing_install(db, skill, &install_name, current_app)?
-        {
+        if let Some(existing) = Self::reuse_existing_install(
+            db,
+            skill,
+            &install_name,
+            current_app,
+            require_selected_branch,
+        )? {
             return Ok(existing);
         }
 
-        if !dest.exists() {
+        if require_selected_branch && dest.exists() {
+            return Err(anyhow!("The Skill directory changed during download; import or move local files before retrying"));
+        }
+        let created_destination = !dest.exists();
+        if created_destination {
             let source = downloaded_source
                 .as_ref()
-                .map(|(_, source)| source)
                 .ok_or_else(|| anyhow!("Skill directory changed during install; please retry"))?;
-            Self::preflight_install_destination(source, &install_name, current_app)?;
-            Self::copy_dir_recursive(source, &dest)?;
+            if require_selected_branch {
+                Self::check_new_app_destination(source, &install_name, current_app)?;
+            } else {
+                Self::preflight_install_destination(source, &install_name, current_app)?;
+            }
+            fs::create_dir_all(&ssot_dir)?;
+            // Atomically reserve the destination instead of adopting a directory
+            // another process created after our earlier existence check.
+            fs::create_dir(&dest)?;
+            if let Err(error) = Self::copy_dir_recursive(source, &dest) {
+                let _ = fs::remove_dir_all(&dest);
+                return Err(error);
+            }
         }
 
         // 创建 InstalledSkill 记录
@@ -1163,7 +1306,27 @@ impl SkillService {
             updated_at: 0,
         };
 
-        Self::persist_and_sync_new_skill(db, &installed_skill, current_app)?;
+        let persist = || Self::persist_and_sync_new_skill(db, &installed_skill, current_app);
+        let result = if *current_app == AppType::Qoder {
+            crate::qoder_config::enable_skill_and_commit(
+                crate::qoder_config::current_edition(),
+                &installed_skill.directory,
+                || persist().map_err(|error| crate::error::AppError::Message(error.to_string())),
+            )
+            .map_err(Into::into)
+        } else {
+            persist()
+        };
+        if let Err(error) = result {
+            if created_destination
+                && matches!(db.get_installed_skill(&installed_skill.id), Ok(None))
+            {
+                if let Err(cleanup) = fs::remove_dir_all(&dest) {
+                    log::warn!("Cannot remove incomplete Skill installation: {cleanup}");
+                }
+            }
+            return Err(error);
+        }
 
         log::info!(
             "Skill {} 安装成功，已启用 {:?}",
@@ -1752,7 +1915,15 @@ impl SkillService {
             return Ok(());
         }
 
-        // 更新状态
+        // Additional batch targets are enabled separately after installation.
+        if enabled && !skill.apps.is_enabled_for(app) {
+            let directory = Self::require_valid_directory(&skill.directory)?;
+            Self::check_new_app_destination(
+                &Self::get_ssot_dir()?.join(&directory),
+                &directory,
+                app,
+            )?;
+        }
         skill.apps.set_enabled_for(app, enabled);
 
         // 同步文件

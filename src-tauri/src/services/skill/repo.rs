@@ -5,7 +5,7 @@ use super::*;
 impl SkillService {
     /// 校验并规范化技能源路径（允许多级目录），拒绝路径穿越和绝对路径
     pub(super) fn sanitize_skill_source_path(raw: &str) -> Option<PathBuf> {
-        let trimmed = raw.trim();
+        let trimmed = raw;
         if trimmed.is_empty() {
             return None;
         }
@@ -16,8 +16,12 @@ impl SkillService {
         for component in Path::new(trimmed).components() {
             match component {
                 Component::Normal(name) => {
-                    let segment = name.to_string_lossy().trim().to_string();
-                    if segment.is_empty() || segment == "." || segment == ".." {
+                    let segment = name.to_string_lossy().to_string();
+                    if segment.trim().is_empty() || segment == "." || segment == ".." {
+                        return None;
+                    }
+                    #[cfg(windows)]
+                    if segment.trim() != segment || segment.ends_with('.') {
                         return None;
                     }
                     normalized.push(segment);

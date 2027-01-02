@@ -137,3 +137,42 @@ export function tokenHostFromInput(input: string): string {
   }
   return host.toLowerCase().replace(/^www\.(?=github\.com$)/, "");
 }
+
+// Imports may use a basename ID. Compare source documents independently of the
+// branch revision, retaining the full path to distinguish same-name Skills.
+export function sourceDocumentPath(skill: {
+  repoHost?: string;
+  repoOwner?: string;
+  repoName?: string;
+  repoBranch?: string;
+  readmeUrl?: string;
+}): string | null {
+  if (!skill.repoOwner || !skill.repoName || !skill.readmeUrl) return null;
+  try {
+    const url = new URL(skill.readmeUrl);
+    const host = (skill.repoHost || GITHUB_HOST).toLowerCase();
+    if (url.protocol !== "https:" || url.host.toLowerCase() !== host)
+      return null;
+    const prefix = `/${skill.repoOwner}/${skill.repoName}/`;
+    // build_skill_doc_url stores raw paths. URL.pathname escapes spaces,
+    // while decoding would turn literal %2F directory names into separators.
+    const pathname = skill.readmeUrl.replace(/^https:\/\/[^/]+/i, "");
+    if (!pathname.toLowerCase().startsWith(prefix.toLowerCase())) return null;
+    const relative = pathname.slice(prefix.length);
+    const markers =
+      host === GITHUB_HOST
+        ? ["blob/", "tree/"]
+        : ["-/blob/", "-/tree/", "src/branch/", "src/tag/", "src/commit/"];
+    const marker = markers.find((value) => relative.startsWith(value));
+    if (!marker) return null;
+    const source = relative.slice(marker.length);
+    const branch = `${skill.repoBranch || "HEAD"}/`;
+    if (!source.startsWith(branch)) return null;
+    const path = source.slice(branch.length).split("/");
+    return path.length > 0 && path.at(-1) === "SKILL.md"
+      ? path.join("/")
+      : null;
+  } catch {
+    return null;
+  }
+}

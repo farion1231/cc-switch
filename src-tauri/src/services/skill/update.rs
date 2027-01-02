@@ -5,6 +5,33 @@ use super::*;
 use futures::StreamExt;
 
 impl SkillService {
+    // A root Skill and a child named after the repository share a directory key.
+    // Use the installed document to distinguish them, even if discovery stopped at the root.
+    pub(super) fn update_source(
+        root: &Path,
+        installed: &InstalledSkill,
+        remote: &DiscoverableSkill,
+    ) -> Option<PathBuf> {
+        if installed.directory == remote.repo_name {
+            if let (Some(branch), Some(doc)) = (
+                installed.repo_branch.as_deref(),
+                installed
+                    .readme_url
+                    .as_deref()
+                    .and_then(Self::doc_url_ref_and_path),
+            ) {
+                if doc == format!("{branch}/SKILL.md") {
+                    return root.join("SKILL.md").is_file().then(|| root.to_path_buf());
+                }
+                if doc == format!("{branch}/{}/SKILL.md", installed.directory) {
+                    let child = root.join(Self::sanitize_skill_source_path(&installed.directory)?);
+                    return child.join("SKILL.md").is_file().then_some(child);
+                }
+            }
+        }
+        Self::resolve_skill_source_dir(root, &remote.directory)
+    }
+
     // ========== 更新检测 ==========
 
     /// 计算目录内容的 SHA-256 哈希
@@ -300,12 +327,10 @@ impl SkillService {
                     &skill.directory,
                     skill.readme_url.as_deref(),
                 );
-                let remote_skill_dir = match remote_match {
-                    Some(rs) => match Self::resolve_skill_source_dir(temp_dir, &rs.directory) {
-                        Some(path) => path,
-                        None => continue,
-                    },
-                    None => continue,
+                let Some(remote_skill_dir) =
+                    remote_match.and_then(|rs| Self::update_source(temp_dir, skill, rs))
+                else {
+                    continue;
                 };
 
                 let remote_hash = match Self::compute_dir_hash(&remote_skill_dir) {
@@ -486,15 +511,14 @@ impl SkillService {
             ))
         })?;
 
-        let source =
-            Self::resolve_skill_source_dir(temp_dir, &remote_match.directory).ok_or_else(|| {
-                let missing = temp_dir.join(&remote_match.directory).display().to_string();
-                anyhow!(format_skill_error(
-                    "SKILL_DIR_NOT_FOUND",
-                    &[("path", &missing)],
-                    Some("checkRepoUrl"),
-                ))
-            })?;
+        let source = Self::update_source(temp_dir, &skill, remote_match).ok_or_else(|| {
+            let missing = temp_dir.join(&remote_match.directory).display().to_string();
+            anyhow!(format_skill_error(
+                "SKILL_DIR_NOT_FOUND",
+                &[("path", &missing)],
+                Some("checkRepoUrl"),
+            ))
+        })?;
 
         let canonical_temp = temp_dir
             .canonicalize()

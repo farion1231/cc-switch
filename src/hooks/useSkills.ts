@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react";
 import {
   useIsFetching,
   useIsMutating,
+  isCancelledError,
   useMutation,
   useQuery,
   useQueryClient,
@@ -36,6 +37,7 @@ import { runSequentialBulkAction } from "@/lib/utils/sequentialBulkAction";
  */
 export function useInstalledSkills() {
   return useQuery({
+    networkMode: "always",
     queryKey: ["skills", "installed"],
     queryFn: () => skillsApi.getInstalled(),
     staleTime: Infinity,
@@ -109,6 +111,7 @@ let discoverForceNext = false;
 let discoverGeneration = 0;
 // 凭据变更代次：防止令牌删改前发起的单仓发现把旧身份读到的私有结果写回缓存
 let discoverTokenEpoch = 0;
+let discoverRequestSeq = 0;
 
 function syncSentinelRepoBranches(queryClient: QueryClient) {
   const repos = queryClient.getQueryData<SkillRepo[]>(["skills", "repos"]);
@@ -124,6 +127,7 @@ function useDiscoverableQuery<T>(select: (result: SkillDiscoveryResult) => T) {
   return useQuery({
     queryKey: DISCOVERABLE_QUERY_KEY,
     queryFn: async ({ signal }) => {
+      const requestSeq = ++discoverRequestSeq;
       const force = discoverForceNext;
       discoverForceNext = false;
       const generation = discoverGeneration;
@@ -138,7 +142,11 @@ function useDiscoverableQuery<T>(select: (result: SkillDiscoveryResult) => T) {
         return cached;
       }
       const result = await skillsApi.discoverAvailable(force);
-      if (!signal.aborted && generation === discoverGeneration) {
+      if (
+        !signal.aborted &&
+        generation === discoverGeneration &&
+        requestSeq === discoverRequestSeq
+      ) {
         discoverNeedsRefresh = false;
         writeLocalCache(DISCOVER_CACHE_KEY, { ...result, repoConfig });
       }
@@ -203,21 +211,32 @@ async function patchRepoDiscovery(
   queryClient: QueryClient,
   repo: { owner: string; name: string },
   next?: SkillDiscoveryResult,
+  shouldApply?: () => boolean,
 ) {
+  discoverGeneration += 1;
   await queryClient.cancelQueries({
     queryKey: DISCOVERABLE_QUERY_KEY,
     exact: true,
   });
+  if (shouldApply && !shouldApply()) return;
   // 还没有任何发现结果（首次发现被上面取消了，或压根没开始）：没有底可以
   // 打补丁，重新整体发现一次，此时读到的仓库表已包含这次改动
   if (!queryClient.getQueryData(DISCOVERABLE_QUERY_KEY)) {
+    discoverNeedsRefresh = true;
+    // Remove the persisted configuration marker too, so restarting cannot
+    // treat the old list as fresh when Discover has never mounted.
+    const stored = readLocalCache<SkillDiscoveryResult>(DISCOVER_CACHE_KEY);
+    if (stored)
+      writeLocalCache(DISCOVER_CACHE_KEY, {
+        skills: stored.skills,
+        failures: stored.failures,
+      });
     void queryClient.invalidateQueries({
       queryKey: DISCOVERABLE_QUERY_KEY,
       exact: true,
     });
     return;
   }
-  discoverGeneration += 1;
   const updated = queryClient.setQueryData<SkillDiscoveryResult>(
     DISCOVERABLE_QUERY_KEY,
     (old) => replaceRepoDiscovery(old, repo, next),
@@ -240,7 +259,7 @@ const isLatestRepoMutation = (ctx?: {
   tokenEpoch: number;
 }) =>
   !!ctx &&
-  repoMutationSeq.get(ctx.key) === ctx.seq &&
+  (repoMutationSeq.get(ctx.key) ?? 0) === ctx.seq &&
   ctx.tokenEpoch === discoverTokenEpoch;
 
 const selectDiscoveredSkills = (result: SkillDiscoveryResult) => result.skills;
@@ -252,6 +271,13 @@ const selectDiscoveryFailures = (result: SkillDiscoveryResult) =>
  */
 export function useDiscoverableSkillsFailures() {
   return useDiscoverableQuery(selectDiscoveryFailures);
+}
+
+function refreshSkillLists(client: QueryClient) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ["skills", "installed"] }),
+    client.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
+  ]);
 }
 
 /**
@@ -276,11 +302,23 @@ export function useInstallSkill() {
     },
     // The backend can persist the installation before live-config sync fails.
     // Always refresh the authoritative list, including rejected mutations.
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["skills", "installed"] }),
-        queryClient.invalidateQueries({ queryKey: ["skills", "unmanaged"] }),
-      ]),
+    onSettled: () => refreshSkillLists(queryClient),
+  });
+}
+
+export function useInstallRepoSkills() {
+  const client = useQueryClient();
+  return useMutation({
+    // Let the native command finish or fail instead of pausing a locked dialog offline.
+    networkMode: "always",
+    mutationFn: ({
+      skills,
+      currentApp,
+    }: {
+      skills: DiscoverableSkill[];
+      currentApp: AppId;
+    }) => skillsApi.installRepoSkills(skills, currentApp),
+    onSettled: () => refreshSkillLists(client),
   });
 }
 
@@ -397,6 +435,7 @@ export function useRestoreSkillBackup() {
 export function useToggleSkillApp() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: ({
       id,
       app,
@@ -450,6 +489,7 @@ function setInstalledSkillApp(
 export function useBulkToggleSkillApp() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always",
     mutationFn: ({
       ids,
       app,
@@ -477,6 +517,7 @@ export function useBulkToggleSkillApp() {
  */
 export function useScanUnmanagedSkills(options?: { enabled?: boolean }) {
   return useQuery({
+    networkMode: "always",
     queryKey: ["skills", "unmanaged"],
     queryFn: () => skillsApi.scanUnmanaged(),
     enabled: options?.enabled ?? false,
@@ -527,8 +568,113 @@ export function useImportSkillsFromApps() {
  */
 export function useSkillRepos() {
   return useQuery({
+    networkMode: "always",
     queryKey: ["skills", "repos"],
     queryFn: () => skillsApi.getRepos(),
+  });
+}
+
+export function useDiscoverAndAddSkillRepo() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: skillsApi.discoverAndAddRepo,
+    onMutate: nextRepoMutation,
+    onSuccess: async ([, discovery], repo, ctx) => {
+      void queryClient.invalidateQueries({ queryKey: ["skills", "repos"] });
+      if (isLatestRepoMutation(ctx)) {
+        await patchRepoDiscovery(queryClient, repo, discovery, () =>
+          isLatestRepoMutation(ctx),
+        );
+      }
+    },
+  });
+}
+
+const latestPreview = new Map<string, symbol>();
+
+/** Refresh a saved source; temporary branches and disabled sources stay out of Discover. */
+export function useDiscoverSkillRepo() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async ({
+      repo,
+      branch,
+    }: {
+      repo: SkillRepo;
+      branch: string;
+    }) => {
+      const requestSeq = discoverRequestSeq;
+      const discovery = await skillsApi.discoverRepo(
+        repo.owner,
+        repo.name,
+        true,
+        branch,
+        true,
+      );
+      return { discovery, requestSeq };
+    },
+    onMutate: ({ repo, branch }) => {
+      const key = `${repo.owner}/${repo.name}`;
+      const preview = Symbol();
+      if (repo.enabled && (repo.branch.trim() || "HEAD") === branch)
+        latestPreview.set(key, preview);
+      return {
+        key,
+        seq: repoMutationSeq.get(key) ?? 0,
+        tokenEpoch: discoverTokenEpoch,
+        preview,
+      };
+    },
+    onSuccess: ({ discovery, requestSeq }, { repo, branch }, ctx) => {
+      const isCurrent = () =>
+        isLatestRepoMutation(ctx) &&
+        latestPreview.get(ctx.key) === ctx.preview &&
+        requestSeq === discoverRequestSeq;
+      if (discovery.failures.length || !isCurrent()) return;
+      const reconcile = async () => {
+        const registry = await queryClient.fetchQuery({
+          queryKey: ["skills", "repos"],
+          queryFn: () => skillsApi.getRepos(),
+          staleTime: Infinity,
+        });
+        const current = registry.find(
+          (item) => item.owner === repo.owner && item.name === repo.name,
+        );
+        if (
+          !isCurrent() ||
+          !current?.enabled ||
+          current.branch !== repo.branch ||
+          (current.branch.trim() || "HEAD") !== branch ||
+          (current.host || "github.com").toLowerCase() !==
+            (repo.host || "github.com").toLowerCase()
+        )
+          return;
+
+        const query = queryClient.getQueryCache().find({
+          queryKey: DISCOVERABLE_QUERY_KEY,
+          exact: true,
+        });
+        if (query && query.state.fetchStatus !== "idle") {
+          if (!query.promise) return;
+          try {
+            await query.promise;
+          } catch (error) {
+            if (!isCancelledError(error)) throw error;
+          }
+        }
+        if (!isCurrent()) return;
+        await patchRepoDiscovery(queryClient, current, discovery, isCurrent);
+      };
+      // Cache maintenance must not delay or invalidate a successful fetch.
+      void reconcile().catch((error) => {
+        console.warn(
+          "[useDiscoverSkillRepo] Could not reconcile discovery cache",
+          error,
+        );
+      });
+    },
   });
 }
 

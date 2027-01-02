@@ -1,6 +1,10 @@
 import type { PropsWithChildren } from "react";
 import { act, renderHook } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   replaceRepoDiscovery,
@@ -9,10 +13,14 @@ import {
 import { useBackupManager } from "@/hooks/useBackupManager";
 import {
   useAddSkillRepo,
+  useDiscoverSkillRepo,
   useDiscoverableSkills,
   useRefreshDiscoverableSkills,
   useRemoveSkillRepo,
   useSkillRepoTokenActions,
+  useSkillRepos,
+  useInstalledSkills,
+  useScanUnmanagedSkills,
 } from "@/hooks/useSkills";
 import type {
   DiscoverableSkill,
@@ -21,11 +29,13 @@ import type {
 } from "@/lib/api/skills";
 
 const apiMocks = vi.hoisted(() => ({
+  getRepos: vi.fn(),
+  getInstalled: vi.fn(),
+  scanUnmanaged: vi.fn(),
   addRepo: vi.fn(),
   removeRepo: vi.fn(),
   discoverRepo: vi.fn(),
   discoverAvailable: vi.fn(),
-  getRepos: vi.fn(),
   listDbBackups: vi.fn(),
   restoreDbBackup: vi.fn(),
   setRepoToken: vi.fn(),
@@ -77,6 +87,30 @@ function setup() {
   );
   return { queryClient, wrapper };
 }
+
+it("reads repositories and local Skills even when the webview reports offline", async () => {
+  const { wrapper } = setup();
+  const online = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    apiMocks.getInstalled.mockResolvedValue([]);
+    apiMocks.scanUnmanaged.mockResolvedValue([]);
+    const { result } = renderHook(
+      () => {
+        useInstalledSkills();
+        useScanUnmanagedSkills({ enabled: true });
+        return useSkillRepos();
+      },
+      { wrapper },
+    );
+    expect(apiMocks.getInstalled).toHaveBeenCalled();
+    expect(apiMocks.scanUnmanaged).toHaveBeenCalled();
+    expect(result.current.fetchStatus).not.toBe("paused");
+    expect(apiMocks.getRepos).toHaveBeenCalled();
+  } finally {
+    onlineManager.setOnline(online);
+  }
+});
 
 describe("replaceRepoDiscovery", () => {
   it("replaces only the target repo's skills and failures, sorted by name", () => {
@@ -459,5 +493,122 @@ describe("useRefreshDiscoverableSkills", () => {
     ) as SkillDiscoveryResult;
     expect(persisted.skills?.map((s) => s.name)).toEqual(["public-skill"]);
     queryClient.clear();
+  });
+});
+
+describe("single repository preview", () => {
+  it("passes an explicit main branch through for a source using the default-branch sentinel", async () => {
+    const { wrapper } = setup();
+    apiMocks.discoverRepo.mockResolvedValue({ skills: [], failures: [] });
+    const preview = renderHook(() => useDiscoverSkillRepo(), { wrapper });
+    await act(async () => {
+      await preview.result.current.mutateAsync({
+        repo: { ...repoA, branch: "" },
+        branch: "main",
+      });
+    });
+    expect(apiMocks.discoverRepo).toHaveBeenCalledWith(
+      "a",
+      "one",
+      true,
+      "main",
+      true,
+    );
+  });
+
+  it("invalidates persisted discovery when the query has not mounted", async () => {
+    const { wrapper } = setup();
+    const stored = {
+      skills: [skill("a", "one", "old")],
+      failures: [],
+      repoConfig: skillRepoConfigKey([repoA]),
+    };
+    localStorage.setItem(
+      "cc-switch-cache:skills.discoverable.v1",
+      JSON.stringify(stored),
+    );
+    apiMocks.discoverRepo.mockResolvedValue({
+      skills: [skill("a", "one", "new")],
+      failures: [],
+    });
+    apiMocks.getRepos.mockResolvedValue([repoA]);
+    const preview = renderHook(() => useDiscoverSkillRepo(), { wrapper });
+    await act(async () => {
+      await preview.result.current.mutateAsync({ repo: repoA, branch: "main" });
+    });
+    await vi.waitFor(() =>
+      expect(
+        JSON.parse(
+          localStorage.getItem("cc-switch-cache:skills.discoverable.v1")!,
+        ).repoConfig,
+      ).toBeUndefined(),
+    );
+  });
+
+  it.each([
+    [{ ...repoA, enabled: false }, "main"],
+    [repoA, "feature"],
+  ] as const)(
+    "keeps a disabled source or temporary branch out of Discover",
+    async (repo, branch) => {
+      const { wrapper, queryClient } = setup();
+      const old = { skills: [], failures: [] };
+      const fresh = { skills: [skill("a", "one", "alpha")], failures: [] };
+      queryClient.setQueryData(DISCOVERABLE, old);
+      apiMocks.getRepos.mockResolvedValue([repo]);
+      apiMocks.discoverRepo.mockReset().mockResolvedValue(fresh);
+      const { result } = renderHook(() => useDiscoverSkillRepo(), { wrapper });
+      await act(async () => {
+        expect(
+          (await result.current.mutateAsync({ repo, branch })).discovery,
+        ).toEqual(fresh);
+      });
+      expect(apiMocks.discoverRepo).toHaveBeenCalledTimes(1);
+      expect(queryClient.getQueryData(DISCOVERABLE)).toEqual(old);
+    },
+  );
+
+  it("merges the first response without a second repository fetch", async () => {
+    const { wrapper, queryClient } = setup();
+    const fresh = { skills: [skill("a", "one", "demo")], failures: [] };
+    queryClient.setQueryData(DISCOVERABLE, { skills: [], failures: [] });
+    queryClient.setQueryData(["skills", "repos"], [repoA]);
+    apiMocks.getRepos.mockClear();
+    apiMocks.discoverRepo.mockReset().mockResolvedValue(fresh);
+    const preview = renderHook(() => useDiscoverSkillRepo(), { wrapper });
+    await act(async () => {
+      await preview.result.current.mutateAsync({ repo: repoA, branch: "main" });
+    });
+    expect(queryClient.getQueryData(DISCOVERABLE)).toEqual(fresh);
+    expect(apiMocks.discoverRepo).toHaveBeenCalledTimes(1);
+    expect(apiMocks.getRepos).not.toHaveBeenCalled();
+  });
+  it("lets a full refresh started during reconciliation win", async () => {
+    const { wrapper, queryClient } = setup();
+    let release!: (repos: SkillRepo[]) => void;
+    apiMocks.getRepos
+      .mockReturnValueOnce(
+        new Promise<SkillRepo[]>((resolve) => {
+          release = resolve;
+        }),
+      )
+      .mockResolvedValue([repoA]);
+    apiMocks.discoverRepo
+      .mockReset()
+      .mockResolvedValue({ skills: [skill("a", "one", "old")], failures: [] });
+    const newer = { skills: [skill("a", "one", "new")], failures: [] };
+    apiMocks.discoverAvailable.mockResolvedValue(newer);
+    const preview = renderHook(() => useDiscoverSkillRepo(), { wrapper });
+    await act(async () => {
+      await preview.result.current.mutateAsync({ repo: repoA, branch: "main" });
+    });
+    renderHook(() => useDiscoverableSkills(), { wrapper });
+    await vi.waitFor(() =>
+      expect(queryClient.getQueryData(DISCOVERABLE)).toEqual(newer),
+    );
+    await act(async () => {
+      release([repoA]);
+    });
+    expect(queryClient.getQueryData(DISCOVERABLE)).toEqual(newer);
   });
 });

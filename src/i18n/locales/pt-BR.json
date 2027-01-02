@@ -4021,7 +4021,29 @@
       "syncCopy": "Copiar apenas",
       "syncCopyDesc": "Usa mais espaço em disco; copiado novamente após cada atualização"
     },
-    "updatesIncomplete": "Nenhuma atualização encontrada, mas {{count}} repositórios não puderam ser lidos"
+    "updatesIncomplete": "Nenhuma atualização encontrada, mas {{count}} repositórios não puderam ser lidos",
+    "github": {
+      "saveHint": "Os novos repositórios são salvos em Gerenciar repositórios após a busca.",
+      "chooseRepo": "Dos repositórios salvos",
+      "chooseRepoPlaceholder": "Escolha um repositório salvo",
+      "title": "Obter do Git",
+      "lead": "Busque habilidades em um repositório público do GitHub, GitLab, Gitea ou Forgejo e escolha quais instalar.",
+      "fetch": "Buscar habilidades",
+      "search": "Pesquisar habilidades…",
+      "count": "Selecionadas {{selected}} / {{total}}",
+      "allInstalled": "Todas instaladas ({{count}})",
+      "installedCount": "Instaladas {{count}}",
+      "occupiedCount": "Diretórios em uso: {{count}}",
+      "occupied": "Diretório em uso por outra habilidade. Gerencie-a na aba Instalado.",
+      "open": "Abrir {{name}} no repositório",
+      "empty": "Nenhuma habilidade encontrada",
+      "install": "Instalar selecionadas",
+      "found": "Habilidades encontradas neste repositório: {{count}}",
+      "selectAll": "Selecionar todas",
+      "selectNone": "Desmarcar todas",
+      "hostConflict": "Já existe um repositório salvo com esse proprietário e nome em outro servidor. Verifique primeiro em Gerenciar repositórios.",
+      "branchFallback": "Branch solicitada: {{requested}}. As habilidades exibidas são da branch {{resolved}}. Confira a seleção antes de instalar."
+    }
   },
   "deeplink": {
     "confirmImport": "Confirmar Importação de Provedor",

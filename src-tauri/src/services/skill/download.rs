@@ -212,6 +212,7 @@ impl SkillService {
         // Exercise the real install/update flow without network access in unit tests.
         #[cfg(test)]
         if let Some(fixture) = &self.repo_fixture {
+            self.fixture_downloads.fetch_add(1, Ordering::Relaxed);
             let temp_dir = tempfile::tempdir()?;
             Self::copy_dir_recursive(fixture, temp_dir.path())?;
             return Ok((temp_dir, repo.branch.clone()));
@@ -225,6 +226,42 @@ impl SkillService {
             self.download_and_extract_temp(&url, token).await
         })
         .await
+    }
+
+    /// Batch installs use the immutable revision that produced the picker metadata.
+    pub(super) async fn download_selected_repo_bounded(
+        &self,
+        repo: &SkillRepo,
+        commit: Option<&str>,
+    ) -> Result<(tempfile::TempDir, String)> {
+        let Some(commit) = commit else {
+            return self.download_repo_bounded(repo).await;
+        };
+        Self::validate_repo(repo)?;
+        if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(anyhow!("Invalid discovered repository revision"));
+        }
+        #[cfg(test)]
+        if self.repo_fixture.is_some() {
+            let mut pinned = repo.clone();
+            pinned.branch = commit.into();
+            return self.download_repo_bounded(&pinned).await;
+        }
+        timeout(DOWNLOAD_TOTAL_TIMEOUT, async {
+            let epoch = self.credential_epoch.load(Ordering::SeqCst);
+            let token = self.repo_token(&repo.host).await?;
+            let platform = self
+                .resolve_platform(&repo.host, token.as_deref(), epoch)
+                .await;
+            let url = Self::build_commit_archive_url(repo, platform, commit, token.is_some())?;
+            let archive = self
+                .download_and_extract_temp(&url, token.as_deref())
+                .await?;
+            Ok((archive, commit.into()))
+        })
+        .await
+        .map_err(|_| anyhow!(Self::download_timeout_error(repo)))?
+        .map_err(|error| Self::with_repo_context(error, repo))
     }
 
     /// 这台主机的访问令牌。读钥匙串在 macOS 上会起子进程，放到阻塞线程里做。

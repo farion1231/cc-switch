@@ -79,12 +79,26 @@ impl Database {
 
     /// 获取单个已安装的 Skill
     pub fn get_installed_skill(&self, id: &str) -> Result<Option<InstalledSkill>, AppError> {
+        self.find_installed_skill("id = ?1", id)
+    }
+
+    pub(crate) fn get_skill_by_directory(
+        &self,
+        directory: &str,
+    ) -> Result<Option<InstalledSkill>, AppError> {
+        self.find_installed_skill("directory = ?1 COLLATE NOCASE", directory)
+    }
+
+    fn find_installed_skill(
+        &self,
+        predicate: &'static str,
+        value: &str,
+    ) -> Result<Option<InstalledSkill>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare(&format!("{INSTALLED_SKILL_SELECT} WHERE id = ?1"))
+            .prepare_cached(&format!("{INSTALLED_SKILL_SELECT} WHERE {predicate}"))
             .map_err(|e| AppError::Database(e.to_string()))?;
-
-        let result = stmt.query_row([id], row_to_installed_skill);
+        let result = stmt.query_row([value], row_to_installed_skill);
 
         match result {
             Ok(skill) => Ok(Some(skill)),
@@ -261,6 +275,21 @@ impl Database {
             params![repo.owner, repo.name, repo.branch, repo.enabled, repo.host],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Discovery runs before saving. Preserve a source added concurrently.
+    pub fn insert_skill_repo(&self, repo: &SkillRepo) -> Result<(), AppError> {
+        let conn = lock_conn!(self.conn);
+        let inserted = conn.execute(
+            "INSERT INTO skill_repos (owner, name, branch, enabled, host)
+             SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS
+             (SELECT 1 FROM skill_repos WHERE owner = ?1 COLLATE NOCASE AND name = ?2 COLLATE NOCASE)",
+            params![repo.owner, repo.name, repo.branch, repo.enabled, repo.host],
+        ).map_err(|e| AppError::Database(e.to_string()))?;
+        if inserted == 0 {
+            return Err(AppError::Database("Repository already exists".into()));
+        }
         Ok(())
     }
 
