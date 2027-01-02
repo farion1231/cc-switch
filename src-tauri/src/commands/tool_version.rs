@@ -8,11 +8,23 @@ fn probe_local_version(
     wsl_shell: Option<&str>,
     wsl_shell_flag: Option<&str>,
 ) -> ShellProbe {
+    probe_local_version_with_location(tool, wsl_distro, wsl_shell, wsl_shell_flag).0
+}
+
+fn probe_local_version_with_location(
+    tool: &str,
+    wsl_distro: Option<&str>,
+    wsl_shell: Option<&str>,
+    wsl_shell_flag: Option<&str>,
+) -> (ShellProbe, Option<ResolvedPathDefault>) {
     if let Some(distro) = wsl_distro {
-        try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag)
+        (
+            try_get_version_wsl(tool, distro, wsl_shell, wsl_shell_flag),
+            None,
+        )
     } else if tool == "step" {
         // The bare PATH command may be a different program named step.
-        scan_cli_version(tool)
+        scan_cli_version_with_location(tool)
     } else {
         #[cfg(target_os = "windows")]
         {
@@ -25,13 +37,14 @@ fn probe_local_version(
             //    PATH install (#4701: "updated but still shows the old version").
             // 2. Mirror the non-Windows structure (`try_get_version` →
             //    `scan_cli_version`).
-            // `probe_path_default_version` executes only the real executable
-            //    resolved by `where` (App Execution Aliases filtered out), so
-            //    it never `cmd /C tool` into a protocol handler.
-            match probe_path_default_version(tool) {
-                ShellProbe::NotFound(_) => scan_cli_version(tool),
-                ShellProbe::Failed(error) => match scan_cli_version(tool) {
-                    ShellProbe::NotFound(_) => ShellProbe::Failed(error),
+            // `probe_path_default_version_with_location` resolves via pure Rust
+            //    `PATHEXT` scanning and executes only the real executable
+            //    (App Execution Aliases filtered out), so it never `cmd /C tool`
+            //    into a protocol handler.
+            match probe_path_default_version_with_location(tool) {
+                (ShellProbe::NotFound(_), _) => scan_cli_version_with_location(tool),
+                (ShellProbe::Failed(error), _) => match scan_cli_version_with_location(tool) {
+                    (ShellProbe::NotFound(_), _) => (ShellProbe::Failed(error), None),
                     found => found,
                 },
                 found => found,
@@ -42,7 +55,7 @@ fn probe_local_version(
         {
             // PATH 第一个命令优先；只有它确实没装(NotFound)才去常见目录兜底扫描。
             match try_get_version(tool) {
-                ShellProbe::NotFound(_) => scan_cli_version(tool),
+                (ShellProbe::NotFound(_), _) => scan_cli_version_with_location(tool),
                 found => found,
             }
         }
@@ -145,33 +158,76 @@ pub(super) async fn get_single_tool_version_impl(
     // 使用全局 HTTP 客户端（已包含代理配置）
     let client = crate::proxy::http_client::get();
 
-    // 1. 本地版本（`where` + `--version` 子进程，阻塞）放进 blocking 线程池，
-    //    避免阻塞其他工具的探测。最新版本需根据实际安装渠道查询。
-    let local_probe = {
+    // 1. 本地版本探测放进 blocking 线程池，并受本地 / WSL 并发上限约束；
+    //    拿到结果后立即释放 permit，再并发拉取远端最新版本，避免本地限流拖慢网络请求。
+    let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
+    let (probe, located_entry) = {
+        let _permit = if wsl_distro.is_some() {
+            wsl_probe_semaphore().acquire().await.ok()
+        } else {
+            local_probe_semaphore().acquire().await.ok()
+        };
         let tool_owned = tool.to_string();
+        let wsl_distro_owned = wsl_distro.clone();
         let wsl_shell = wsl_shell.map(str::to_string);
         let wsl_shell_flag = wsl_shell_flag.map(str::to_string);
-        tokio::task::spawn_blocking(move || {
-            // 判断该工具的运行环境 & WSL distro（如有）
-            let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(&tool_owned);
-            let probe = probe_local_version(
+        let local_probe = tokio::task::spawn_blocking(move || {
+            let (probe, entry) = probe_local_version_with_location(
                 &tool_owned,
-                wsl_distro.as_deref(),
+                wsl_distro_owned.as_deref(),
                 wsl_shell.as_deref(),
                 wsl_shell_flag.as_deref(),
             );
-            (env_type, wsl_distro, probe)
-        })
-    };
-    let (env_type, wsl_distro, probe) = match local_probe.await {
-        Ok(result) => result,
-        Err(e) => {
-            let (env_type, wsl_distro) = tool_env_type_and_wsl_distro(tool);
-            (
-                env_type,
-                wsl_distro,
+            let location = if wsl_distro_owned.is_none() {
+                entry.map(|paths| {
+                    let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        resolve_mise_shim_install(
+                            &tool_owned,
+                            paths.launcher,
+                            paths.real,
+                            &mut None,
+                            deadline,
+                        )
+                    }
+                    #[cfg(target_os = "windows")]
+                    {
+                        let _ = deadline;
+                        let search_paths = build_tool_search_paths(&tool_owned);
+                        // 命令行默认入口是转发壳时直接用它运行的那处，和安装列表一致（#8259）。
+                        let (launcher, real) =
+                            windows_forwarder_target(&tool_owned, &paths.launcher, &search_paths)
+                                .unwrap_or((paths.launcher, paths.real));
+                        // NVM for Windows 2.x 的代理查不到 npm 包信息，按它转发到的那处查（#10710）。
+                        if nvm_windows_proxy_root(&launcher, &real).is_some() {
+                            let env = host_env_snapshot();
+                            if let Some(target) = nvm_windows_proxy_target(
+                                &tool_owned,
+                                &launcher,
+                                &real,
+                                env.nvm_active_version_dir.as_deref(),
+                                &search_paths,
+                            ) {
+                                if let Ok(target_real) = std::fs::canonicalize(&target) {
+                                    return (target, target_real);
+                                }
+                            }
+                        }
+                        (launcher, real)
+                    }
+                })
+            } else {
+                None
+            };
+            (probe, location)
+        });
+        match local_probe.await {
+            Ok(result) => result,
+            Err(e) => (
                 ShellProbe::NotFound(format!("version probe task failed: {e}")),
-            )
+                None,
+            ),
         }
     };
 
@@ -185,42 +241,10 @@ pub(super) async fn get_single_tool_version_impl(
         ShellProbe::Failed(e) => (None, Some(e), false),
     };
 
-    // Match the version check to the installed copy, not just the tool name.
+    // Match the version check to the installed copy, reusing the location already
+    // resolved during the local probe (no duplicate PATH lookup / spawn_blocking).
     let location = if (local_version.is_some() || installed_but_broken) && wsl_distro.is_none() {
-        let tool = tool.to_owned();
-        tokio::task::spawn_blocking(move || {
-            let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
-            #[cfg(not(target_os = "windows"))]
-            if let Some(paths) = resolve_path_default_entry(&tool, deadline).ok().flatten() {
-                return Some(resolve_mise_shim_install(
-                    &tool,
-                    paths.launcher,
-                    paths.real,
-                    &mut None,
-                    deadline,
-                ));
-            }
-            let launcher = locate_default_tool(&tool, deadline).ok()?;
-            let real = std::fs::canonicalize(&launcher).ok()?;
-            // NVM for Windows 2.x 的代理查不到 npm 包信息，按它转发到的那处查（#10710）。
-            #[cfg(target_os = "windows")]
-            if nvm_windows_proxy_root(&launcher, &real).is_some() {
-                if let Some(target) = nvm_windows_proxy_target(
-                    &tool,
-                    &launcher,
-                    &real,
-                    nvm_windows_active_version_dir().as_deref(),
-                    &build_tool_search_paths(&tool),
-                ) {
-                    let real = std::fs::canonicalize(&target).ok()?;
-                    return Some((target, real));
-                }
-            }
-            Some((launcher, real))
-        })
-        .await
-        .ok()
-        .flatten()
+        located_entry
     } else {
         None
     };
@@ -469,6 +493,7 @@ pub(super) async fn latest_version_for_installation(
     #[cfg(not(target_os = "windows"))]
     if is_brew_managed_path(real.to_str()?) {
         let install = homebrew_installation(real)?;
+        let _permit = local_probe_semaphore().acquire().await.ok();
         return tokio::task::spawn_blocking(move || fetch_homebrew_release(install))
             .await
             .ok()
@@ -703,6 +728,7 @@ fn omp_checked_latest_version(stdout: &str, stderr: &str, current: Option<&str>)
 /// Let the selected native CLI resolve its own effective channel, overlays and ABI.
 /// --check performs no installation; timeout/failure/unrecognized output stays unknown.
 async fn fetch_omp_binary_release(launcher: &Path, current: Option<&str>) -> Option<String> {
+    let _permit = local_probe_semaphore().acquire().await.ok();
     let launcher = launcher.to_owned();
     let current = current.map(str::to_owned);
     tokio::task::spawn_blocking(move || {
@@ -711,23 +737,20 @@ async fn fetch_omp_binary_release(launcher: &Path, current: Option<&str>) -> Opt
         let mut command = {
             let mut command = std::process::Command::new(&launcher);
             command.args(["update", "--check"]);
-            if let Some(env) =
-                login_shell_env(CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)))
-            {
-                if let Some(path) = env.path.as_deref() {
-                    command.env(
-                        "PATH",
-                        merge_path_segments(path, &std::env::var("PATH").unwrap_or_default()),
-                    );
-                }
-                apply_login_shell_vars(&mut command, &env.vars);
+            let env = host_env_snapshot();
+            command.env("PATH", &env.merged_path);
+            if let Some(login_env) = env.login_shell.as_ref() {
+                apply_login_shell_vars(&mut command, &login_env.vars);
             }
             isolate_child_process_group(&mut command);
             command
         };
         #[cfg(target_os = "windows")]
-        let mut command =
-            build_windows_tool_command(&launcher, &["update", "--check"], &effective_path_string());
+        let mut command = build_windows_tool_command(
+            &launcher,
+            &["update", "--check"],
+            &host_env_snapshot().effective_path,
+        );
         let directory = omp_update_directory(&launcher)?;
         let path = command
             .get_envs()
@@ -1772,11 +1795,6 @@ pub(super) fn silent_version_probe_detail(status: std::process::ExitStatus) -> S
     }
 }
 
-/// 已定位到的可执行文件启动失败（文件损坏、被安全软件拦截、不是有效程序等）时的诊断。
-pub(super) fn launch_failure_detail(tool_path: &Path, err: &std::io::Error) -> String {
-    format!("failed to launch {}: {err}", tool_path.display())
-}
-
 /// CLI 版本探测结果，跨平台统一各 probe（`try_get_version` /
 /// `try_get_version_wsl` / `scan_cli_version`）的返回，进而在 `ToolVersion` 上给出
 /// 结构化的 `installed_but_broken` 信号——避免前端靠匹配错误文案反推语义。
@@ -1795,64 +1813,34 @@ pub(super) enum ShellProbe {
     Failed(String),
 }
 
-/// 在非 Windows 平台用用户 shell 执行 `{tool} --version` 探测版本。
+/// 在非 Windows 平台用缓存的宿主环境快照纯 Rust 定位默认入口后直接执行
+/// `{launcher} --version`，不再起 `$SHELL -lic "{exe} --version"`。
+/// 返回 `(ShellProbe, Option<ResolvedPathDefault>)`，供调用方直接复用定位结果。
 ///
 /// Windows 不走此路径：`cmd /C {tool}` 可能误触发 App Execution Alias /
-/// 协议处理器（曾导致 Windows 版整体被禁用），那里改由 `scan_cli_version`
+/// 协议处理器（曾导致 Windows 版整体被禁用），那里改由
+/// `probe_path_default_version_with_location` / `scan_cli_version_with_location`
 /// 只执行已定位到的真实可执行文件。
 #[cfg(not(target_os = "windows"))]
-fn try_get_version(tool: &str) -> ShellProbe {
-    use std::process::{Command, Stdio};
-    let exe = super::tool_executable(tool);
-
-    // Summary and per-copy probes must read the same Volta store. A fresh
-    // login shell can otherwise override the cached root used by update plans.
+fn try_get_version(tool: &str) -> (ShellProbe, Option<ResolvedPathDefault>) {
     let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
-    let raw_default = resolve_path_default_raw_entry(tool, deadline)
-        .ok()
-        .flatten();
-    #[cfg(target_os = "linux")]
-    if raw_default
-        .as_ref()
-        .is_some_and(|entry| is_linux_opencode_desktop_gui(tool, &entry.launcher, &entry.real))
-    {
-        return ShellProbe::NotFound(NOT_INSTALLED.to_string());
-    }
-    let volta = raw_default.filter(|entry| verified_volta_manager(&entry.launcher).is_some());
-    let located_volta = volta.is_some();
-    let output = if let Some(entry) = volta {
-        let inherited = std::env::var_os("PATH").unwrap_or_default();
-        let path = cached_login_shell_path().map_or_else(
-            || inherited.clone(),
-            |login| merge_path_segments(&login, &inherited.to_string_lossy()).into(),
-        );
-        run_probe_version_command(
-            &entry.launcher,
-            &prepend_search_dir_to_path(entry.launcher.parent().unwrap(), &path),
-            deadline,
+    let Some(entry) = resolve_path_default_entry(tool, deadline).ok().flatten() else {
+        return (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None);
+    };
+
+    let located_volta = verified_volta_manager(&entry.launcher).is_some();
+    let env = host_env_snapshot();
+    // 只有 Volta shim 需要把所在目录前置到 PATH；其余工具沿用登录 shell 的 PATH 顺序，
+    // 避免入口目录里并存的旧版 Node 覆盖排在前面的新版 Node。
+    let probe_path = if located_volta {
+        entry.launcher.parent().map_or_else(
+            || env.merged_path.clone(),
+            |dir| prepend_search_dir_to_path(dir, &env.merged_path),
         )
     } else {
-        let shell = std::env::var("SHELL")
-            .ok()
-            .filter(|s| is_valid_shell(s))
-            .unwrap_or_else(|| "sh".to_string());
-        let flag = default_flag_for_shell(&shell);
-        let mut cmd = Command::new(shell);
-        cmd.arg(flag)
-            .arg(format!("{exe} --version"))
-            // 与 `resolve_path_default` 相同：交互式 shell（-lic）不能读到继承来的
-            // stdin，也不能因持有控制终端被 SIGTTIN 停住（从终端启动时整个应用卡死）。
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        isolate_child_process_group(&mut cmd);
-        cmd.spawn().map_err(|e| e.to_string()).and_then(|child| {
-            wait_child_output(
-                child,
-                CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
-            )
-        })
+        env.merged_path.clone()
     };
+    let output = run_probe_version_command(&entry.launcher, &probe_path, deadline);
 
     match output {
         Ok(out) => {
@@ -1861,46 +1849,52 @@ fn try_get_version(tool: &str) -> ShellProbe {
             if out.status.success() {
                 let raw = if stdout.is_empty() { &stderr } else { &stdout };
                 if is_foreign_tool_version_output(tool, raw) {
-                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
+                    (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None)
                 } else if raw.is_empty() {
-                    if located_volta {
-                        ShellProbe::FoundButFailed(
-                            "The located Volta shim returned no version".into(),
-                        )
+                    let detail = if located_volta {
+                        "The located Volta shim returned no version".into()
                     } else {
-                        ShellProbe::NotFound(NOT_INSTALLED.to_string())
-                    }
+                        silent_version_probe_detail(out.status)
+                    };
+                    (ShellProbe::FoundButFailed(detail), Some(entry))
                 } else {
-                    parse_tool_version_output(tool, &stdout, &stderr)
+                    let probe = parse_tool_version_output(tool, &stdout, &stderr)
                         .map(ShellProbe::Found)
                         .unwrap_or_else(|| {
                             ShellProbe::FoundButFailed(
                                 "Cannot verify the reported OpenCode version.".into(),
                             )
-                        })
+                        });
+                    (probe, Some(entry))
                 }
             } else {
-                // exit 127 = shell 找不到命令（可放心 fallback 到搜索路径）；其它非零码
-                // = 命令存在但 --version 自身报错退出，须如实上报、不 fallback 掩盖。
+                // 直接执行已定位的二进制后，非零退出意味着命令存在但 `--version` 失败
+                // （包括 exit 127 找不到解释器），须如实上报、不 fallback 掩盖。
                 let err = if stderr.is_empty() { stdout } else { stderr };
-                if located_volta {
-                    ShellProbe::FoundButFailed(if err.is_empty() {
+                if is_foreign_tool_version_output(tool, &err) {
+                    (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None)
+                } else {
+                    let detail = if !err.is_empty() {
+                        version_probe_error(&err)
+                    } else if located_volta {
                         "The located Volta shim could not run".into()
                     } else {
-                        version_probe_error(&err)
-                    })
-                } else if out.status.code() == Some(127)
-                    || err.is_empty()
-                    || is_foreign_tool_version_output(tool, &err)
-                {
-                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
-                } else {
-                    ShellProbe::FoundButFailed(version_probe_error(&err))
+                        silent_version_probe_detail(out.status)
+                    };
+                    (ShellProbe::FoundButFailed(detail), Some(entry))
                 }
             }
         }
-        Err(error) if located_volta => ShellProbe::FoundButFailed(error),
-        Err(_) => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+        Err(error) => (
+            ShellProbe::FoundButFailed(
+                if located_volta || error.starts_with("Command timed out") {
+                    error
+                } else {
+                    format!("failed to launch {}: {error}", entry.launcher.display())
+                },
+            ),
+            Some(entry),
+        ),
     }
 }
 #[cfg(target_os = "windows")]
@@ -2200,6 +2194,61 @@ mod tests {
             super::homebrew_release_version(&openclaw, "formula", "openclaw-cli").as_deref(),
             Some("2026.12.12")
         );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    #[serial_test::serial]
+    fn try_get_version_preserves_path_order_for_non_volta_launcher() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let new_bin = dir.path().join("new-bin");
+        let old_bin = dir.path().join("old-bin");
+        std::fs::create_dir_all(&new_bin).unwrap();
+        std::fs::create_dir_all(&old_bin).unwrap();
+
+        let write_exe = |path: &Path, body: &str| {
+            std::fs::write(path, body).unwrap();
+            let mut perms = std::fs::metadata(path).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(path, perms).unwrap();
+        };
+
+        write_exe(&new_bin.join("node"), "#!/bin/sh\necho 2.3.4\n");
+        write_exe(
+            &old_bin.join("node"),
+            "#!/bin/sh\necho old-node >&2\nexit 1\n",
+        );
+        write_exe(&old_bin.join("claude"), "#!/bin/sh\nexec node --version\n");
+
+        // 保留继承的 PATH 末尾，避免并发运行的其它测试找不到 sh 等系统命令。
+        let joined_path =
+            std::env::join_paths([new_bin.clone(), old_bin.clone()].into_iter().chain(
+                std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+            ))
+            .unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("PATH", joined_path)
+            .set("HOME", dir.path())
+            .set("SHELL", "/bin/sh");
+        invalidate_tool_probe_caches();
+
+        let (probe, located) = try_get_version("claude");
+        invalidate_tool_probe_caches();
+
+        assert_eq!(
+            located.as_ref().map(|entry| entry.launcher.as_path()),
+            Some(old_bin.join("claude").as_path())
+        );
+        match probe {
+            ShellProbe::Found(version) => assert_eq!(version, "2.3.4"),
+            ShellProbe::FoundButFailed(err) => {
+                panic!("expected Found(2.3.4), got FoundButFailed({err})")
+            }
+            ShellProbe::NotFound(err) => panic!("expected Found(2.3.4), got NotFound({err})"),
+            ShellProbe::Failed(err) => panic!("expected Found(2.3.4), got Failed({err})"),
+        }
     }
 
     #[test]

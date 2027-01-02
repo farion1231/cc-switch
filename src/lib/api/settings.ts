@@ -393,6 +393,10 @@ export const settingsApi = {
     );
   },
 
+  async refreshToolProbeEnv(): Promise<void> {
+    await invoke("refresh_tool_probe_env");
+  },
+
   async getToolVersions(
     tools?: string[],
     wslShellByTool?: Record<

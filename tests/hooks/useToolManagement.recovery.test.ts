@@ -8,6 +8,7 @@ import { createTestQueryClient } from "../utils/testQueryClient";
 
 const api = vi.hoisted(() => ({
   getToolVersions: vi.fn(),
+  refreshToolProbeEnv: vi.fn(),
   listToolInstallations: vi.fn(),
   probeToolInstallations: vi.fn(),
   runToolLifecycleAction: vi.fn(),
@@ -87,6 +88,7 @@ describe("tool detection recovery", () => {
     toolCount = TOOL_NAMES.length;
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-16T12:00:00Z"));
+    api.refreshToolProbeEnv.mockReset().mockResolvedValue(undefined);
     api.getToolVersions
       .mockReset()
       .mockImplementation(async (names: string[]) =>
@@ -548,5 +550,50 @@ describe("tool detection recovery", () => {
     await act(async () => initialScan.resolve([installationReport()]));
     expect(view.result.current.installReports?.grok?.installs).toEqual([]);
     expect(api.listToolInstallations).toHaveBeenLastCalledWith(["grok"]);
+  });
+
+  it("refreshes probe env only on manual actions and continues when it rejects", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const view = await mountTools();
+    await advance(2000);
+    // Automatic 2s retry must not force-refresh the login shell env.
+    expect(api.refreshToolProbeEnv).not.toHaveBeenCalled();
+
+    const order: string[] = [];
+    api.refreshToolProbeEnv.mockImplementation(async () => {
+      order.push("refresh");
+    });
+    api.getToolVersions.mockImplementation(async (names: string[]) => {
+      order.push(`versions:${names.join(",")}`);
+      return names.map((name) => version(name));
+    });
+    api.probeToolInstallations.mockImplementation(async (names: string[]) => {
+      order.push(`probe:${names.length}`);
+      return names.map((tool) => installationReport({ tool }));
+    });
+
+    await act(async () => view.result.current.checkForUpdates());
+    expect(api.refreshToolProbeEnv).toHaveBeenCalledTimes(1);
+    expect(order[0]).toBe("refresh");
+    expect(order.some((step) => step.startsWith("versions:"))).toBe(true);
+
+    order.length = 0;
+    await act(async () => view.result.current.handleDiagnoseAll());
+    expect(api.refreshToolProbeEnv).toHaveBeenCalledTimes(2);
+    expect(order[0]).toBe("refresh");
+    expect(order[1]).toBe(`probe:${toolCount}`);
+
+    order.length = 0;
+    api.refreshToolProbeEnv.mockRejectedValueOnce(new Error("boom"));
+    await act(async () => view.result.current.retryToolDetection("grok"));
+    expect(api.refreshToolProbeEnv).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledWith(
+      "[useToolManagement] refreshToolProbeEnv failed",
+      expect.any(Error),
+    );
+    expect(order[0]).toBe("versions:grok");
+    expect(view.result.current.toolVersionByName.get("grok")?.version).toBe(
+      "1.0.0",
+    );
   });
 });

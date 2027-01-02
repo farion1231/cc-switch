@@ -607,16 +607,14 @@ fn is_step_code_binary(path: &Path) -> bool {
         return false;
     }
     let dir = path.parent().unwrap_or(Path::new(""));
+    let env = host_env_snapshot();
     #[cfg(target_os = "windows")]
-    let new_path = format!("{};{}", dir.display(), effective_path_string());
+    let new_path = {
+        let dir = windows_shell_compatible_path(dir);
+        merge_path_segments_win(&[&dir.to_string_lossy(), &env.effective_path])
+    };
     #[cfg(not(target_os = "windows"))]
-    let new_path = prepend_search_dir_to_path(
-        dir,
-        &install_probe_base_path(
-            cached_login_shell_env().and_then(|env| env.path.as_deref()),
-            &effective_path_os().unwrap_or_default(),
-        ),
-    );
+    let new_path = prepend_search_dir_to_path(dir, &env.merged_path);
     let Ok(out) = run_probe_command(
         path,
         "--help",
@@ -692,14 +690,22 @@ impl ToolSearchPaths {
 
 fn tool_search_paths(tool: &str) -> ToolSearchPaths {
     let mut paths = tool_install_search_paths(tool);
+    #[cfg(target_os = "windows")]
+    let env = host_env_snapshot();
+    #[cfg(target_os = "windows")]
+    extend_from_cli_path_env(
+        &mut paths.dirs,
+        Some(std::ffi::OsString::from(&env.effective_path)),
+    );
+    #[cfg(not(target_os = "windows"))]
     extend_from_cli_path_env(&mut paths.dirs, effective_path_os());
     for path in super::manager_bin_paths() {
         push_unique_path(&mut paths.dirs, path);
     }
     // `npm prefix -g` 可能没查到（超时、失败），nvm 2.x 的启用版本从它自己的设置里补上。
     #[cfg(target_os = "windows")]
-    if let Some(dir) = nvm_windows_active_version_dir() {
-        push_unique_path(&mut paths.dirs, dir);
+    if let Some(dir) = env.nvm_active_version_dir.as_ref() {
+        push_unique_path(&mut paths.dirs, dir.clone());
     }
     paths
 }
@@ -1154,7 +1160,7 @@ fn windows_preferred_tool_executable(tool: &str, path: &Path) -> Option<std::pat
 /// `where` 在同一目录里按文件名顺序列出（`hermes.cmd` 排在 `hermes.exe` 前），不按
 /// PATHEXT；命令行实际执行的是 PATHEXT 靠前的那个，所以先换成遮住它的同目录兄弟，
 /// 兄弟不可探测时再退回 `where` 给的这一行（#9931）。
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", test))]
 fn windows_preferred_path_default(
     tool: &str,
     raw: &str,
@@ -1246,12 +1252,20 @@ pub(super) fn build_windows_tool_command(
     cmd
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(all(target_os = "windows", test))]
 fn run_windows_tool_version_command(
     tool_path: &Path,
     new_path: &str,
 ) -> std::io::Result<std::process::Output> {
     build_windows_tool_command(tool_path, &["--version"], new_path).output()
+}
+
+fn format_probe_launch_error(path: &Path, error: String) -> String {
+    if error.starts_with("Command timed out") {
+        error
+    } else {
+        format!("failed to launch {}: {error}", path.display())
+    }
 }
 
 /// Probe the version of the PATH-default entry on Windows. Uses
@@ -1269,14 +1283,25 @@ fn run_windows_tool_version_command(
 /// That is reported as-is without falling back, so an old
 /// install elsewhere cannot mask a broken default.
 #[cfg(target_os = "windows")]
-pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
-    let path_default = match resolve_path_default(tool, None) {
-        Ok(Some(p)) => p,
-        Ok(None) => return ShellProbe::NotFound(NOT_INSTALLED.to_string()),
-        Err(error) => return ShellProbe::Failed(error),
+pub(super) fn probe_path_default_version_with_location(
+    tool: &str,
+) -> (ShellProbe, Option<ResolvedPathDefault>) {
+    let entry = match resolve_path_default_entry(
+        tool,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    ) {
+        Ok(Some(entry)) => entry,
+        Ok(None) => return (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None),
+        Err(error) => return (ShellProbe::Failed(error), None),
     };
-    let current_path = effective_path_string();
-    match run_windows_tool_version_command(&path_default, &current_path) {
+    let current_path = host_env_snapshot().effective_path.clone();
+    let dir = windows_shell_compatible_path(entry.real.parent().unwrap_or(Path::new("")));
+    let probe_path = merge_path_segments_win(&[&dir.to_string_lossy(), &current_path]);
+    match run_probe_version_command(
+        &entry.real,
+        &probe_path,
+        CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+    ) {
         Ok(out) => {
             let stdout = decode_command_output(&out.stdout).trim().to_string();
             let stderr = decode_command_output(&out.stderr).trim().to_string();
@@ -1286,33 +1311,34 @@ pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
                     let detail = silent_version_probe_detail(out.status);
                     log_windows_version_probe_failure(
                         tool,
-                        &path_default,
+                        &entry.real,
                         Some(out.status),
                         &current_path,
                         &detail,
                     );
-                    ShellProbe::FoundButFailed(detail)
+                    (ShellProbe::FoundButFailed(detail), Some(entry))
                 } else if is_foreign_tool_version_output(tool, raw) {
-                    ShellProbe::NotFound(NOT_INSTALLED.to_string())
+                    (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None)
                 } else {
-                    parse_tool_version_output(tool, &stdout, &stderr)
-                        .map(ShellProbe::Found)
-                        .unwrap_or_else(|| {
+                    match parse_tool_version_output(tool, &stdout, &stderr) {
+                        Some(version) => (ShellProbe::Found(version), Some(entry)),
+                        None => {
                             let detail = "Cannot verify the reported OpenCode version.".to_string();
                             log_windows_version_probe_failure(
                                 tool,
-                                &path_default,
+                                &entry.real,
                                 Some(out.status),
                                 &current_path,
                                 &detail,
                             );
-                            ShellProbe::FoundButFailed(detail)
-                        })
+                            (ShellProbe::FoundButFailed(detail), Some(entry))
+                        }
+                    }
                 }
             } else {
                 let err = if stderr.is_empty() { stdout } else { stderr };
                 if is_foreign_tool_version_output(tool, &err) {
-                    return ShellProbe::NotFound(NOT_INSTALLED.to_string());
+                    return (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None);
                 }
                 let detail = if err.is_empty() {
                     silent_version_probe_detail(out.status)
@@ -1321,18 +1347,25 @@ pub(super) fn probe_path_default_version(tool: &str) -> ShellProbe {
                 };
                 log_windows_version_probe_failure(
                     tool,
-                    &path_default,
+                    &entry.real,
                     Some(out.status),
                     &current_path,
                     &detail,
                 );
-                ShellProbe::FoundButFailed(detail)
+                (ShellProbe::FoundButFailed(detail), Some(entry))
             }
         }
-        // 启动不了不一定是装坏了：`where` 会列出 npm 留下的无扩展名 sh shim，同目录
-        // 没有 .cmd 时它可能排在最前，而终端会跳过它、去跑后面那份。交给目录扫描判断：
-        // 别处有能跑的就以它为准，都跑不起来扫描也会报「装了但跑不起来」。
-        Err(error) => ShellProbe::Failed(launch_failure_detail(&path_default, &error)),
+        // 超时说明默认入口已找到但挂死，直接按 FoundButFailed 上报，避免回退到目录扫描
+        // 再对同一挂死程序白等 10s；其它启动失败（如无扩展名 sh shim 排在最前）仍交给
+        // 目录扫描判断。
+        Err(error) if error.starts_with("Command timed out") => {
+            log_windows_version_probe_failure(tool, &entry.real, None, &current_path, &error);
+            (ShellProbe::FoundButFailed(error), Some(entry))
+        }
+        Err(error) => (
+            ShellProbe::Failed(format_probe_launch_error(&entry.real, error)),
+            None,
+        ),
     }
 }
 
@@ -1361,32 +1394,44 @@ fn log_tool_discovery_error(tool: &str, error: &str) {
     );
 }
 
-/// 扫描常见路径查找 CLI（PATH 主命令未命中时的兜底单探）。
-pub(super) fn scan_cli_version(tool: &str) -> ShellProbe {
-    scan_cli_version_in(tool, &tool_search_paths(tool))
+/// 扫描常见路径查找 CLI（PATH 主命令未命中时的兜底单探），同时返回命中的入口位置。
+pub(super) fn scan_cli_version_with_location(
+    tool: &str,
+) -> (ShellProbe, Option<ResolvedPathDefault>) {
+    scan_cli_version_in_with_location(tool, &tool_search_paths(tool))
 }
 
+#[cfg(test)]
 pub(super) fn scan_cli_version_in(tool: &str, search_paths: &ToolSearchPaths) -> ShellProbe {
-    #[cfg(not(target_os = "windows"))]
-    use std::process::Command;
+    scan_cli_version_in_with_location(tool, search_paths).0
+}
 
+pub(super) fn scan_cli_version_in_with_location(
+    tool: &str,
+    search_paths: &ToolSearchPaths,
+) -> (ShellProbe, Option<ResolvedPathDefault>) {
+    let env = host_env_snapshot();
     #[cfg(target_os = "windows")]
-    let current_path = effective_path_string();
+    let current_path = env.effective_path.clone();
     #[cfg(not(target_os = "windows"))]
-    let current_path = effective_path_os().unwrap_or_default();
+    let current_path = env.merged_path.clone();
 
     // 记录"可执行文件存在、但 `--version` 非零退出"时的首个诊断信息。
     // 典型场景：工具已安装但当前环境跑不起来（如 openclaw 要求 Node v22.19+）。
     // 这类信息比笼统的 "not installed" 有用得多，循环结束未探到版本时回传。
-    let mut exec_diagnostic: Option<String> = None;
+    let mut exec_diagnostic: Option<(String, ResolvedPathDefault)> = None;
     // 文件在、却启动失败或没有任何输出时的首个诊断。没有更具体的报错时才用它：
     // 文件在就不算没装（安装位置列表也会列出它）。
-    let mut silent_diagnostic: Option<String> = None;
+    let mut silent_diagnostic: Option<(String, ResolvedPathDefault)> = None;
     let mut discovery_error = None;
+    let deadline = CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT));
 
     for path in &search_paths.dirs {
         #[cfg(target_os = "windows")]
-        let new_path = format!("{};{}", path.display(), current_path);
+        let new_path = {
+            let dir = windows_shell_compatible_path(path);
+            merge_path_segments_win(&[&dir.to_string_lossy(), &current_path])
+        };
 
         #[cfg(not(target_os = "windows"))]
         let new_path = prepend_search_dir_to_path(path, &current_path);
@@ -1407,21 +1452,17 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &ToolSearchPaths) ->
                 continue;
             }
 
-            #[cfg(target_os = "windows")]
-            let output = run_windows_tool_version_command(&tool_path, &new_path);
-
-            #[cfg(not(target_os = "windows"))]
-            let output = {
-                Command::new(&tool_path)
-                    .arg("--version")
-                    .env("PATH", &new_path)
-                    .output()
+            let resolved_entry = || ResolvedPathDefault {
+                launcher: tool_path.clone(),
+                real: std::fs::canonicalize(&tool_path).unwrap_or_else(|_| tool_path.clone()),
             };
 
-            let out = match output {
+            let out = match run_probe_version_command(&tool_path, &new_path, deadline) {
                 Ok(out) => out,
                 Err(e) => {
-                    silent_diagnostic.get_or_insert_with(|| launch_failure_detail(&tool_path, &e));
+                    silent_diagnostic.get_or_insert_with(|| {
+                        (format_probe_launch_error(&tool_path, e), resolved_entry())
+                    });
                     continue;
                 }
             };
@@ -1433,15 +1474,18 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &ToolSearchPaths) ->
                     if is_foreign_tool_version_output(tool, raw) {
                         continue;
                     }
-                    return parse_tool_version_output(tool, &stdout, &stderr)
+                    let probe = parse_tool_version_output(tool, &stdout, &stderr)
                         .map(ShellProbe::Found)
                         .unwrap_or_else(|| {
                             ShellProbe::FoundButFailed(
                                 "Cannot verify the reported OpenCode version.".into(),
                             )
                         });
+                    return (probe, Some(resolved_entry()));
                 }
-                silent_diagnostic.get_or_insert_with(|| silent_version_probe_detail(out.status));
+                silent_diagnostic.get_or_insert_with(|| {
+                    (silent_version_probe_detail(out.status), resolved_entry())
+                });
             } else {
                 let detail = if stderr.is_empty() { stdout } else { stderr };
                 let detail = detail.trim();
@@ -1449,10 +1493,11 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &ToolSearchPaths) ->
                     continue;
                 }
                 if detail.is_empty() {
-                    silent_diagnostic
-                        .get_or_insert_with(|| silent_version_probe_detail(out.status));
+                    silent_diagnostic.get_or_insert_with(|| {
+                        (silent_version_probe_detail(out.status), resolved_entry())
+                    });
                 } else if exec_diagnostic.is_none() {
-                    exec_diagnostic = Some(version_probe_error(detail));
+                    exec_diagnostic = Some((version_probe_error(detail), resolved_entry()));
                 }
             }
         }
@@ -1460,13 +1505,13 @@ pub(super) fn scan_cli_version_in(tool: &str, search_paths: &ToolSearchPaths) ->
 
     // 执行诊断说明文件存在但跑不起来；路径访问失败则仍未知，不能视作未安装。
     match exec_diagnostic.or(silent_diagnostic) {
-        Some(detail) => ShellProbe::FoundButFailed(detail),
+        Some((detail, entry)) => (ShellProbe::FoundButFailed(detail), Some(entry)),
         None => match discovery_error {
             Some(error) => {
                 log_tool_discovery_error(tool, &error);
-                ShellProbe::Failed(error)
+                (ShellProbe::Failed(error), None)
             }
-            None => ShellProbe::NotFound(NOT_INSTALLED.to_string()),
+            None => (ShellProbe::NotFound(NOT_INSTALLED.to_string()), None),
         },
     }
 }
@@ -1576,7 +1621,11 @@ pub(super) fn effective_volta_home() -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        if let Some(value) = cached_login_shell_env().and_then(|env| env.volta_home.as_ref()) {
+        if let Some(value) = host_env_snapshot()
+            .login_shell
+            .as_ref()
+            .and_then(|env| env.volta_home.as_ref())
+        {
             return absolute(value.clone());
         }
         let root = dirs::home_dir()?.join(".volta");
@@ -2203,7 +2252,9 @@ fn manager_directory_env(key: &str) -> Option<PathBuf> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        cached_login_shell_env()?
+        host_env_snapshot()
+            .login_shell
+            .as_ref()?
             .vars
             .iter()
             .find(|(name, _)| name == key)
@@ -2797,6 +2848,9 @@ fn parse_login_shell_env_output(raw: &[u8]) -> Option<LoginShellEnv> {
         match key {
             b"YARN_GLOBAL_FOLDER"
             | b"YARN_PREFIX"
+            | b"BUN_INSTALL"
+            | b"npm_config_prefix"
+            | b"NPM_CONFIG_PREFIX"
             | b"VP_HOME"
             | b"VP_BIN_DIR"
             | b"VP_DATA_DIR"
@@ -2819,7 +2873,15 @@ fn parse_login_shell_env_output(raw: &[u8]) -> Option<LoginShellEnv> {
 /// 显式设置的会话覆盖；调用方再通过 `apply_extra_env` 覆盖应用配置目录等强约束变量。
 #[cfg(not(target_os = "windows"))]
 pub(super) fn apply_login_shell_vars(cmd: &mut std::process::Command, vars: &[(String, String)]) {
+    // npm 对 npm_config_* 大小写不敏感；进程环境已设任意一种写法时，跳过登录 shell 的另一种写法。
+    let has_process_npm_prefix = std::env::var_os("npm_config_prefix").is_some()
+        || std::env::var_os("NPM_CONFIG_PREFIX").is_some();
     for (key, value) in vars {
+        if has_process_npm_prefix
+            && matches!(key.as_str(), "npm_config_prefix" | "NPM_CONFIG_PREFIX")
+        {
+            continue;
+        }
         if std::env::var_os(key).is_none() {
             cmd.env(key, value);
         }
@@ -2873,40 +2935,268 @@ pub(super) fn login_shell_env(deadline: Option<CommandDeadline>) -> Option<Login
     parse_login_shell_env_output(&out.stdout)
 }
 
-/// [`login_shell_env`] 的进程级缓存：GUI 启动后登录 shell 环境不会再变，解析一次、全进程共用。
-/// 限时 10 秒，免得卡住的 shell 配置让每次调用都等；第一次调用会阻塞，异步代码里放进 `spawn_blocking`。
+/// 宿主环境快照的短 TTL：成功捕获后也定期过期，避免应用长期开启时认不出新装的
+/// Node / 包管理器；弹窗查可用性与执行安装前还会走 [`refresh_host_env_snapshot`] 强刷。
 #[cfg(not(target_os = "windows"))]
-pub(super) fn cached_login_shell_env() -> Option<&'static LoginShellEnv> {
-    static LOGIN_SHELL_ENV: std::sync::LazyLock<Option<LoginShellEnv>> =
-        std::sync::LazyLock::new(|| {
-            login_shell_env(CommandDeadline::from_timeout(Some(
+const HOST_ENV_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Unix 首次捕获若登录 shell 超时或偶发失败（`login_shell: None`），仅做短 TTL 负缓存，
+/// 避免单次抖动永久毒化当前进程里的所有工具探测。
+#[cfg(not(target_os = "windows"))]
+const HOST_ENV_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+/// Windows 只是读注册表，用短 TTL 合并页面打开时的并发探测即可，不长期缓存。
+#[cfg(target_os = "windows")]
+const HOST_ENV_WINDOWS_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 进程级可刷新的宿主环境快照：把登录 shell 环境（Unix）和注册表 PATH / PATHEXT /
+/// NVM 启用目录（Windows）收敛成一份全进程共享的单飞快照。短 TTL 内复用同一份捕获，
+/// 避免并发探测重复起登录 shell 或读注册表；安装弹窗/执行安装前调用
+/// [`refresh_host_env_snapshot`]，工具变更完成或手动强刷时调用 [`invalidate_host_env_snapshot`]。
+pub(super) struct HostEnvSnapshot {
+    pub(super) generation: u64,
+    #[cfg(not(target_os = "windows"))]
+    pub(super) login_shell: Option<LoginShellEnv>,
+    #[cfg(not(target_os = "windows"))]
+    pub(super) merged_path: std::ffi::OsString,
+    #[cfg(not(target_os = "windows"))]
+    inherited_path: std::ffi::OsString,
+    #[cfg(not(target_os = "windows"))]
+    inherited_shell: Option<std::ffi::OsString>,
+    #[cfg(target_os = "windows")]
+    pub(super) effective_path: String,
+    #[cfg(target_os = "windows")]
+    pub(super) pathext: Option<String>,
+    #[cfg(target_os = "windows")]
+    pub(super) nvm_active_version_dir: Option<PathBuf>,
+    #[cfg(target_os = "windows")]
+    inherited_path: std::ffi::OsString,
+    captured_at: std::time::Instant,
+}
+
+impl HostEnvSnapshot {
+    fn is_usable(&self) -> bool {
+        #[cfg(not(target_os = "windows"))]
+        {
+            let ttl = if self.login_shell.is_some() {
+                HOST_ENV_TTL
+            } else {
+                HOST_ENV_NEGATIVE_TTL
+            };
+            self.captured_at.elapsed() < ttl
+                && self.inherited_path == std::env::var_os("PATH").unwrap_or_default()
+                && self.inherited_shell == std::env::var_os("SHELL")
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.captured_at.elapsed() < HOST_ENV_WINDOWS_TTL
+                && self.inherited_path == std::env::var_os("PATH").unwrap_or_default()
+                && self.pathext == std::env::var("PATHEXT").ok()
+        }
+    }
+
+    fn capture(generation: u64) -> Self {
+        #[cfg(not(target_os = "windows"))]
+        {
+            let login_shell = login_shell_env(CommandDeadline::from_timeout(Some(
                 std::time::Duration::from_secs(10),
-            )))
-        });
-    LOGIN_SHELL_ENV.as_ref()
+            )));
+            let inherited = std::env::var_os("PATH").unwrap_or_default();
+            let merged_path = merge_path_segments_os(
+                login_shell.as_ref().and_then(|env| env.path.as_deref()),
+                &inherited,
+            );
+            Self {
+                generation,
+                login_shell,
+                merged_path,
+                inherited_path: inherited,
+                inherited_shell: std::env::var_os("SHELL"),
+                captured_at: std::time::Instant::now(),
+            }
+        }
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                generation,
+                effective_path: effective_path_string(),
+                pathext: std::env::var("PATHEXT").ok(),
+                nvm_active_version_dir: nvm_windows_active_version_dir(),
+                inherited_path: std::env::var_os("PATH").unwrap_or_default(),
+                captured_at: std::time::Instant::now(),
+            }
+        }
+    }
+}
+
+struct HostEnvCacheState {
+    generation: u64,
+    snapshot: Option<Arc<HostEnvSnapshot>>,
+}
+
+static HOST_ENV_CACHE: std::sync::RwLock<HostEnvCacheState> =
+    std::sync::RwLock::new(HostEnvCacheState {
+        generation: 0,
+        snapshot: None,
+    });
+static HOST_ENV_INIT_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn host_env_snapshot_inner(force: bool) -> Arc<HostEnvSnapshot> {
+    if !force {
+        if let Some(snapshot) = HOST_ENV_CACHE
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .snapshot
+            .clone()
+            .filter(|snapshot| snapshot.is_usable())
+        {
+            return snapshot;
+        }
+    }
+    let _init = HOST_ENV_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let observed_gen = {
+        let mut state = HOST_ENV_CACHE.write().unwrap_or_else(|e| e.into_inner());
+        if !force {
+            if let Some(snapshot) = state
+                .snapshot
+                .clone()
+                .filter(|snapshot| snapshot.is_usable())
+            {
+                return snapshot;
+            }
+        }
+        if force || state.snapshot.is_some() {
+            state.generation = state.generation.wrapping_add(1);
+            state.snapshot = None;
+        }
+        state.generation
+    };
+    let snapshot = Arc::new(HostEnvSnapshot::capture(observed_gen));
+    {
+        let mut state = HOST_ENV_CACHE.write().unwrap_or_else(|e| e.into_inner());
+        if state.generation == observed_gen {
+            state.snapshot = Some(Arc::clone(&snapshot));
+        }
+    }
+    snapshot
+}
+
+/// 获取当前宿主环境快照（单飞懒加载，跨并发调用共享同一次捕获）。
+/// 首次调用、过期后或失效后的第一次调用可能阻塞（Unix 需跑 1 次登录 shell，限时 10s），
+/// 异步代码里放进 `spawn_blocking`。
+pub(super) fn host_env_snapshot() -> Arc<HostEnvSnapshot> {
+    host_env_snapshot_inner(false)
+}
+
+/// 强制重新捕获宿主环境快照并推进代数（用于打开安装弹窗、执行安装前等必须看到
+/// 最新 PATH 的时机），同时避免并发请求重复起登录 shell。
+pub(super) fn refresh_host_env_snapshot() -> Arc<HostEnvSnapshot> {
+    host_env_snapshot_inner(true)
+}
+
+/// 返回当前 [`HOST_ENV_CACHE`] 的代数，供探测缓存将条目绑定到所属宿主环境快照。
+pub(super) fn host_env_generation() -> u64 {
+    HOST_ENV_CACHE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .generation
+}
+
+/// 使当前 [`HostEnvSnapshot`] 失效，下次探测会重新捕获登录 shell / 注册表环境。
+pub(super) fn invalidate_host_env_snapshot() {
+    let mut state = HOST_ENV_CACHE.write().unwrap_or_else(|e| e.into_inner());
+    state.generation = state.generation.wrapping_add(1);
+    state.snapshot = None;
+}
+
+/// 使宿主环境快照以及所有依赖它的进程内探测缓存（版本探测、`step --help`、`mise which`）失效。
+pub(super) fn invalidate_tool_probe_caches() {
+    invalidate_host_env_snapshot();
+    clear_tool_probe_caches();
+}
+
+/// 本地 CLI 子进程探测并发上限：与网络拉取最新版本号解耦，避免十几个 Node/Python CLI
+/// 同时冷启动把 CPU 打满，同时保留按工具渐进渲染的体验。
+pub(super) fn local_probe_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+        let permits = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .clamp(2, 4);
+        tokio::sync::Semaphore::new(permits)
+    });
+    &SEM
+}
+
+/// Windows 下 `wsl.exe` 探测独立限流（1~2），避免并发拉起多个分发版进程拖慢宿主。
+pub(super) fn wsl_probe_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::LazyLock<tokio::sync::Semaphore> = std::sync::LazyLock::new(|| {
+        let permits = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .clamp(1, 2);
+        tokio::sync::Semaphore::new(permits)
+    });
+    &SEM
+}
+
+/// 合并登录 shell `PATH`（在前）与继承 `PATH`（在后），按原始字节去重并丢弃空段，
+/// 避免非 UTF-8 PATH 段在合并途中被有损转换破坏。
+#[cfg(not(target_os = "windows"))]
+pub(super) fn merge_path_segments_os(
+    primary: Option<&str>,
+    inherited: &std::ffi::OsStr,
+) -> std::ffi::OsString {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+
+    let mut seen: std::collections::HashSet<&[u8]> = std::collections::HashSet::new();
+    let mut out: Vec<u8> = Vec::new();
+    let primary_bytes = primary.unwrap_or("").as_bytes();
+    for segment in primary_bytes
+        .split(|&b| b == b':')
+        .chain(inherited.as_bytes().split(|&b| b == b':'))
+    {
+        if segment.is_empty() || !seen.insert(segment) {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(b':');
+        }
+        out.extend_from_slice(segment);
+    }
+    std::ffi::OsString::from_vec(out)
 }
 
 /// [`login_shell_env`] 的 PATH 视图（MCP 连通性检测、Codex 模型目录探测复用）。
 #[cfg(not(target_os = "windows"))]
 pub(crate) fn cached_login_shell_path() -> Option<String> {
-    cached_login_shell_env().and_then(|env| env.path.clone())
+    host_env_snapshot()
+        .login_shell
+        .as_ref()
+        .and_then(|env| env.path.clone())
 }
 
+/// 在给定 Unix `PATH` 里用纯 Rust 顺序查找第一个绝对目录下的可执行普通文件。
+/// 空段与相对段直接忽略（POSIX 下空段代表 cwd，GUI 进程绝不能从 cwd 捞可执行文件）。
 #[cfg(not(target_os = "windows"))]
-const COMMAND_V_MARKER: &str = "__CC_SWITCH_COMMAND_V__";
+pub(super) fn find_launchable_in_path(
+    executable: &str,
+    path: &std::ffi::OsStr,
+) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
 
-/// 从 `echo __CC_SWITCH_COMMAND_V__; command -v <tool>` 的输出里取标记之后的绝对路径行。
-/// 交互式登录 shell（`-lic`）启动时 `.zshrc` 可能把任意带 `/` 的路径打印到 stdout，
-/// 甚至在 `<tool>` 是别名（`alias pi=...`）时也会残留前序路径；只看最后一个标记之后
-/// 的输出才能避免被启动噪音截胡（#9960）。
-#[cfg(not(target_os = "windows"))]
-fn command_v_abs_path_line(raw: &str) -> Option<&str> {
-    let lines: Vec<&str> = raw.lines().map(str::trim).collect();
-    let tail = match lines.iter().rposition(|&line| line == COMMAND_V_MARKER) {
-        Some(index) => &lines[index + 1..],
-        None => &lines[..],
-    };
-    tail.iter().copied().find(|line| line.starts_with('/'))
+    for segment in path.as_bytes().split(|&b| b == b':') {
+        if segment.is_empty() {
+            continue;
+        }
+        let dir = std::path::PathBuf::from(std::ffi::OsString::from_vec(segment.to_vec()));
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join(executable);
+        if is_launchable_file(&candidate) {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// PATH 命中的默认入口：同时保留原始入口路径（执行时维持软链/multicall shim 的
@@ -2920,37 +3210,13 @@ pub(super) struct ResolvedPathDefault {
 #[cfg(not(target_os = "windows"))]
 pub(super) fn resolve_path_default_raw_entry(
     tool: &str,
-    deadline: Option<CommandDeadline>,
+    _deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
     let tool = super::tool_executable(tool);
-    use std::process::{Command, Stdio};
-
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|s| is_valid_shell(s))
-        .unwrap_or_else(|| "sh".to_string());
-    let flag = default_flag_for_shell(&shell);
-    let mut cmd = Command::new(shell);
-    cmd.arg(flag)
-        .arg(format!("echo {COMMAND_V_MARKER}; command -v {tool}"))
-        // 改 spawn 后 stdin 不再像 output() 那样默认置 null，须显式关闭：
-        // 继承来的 stdin 可能是终端/管道，交互式 rc 里的读操作会永久阻塞。
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    isolate_child_process_group(&mut cmd);
-    let child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to locate {tool}: {e}"))?;
-    let out = wait_child_output(child, deadline)?;
-    if !out.status.success() {
-        return Ok(None);
-    }
-    let raw = decode_command_output(&out.stdout);
-    let Some(first) = command_v_abs_path_line(&raw) else {
+    let env = host_env_snapshot();
+    let Some(launcher) = find_launchable_in_path(tool, &env.merged_path) else {
         return Ok(None);
     };
-    let launcher = std::path::PathBuf::from(first);
     let Some(real) = std::fs::canonicalize(&launcher).ok() else {
         return Ok(None);
     };
@@ -2963,7 +3229,7 @@ pub(super) fn resolve_path_default_raw_entry(
     Ok(Some(ResolvedPathDefault { launcher, real }))
 }
 
-/// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
+/// 用缓存的宿主环境快照纯 Rust 解析 PATH 默认命中的可执行文件路径，
 /// 同时返回原始入口与 canonicalize 后的真身。
 #[cfg(not(target_os = "windows"))]
 pub(super) fn resolve_path_default_entry(
@@ -2980,7 +3246,7 @@ pub(super) fn resolve_path_default_entry(
     Ok(entry)
 }
 
-/// 用与 `try_get_version` 相同的登录 shell 解析 PATH 默认命中的可执行文件路径，
+/// 用缓存的宿主环境快照纯 Rust 解析 PATH 默认命中的可执行文件路径，
 /// canonicalize 后作为"命令行默认 / 升级目标"的锚点（与升级会作用的那处对齐）。
 #[cfg(not(target_os = "windows"))]
 pub(super) fn resolve_path_default(
@@ -2991,67 +3257,104 @@ pub(super) fn resolve_path_default(
 }
 
 #[cfg(target_os = "windows")]
-fn windows_path_lookup_command(
-    tool: &str,
-    effective_path: &std::ffi::OsStr,
-) -> std::process::Command {
-    use std::os::windows::process::CommandExt;
-    use std::process::{Command, Stdio};
+fn windows_pathext_list(pathext: Option<&str>) -> Vec<String> {
+    let raw = pathext
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(".com;.exe;.bat;.cmd");
+    let mut exts: Vec<String> = Vec::new();
+    for entry in raw.split(';') {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        let normalized = if lower.starts_with('.') {
+            lower
+        } else {
+            format!(".{lower}")
+        };
+        if !exts.contains(&normalized) {
+            exts.push(normalized);
+        }
+    }
+    if exts.is_empty() {
+        vec![
+            ".com".to_string(),
+            ".exe".to_string(),
+            ".bat".to_string(),
+            ".cmd".to_string(),
+        ]
+    } else {
+        exts
+    }
+}
 
-    // Use the system copy explicitly so a project-local `where.exe` cannot
-    // hijack the passive lookup before the PATH-only pattern is evaluated.
-    let where_exe = PathBuf::from(
-        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows")),
-    )
-    .join("System32")
-    .join("where.exe");
-    let mut command = Command::new(where_exe);
-    command
-        // `$PATH:pattern` is where.exe's documented environment-variable
-        // search form. Unlike a bare pattern, it does not search the current
-        // directory before PATH.
-        .arg(format!("$PATH:{tool}"))
-        .env("PATH", effective_path)
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    command
+/// 纯 Rust 按 `effective_path` × `PATHEXT` 顺序扫描 Windows PATH 默认入口。
+/// 忽略空段与相对目录（绝不搜当前工作目录，保持 #6061 安全语义），跳过 App Execution
+/// Alias、Desktop GUI 与不可访问的共享 PATH 目录（按 #10466 约定，只有工具专属目录
+/// 读不了才视为「不确定」，由后续目录扫描负责报告），不再为每次探测起 `where.exe`。
+#[cfg(target_os = "windows")]
+pub(super) fn windows_find_path_default_checked_in(
+    tool: &str,
+    effective_path: &str,
+    pathext: Option<&str>,
+) -> Result<Option<std::path::PathBuf>, String> {
+    let exts = windows_pathext_list(pathext);
+    for dir in std::env::split_paths(effective_path) {
+        if !dir.is_absolute() || is_windows_app_execution_alias_dir(&dir) {
+            continue;
+        }
+        let mut dir_unreadable = false;
+        for ext in &exts {
+            let candidate = dir.join(format!("{tool}{ext}"));
+            match tool_path_is_file(&candidate) {
+                Ok(true) => {
+                    if let Some(preferred) = windows_preferred_tool_executable(tool, &candidate) {
+                        return Ok(Some(preferred));
+                    }
+                }
+                Ok(false) => {}
+                Err(_) => {
+                    dir_unreadable = true;
+                    break;
+                }
+            }
+        }
+        if dir_unreadable {
+            continue;
+        }
+        let exact = dir.join(tool);
+        if matches!(tool_path_is_file(&exact), Ok(true)) {
+            if let Some(preferred) = windows_preferred_tool_executable(tool, &exact) {
+                return Ok(Some(preferred));
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn windows_find_path_default_in(
+    tool: &str,
+    effective_path: &str,
+    pathext: Option<&str>,
+) -> Option<std::path::PathBuf> {
+    windows_find_path_default_checked_in(tool, effective_path, pathext)
+        .ok()
+        .flatten()
 }
 
 #[cfg(target_os = "windows")]
 pub(super) fn resolve_path_default_entry(
     tool: &str,
-    deadline: Option<CommandDeadline>,
+    _deadline: Option<CommandDeadline>,
 ) -> Result<Option<ResolvedPathDefault>, String> {
     let tool = super::tool_executable(tool);
-    // Restrict `where` to the merged effective PATH. A bare `where {tool}` also
-    // searches the current directory first, which would let a project-local
-    // `codex.cmd` be executed by a passive version check. The `$PATH:pattern`
-    // form searches only the supplied environment variable while still seeing
-    // registry PATH entries lost by an in-app-update relaunch (#6061).
-    let current_path = effective_path_os().unwrap_or_default();
-    let child = windows_path_lookup_command(tool, &current_path)
-        .spawn()
-        .map_err(|e| format!("Failed to locate {tool}: {e}"))?;
-    let out = wait_child_output(child, deadline)?;
-    if !out.status.success() {
-        // where.exe uses exit 1 for no match; other failures are not absence.
-        return if out.status.code() == Some(1) {
-            Ok(None)
-        } else {
-            Err(format!(
-                "Failed to locate {tool}: where.exe exited with {}: {}",
-                out.status,
-                decode_command_output(&out.stderr).trim()
-            ))
-        };
-    }
-    let raw = decode_command_output(&out.stdout);
-    // `where` lists every match on PATH in order. Skip entries that cannot be
-    // safely probed (App Execution Aliases and Desktop GUI executables) and keep
-    // looking so a later real CLI can still be the PATH default.
-    let pathext = std::env::var("PATHEXT").ok();
-    let Some(preferred) = windows_preferred_path_default(tool, &raw, pathext.as_deref()) else {
+    let env = host_env_snapshot();
+    let Some(preferred) =
+        windows_find_path_default_checked_in(tool, &env.effective_path, env.pathext.as_deref())?
+    else {
         return Ok(None);
     };
     let real = match std::fs::canonicalize(&preferred) {
@@ -3091,7 +3394,7 @@ pub(super) const INSTALL_PROBE_TIMEOUT: std::time::Duration = std::time::Duratio
 /// 启动器只要所在目录里没有 node 就 exit 127，健康的安装被标成「无法运行」（#9810）；运行时
 /// 命令（#8653）、Codex 模型目录探测（#9764）早已这样补。解析不到登录 shell 时沿用继承的 PATH。
 /// 拼接用 `OsString`，继承 PATH 里的非 UTF-8 段原样保留。
-#[cfg(not(target_os = "windows"))]
+#[cfg(all(test, not(target_os = "windows")))]
 fn install_probe_base_path(
     login_path: Option<&str>,
     inherited: &std::ffi::OsStr,
@@ -3107,6 +3410,256 @@ fn install_probe_base_path(
     path
 }
 
+const TOOL_PROBE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+const TOOL_PROBE_CACHE_MAX_ENTRIES: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ToolProbeKey {
+    env_gen: u64,
+    real_path: PathBuf,
+    launcher_name: Option<std::ffi::OsString>,
+    mtime_nanos: Option<u128>,
+    len: u64,
+    arg: &'static str,
+    new_path: std::ffi::OsString,
+}
+
+#[derive(Clone)]
+struct ToolProbeEntry {
+    checked_at: std::time::Instant,
+    output: std::process::Output,
+}
+
+type ToolProbeFlightSlot = Arc<(
+    std::sync::Mutex<Option<Result<std::process::Output, String>>>,
+    std::sync::Condvar,
+)>;
+
+struct ToolProbeCacheState {
+    entries: std::collections::HashMap<ToolProbeKey, ToolProbeEntry>,
+    in_flight: std::collections::HashMap<ToolProbeKey, ToolProbeFlightSlot>,
+}
+
+static TOOL_PROBE_CACHE: std::sync::LazyLock<std::sync::Mutex<ToolProbeCacheState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(ToolProbeCacheState {
+            entries: std::collections::HashMap::new(),
+            in_flight: std::collections::HashMap::new(),
+        })
+    });
+
+#[cfg(not(target_os = "windows"))]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct MiseShimCacheKey {
+    env_gen: u64,
+    tool: String,
+    real_path: PathBuf,
+    mtime_nanos: Option<u128>,
+    len: u64,
+}
+
+#[cfg(not(target_os = "windows"))]
+struct MiseShimCacheEntry {
+    checked_at: std::time::Instant,
+    target: Option<PathBuf>,
+}
+
+#[cfg(not(target_os = "windows"))]
+type MiseShimFlightSlot = Arc<(
+    std::sync::Mutex<Option<Option<PathBuf>>>,
+    std::sync::Condvar,
+)>;
+
+#[cfg(not(target_os = "windows"))]
+struct MiseShimCacheState {
+    entries: std::collections::HashMap<MiseShimCacheKey, MiseShimCacheEntry>,
+    in_flight: std::collections::HashMap<MiseShimCacheKey, MiseShimFlightSlot>,
+}
+
+#[cfg(not(target_os = "windows"))]
+static MISE_SHIM_CACHE: std::sync::LazyLock<std::sync::Mutex<MiseShimCacheState>> =
+    std::sync::LazyLock::new(|| {
+        std::sync::Mutex::new(MiseShimCacheState {
+            entries: std::collections::HashMap::new(),
+            in_flight: std::collections::HashMap::new(),
+        })
+    });
+
+fn clear_tool_probe_caches() {
+    let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.entries.clear();
+    drop(cache);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut mise = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        mise.entries.clear();
+    }
+}
+
+fn file_mtime_nanos_and_len(path: &Path) -> Option<(Option<u128>, u64)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let mtime_nanos = metadata
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
+    Some((mtime_nanos, metadata.len()))
+}
+
+fn tool_probe_key(
+    env_gen: u64,
+    tool_path: &Path,
+    arg: &'static str,
+    new_path: &std::ffi::OsStr,
+) -> Option<ToolProbeKey> {
+    let real_path = std::fs::canonicalize(tool_path).ok()?;
+    let (mtime_nanos, len) = file_mtime_nanos_and_len(&real_path)?;
+    Some(ToolProbeKey {
+        env_gen,
+        real_path,
+        launcher_name: tool_path.file_name().map(std::ffi::OsStr::to_os_string),
+        mtime_nanos,
+        len,
+        arg,
+        new_path: new_path.to_os_string(),
+    })
+}
+
+struct ToolProbeFlightGuard {
+    key: ToolProbeKey,
+    slot: ToolProbeFlightSlot,
+    completed: bool,
+}
+
+impl ToolProbeFlightGuard {
+    fn finish(mut self, result: &Result<std::process::Output, String>) {
+        self.completed = true;
+        {
+            let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+            // 仅缓存零退出码成功结果；非零退出可能是冷启动争抢或瞬态失败，不写入缓存以免架空前端 2 秒补查。
+            if let Some(output) = result.as_ref().ok().filter(|out| out.status.success()) {
+                if host_env_generation() == self.key.env_gen {
+                    if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                        cache
+                            .entries
+                            .retain(|_, entry| entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL);
+                    }
+                    if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                        cache.entries.clear();
+                    }
+                    cache.entries.insert(
+                        self.key.clone(),
+                        ToolProbeEntry {
+                            checked_at: std::time::Instant::now(),
+                            output: output.clone(),
+                        },
+                    );
+                }
+            }
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *slot_result = Some(result.clone());
+        cvar.notify_all();
+    }
+}
+
+impl Drop for ToolProbeFlightGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        {
+            let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if slot_result.is_none() {
+            *slot_result = Some(Err("probe task panicked".to_string()));
+        }
+        cvar.notify_all();
+    }
+}
+
+fn run_probe_command_cached(
+    env_gen: u64,
+    tool_path: &Path,
+    arg: &'static str,
+    new_path: &std::ffi::OsStr,
+    deadline: Option<CommandDeadline>,
+    run: impl FnOnce() -> Result<std::process::Output, String>,
+) -> Result<std::process::Output, String> {
+    let Some(key) = tool_probe_key(env_gen, tool_path, arg, new_path) else {
+        return run();
+    };
+    enum Lookup {
+        Hit(std::process::Output),
+        Wait(ToolProbeFlightSlot),
+        Lead(ToolProbeFlightGuard),
+    }
+    let lookup = {
+        let mut cache = TOOL_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.entries.get(&key) {
+            if entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL {
+                Lookup::Hit(entry.output.clone())
+            } else {
+                cache.entries.remove(&key);
+                let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+                cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+                Lookup::Lead(ToolProbeFlightGuard {
+                    key,
+                    slot,
+                    completed: false,
+                })
+            }
+        } else if let Some(slot) = cache.in_flight.get(&key) {
+            Lookup::Wait(Arc::clone(slot))
+        } else {
+            let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+            cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+            Lookup::Lead(ToolProbeFlightGuard {
+                key,
+                slot,
+                completed: false,
+            })
+        }
+    };
+    match lookup {
+        Lookup::Hit(output) => Ok(output),
+        Lookup::Wait(slot) => {
+            let (lock, cvar) = &*slot;
+            let mut result = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while result.is_none() {
+                match deadline {
+                    Some(d) => {
+                        let remaining = d.remaining()?;
+                        let (guard, timeout) = cvar
+                            .wait_timeout(result, remaining)
+                            .unwrap_or_else(|e| e.into_inner());
+                        result = guard;
+                        if result.is_none() && timeout.timed_out() {
+                            return Err(d.timeout_error());
+                        }
+                    }
+                    None => {
+                        result = cvar.wait(result).unwrap_or_else(|e| e.into_inner());
+                    }
+                }
+            }
+            result
+                .clone()
+                .unwrap_or_else(|| Err("probe task ended without result".to_string()))
+        }
+        Lookup::Lead(guard) => {
+            let result = run();
+            guard.finish(&result);
+            result
+        }
+    }
+}
+
 pub(super) fn run_probe_version_command(
     tool_path: &Path,
     #[cfg(windows)] new_path: &str,
@@ -3116,56 +3669,71 @@ pub(super) fn run_probe_version_command(
     run_probe_command(tool_path, "--version", new_path, deadline)
 }
 
-/// 带超时的 CLI 探测（非 Windows）。与 `scan_cli_version` 的裸 `output()`
-/// 不同：stdin 显式置 null、经 `isolate_child_process_group` 进独立会话，超时可整组击杀。
+/// 带超时的 CLI 探测（非 Windows），自动走进程内 TTL + 单飞缓存。
+/// 与 `scan_cli_version` 的裸 `output()` 不同：stdin 显式置 null、经
+/// `isolate_child_process_group` 进独立会话，超时可整组击杀。
 /// `new_path` 取 `&OsStr` 而非 `&str`：与 `prepend_search_dir_to_path` 同一约定，
 /// 非 UTF-8 的 PATH 段不能在传递途中被有损转换丢弃。
 #[cfg(not(target_os = "windows"))]
 fn run_probe_command(
     tool_path: &Path,
-    arg: &str,
+    arg: &'static str,
     new_path: &std::ffi::OsStr,
     deadline: Option<CommandDeadline>,
 ) -> Result<std::process::Output, String> {
-    use std::process::{Command, Stdio};
+    // 使用 snapshot 自带的 generation，避免与并发失效之间的 TOCTOU 竞态。
+    let env = host_env_snapshot();
+    run_probe_command_cached(env.generation, tool_path, arg, new_path, deadline, || {
+        use std::process::{Command, Stdio};
 
-    let mut cmd = Command::new(tool_path);
-    cmd.arg(arg)
-        .env("PATH", new_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some(env) = cached_login_shell_env() {
-        apply_login_shell_vars(&mut cmd, &env.vars);
-    }
-    if verified_volta_manager(tool_path).is_some() {
-        let root = effective_volta_home().ok_or("Cannot verify the configured Volta home")?;
-        cmd.env("VOLTA_HOME", root);
-    }
-    isolate_child_process_group(&mut cmd);
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    wait_child_output(child, deadline)
+        let mut cmd = Command::new(tool_path);
+        cmd.arg(arg)
+            .env("PATH", new_path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Some(login_env) = env.login_shell.as_ref() {
+            apply_login_shell_vars(&mut cmd, &login_env.vars);
+        }
+        if verified_volta_manager(tool_path).is_some() {
+            let root = effective_volta_home().ok_or("Cannot verify the configured Volta home")?;
+            cmd.env("VOLTA_HOME", root);
+        }
+        isolate_child_process_group(&mut cmd);
+        let child = cmd.spawn().map_err(|e| e.to_string())?;
+        wait_child_output(child, deadline)
+    })
 }
 
-/// 带超时的 CLI 探测（Windows）。命令构造与 `run_windows_tool_version_command`
-/// 完全一致（.cmd/.bat 经 `cmd /C call`、其余直连），但改 spawn + `wait_child_output`：
-/// 挂死的 .cmd shim / CLI 到点由 `terminate_child_tree`（taskkill /T /F）整树击杀，
-/// 预检不再被单个候选卡死。scan 路径保持原 helper 不受影响。
+/// 带超时的 CLI 探测（Windows），自动走进程内 TTL + 单飞缓存。命令构造与
+/// `run_windows_tool_version_command` 完全一致（.cmd/.bat 经 `cmd /C call`、其余直连），
+/// 但改 spawn + `wait_child_output`：挂死的 .cmd shim / CLI 到点由
+/// `terminate_child_tree`（taskkill /T /F）整树击杀，预检不再被单个候选卡死。
 #[cfg(target_os = "windows")]
 fn run_probe_command(
     tool_path: &Path,
-    arg: &str,
+    arg: &'static str,
     new_path: &str,
     deadline: Option<CommandDeadline>,
 ) -> Result<std::process::Output, String> {
-    use std::process::Stdio;
+    let env = host_env_snapshot();
+    run_probe_command_cached(
+        env.generation,
+        tool_path,
+        arg,
+        std::ffi::OsStr::new(new_path),
+        deadline,
+        || {
+            use std::process::Stdio;
 
-    let mut cmd = build_windows_tool_command(tool_path, &[arg], new_path);
-    cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    wait_child_output(child, deadline)
+            let mut cmd = build_windows_tool_command(tool_path, &[arg], new_path);
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = cmd.spawn().map_err(|e| e.to_string())?;
+            wait_child_output(child, deadline)
+        },
+    )
 }
 
 /// 工具的一处安装位置：只定位，不跑 `--version`。
@@ -3230,9 +3798,10 @@ fn locate_tool_installations_in(
     let mut seen: std::collections::HashSet<std::path::PathBuf> = std::collections::HashSet::new();
     let mut installs: Vec<LocatedInstall> = Vec::new();
     #[cfg(target_os = "windows")]
-    let pathext = std::env::var("PATHEXT").ok();
-    #[cfg(target_os = "windows")]
-    let nvm_active = nvm_windows_active_version_dir();
+    let (pathext, nvm_active) = {
+        let env = host_env_snapshot();
+        (env.pathext.clone(), env.nvm_active_version_dir.clone())
+    };
 
     for dir in &search_paths {
         for tool_path in tool_executable_candidates(tool, dir) {
@@ -3475,7 +4044,7 @@ fn windows_forwarder_command(launcher: &Path) -> Option<std::path::PathBuf> {
 /// 搜索目录里同一工具的另一处入口，路径按搜索目录的写法返回；不是就返回 None，壳照旧单独
 /// 列出；目标还是转发壳时也不认。只按路径文本比对，不去访问脚本里写的路径（可能是连不上的网络共享）。
 #[cfg(any(target_os = "windows", test))]
-fn windows_forwarder_target(
+pub(super) fn windows_forwarder_target(
     tool: &str,
     launcher: &Path,
     search_paths: &[std::path::PathBuf],
@@ -3534,13 +4103,11 @@ fn probe_tool_installations(tool: &str, located: Vec<LocatedInstall>) -> Vec<Too
     if located.is_empty() {
         return Vec::new();
     }
+    let env = host_env_snapshot();
     #[cfg(target_os = "windows")]
-    let current_path = effective_path_string();
+    let current_path = env.effective_path.clone();
     #[cfg(not(target_os = "windows"))]
-    let current_path = install_probe_base_path(
-        cached_login_shell_env().and_then(|env| env.path.as_deref()),
-        &effective_path_os().unwrap_or_default(),
-    );
+    let current_path = env.merged_path.clone();
 
     located
         .into_iter()
@@ -3950,16 +4517,14 @@ pub(crate) fn cli_installation_is_runnable(path: &Path, deadline: Option<Command
     let Some(deadline) = CommandDeadline::for_install_probe(deadline) else {
         return false;
     };
+    let env = host_env_snapshot();
     #[cfg(target_os = "windows")]
-    let probe_path = format!("{};{}", dir.display(), effective_path_string());
+    let probe_path = {
+        let dir = windows_shell_compatible_path(dir);
+        merge_path_segments_win(&[&dir.to_string_lossy(), &env.effective_path])
+    };
     #[cfg(not(target_os = "windows"))]
-    let probe_path = prepend_search_dir_to_path(
-        dir,
-        &install_probe_base_path(
-            cached_login_shell_path().as_deref(),
-            &effective_path_os().unwrap_or_default(),
-        ),
-    );
+    let probe_path = prepend_search_dir_to_path(dir, &env.merged_path);
     run_probe_version_command(path, &probe_path, Some(deadline))
         .is_ok_and(|output| output.status.success())
 }
@@ -3997,6 +4562,64 @@ pub(crate) fn agy_installation_is_runnable(path: &Path, deadline: Option<Command
 /// 问不出默认入口时，让 mise 自己说 shim 现在指向哪个文件（按用户的 mise 配置选版本，
 /// 与终端里跑这个 shim 的结果一致），直接用那个真身。不是 mise shim 或解析失败返回 None。
 #[cfg(not(target_os = "windows"))]
+struct MiseShimFlightGuard {
+    key: MiseShimCacheKey,
+    slot: MiseShimFlightSlot,
+    completed: bool,
+}
+
+#[cfg(not(target_os = "windows"))]
+impl MiseShimFlightGuard {
+    fn finish(mut self, target: &Option<PathBuf>, cacheable: bool) {
+        self.completed = true;
+        {
+            let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+            if cacheable && host_env_generation() == self.key.env_gen {
+                if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                    cache
+                        .entries
+                        .retain(|_, entry| entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL);
+                }
+                if cache.entries.len() >= TOOL_PROBE_CACHE_MAX_ENTRIES {
+                    cache.entries.clear();
+                }
+                cache.entries.insert(
+                    self.key.clone(),
+                    MiseShimCacheEntry {
+                        checked_at: std::time::Instant::now(),
+                        target: target.clone(),
+                    },
+                );
+            }
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *slot_result = Some(target.clone());
+        cvar.notify_all();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+impl Drop for MiseShimFlightGuard {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        {
+            let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.in_flight.remove(&self.key);
+        }
+        let (lock, cvar) = &*self.slot;
+        let mut slot_result = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if slot_result.is_none() {
+            *slot_result = Some(None);
+        }
+        cvar.notify_all();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
 fn mise_shim_target(
     tool: &str,
     candidate: &Path,
@@ -4012,21 +4635,110 @@ fn mise_shim_target(
         return None;
     }
 
-    let mut cmd = Command::new(real);
-    cmd.args(["which", tool])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // GUI 进程的工作目录是 `/`；在 home 下解析，与新开终端看到的 mise 配置一致。
-    cmd.current_dir(crate::config::get_home_dir());
-    isolate_child_process_group(&mut cmd);
-    let out = wait_child_output(cmd.spawn().ok()?, deadline).ok()?;
-    if !out.status.success() {
-        return None;
+    let exec_mise_which = || -> (Option<PathBuf>, bool) {
+        let mut cmd = Command::new(real);
+        cmd.args(["which", tool])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // GUI 进程的工作目录是 `/`；在 home 下解析，与新开终端看到的 mise 配置一致。
+        cmd.current_dir(crate::config::get_home_dir());
+        isolate_child_process_group(&mut cmd);
+        let Ok(child) = cmd.spawn() else {
+            return (None, false);
+        };
+        let Ok(out) = wait_child_output(child, deadline) else {
+            // 超时或读取失败属暂态错误，不写入缓存。
+            return (None, false);
+        };
+        if !out.status.success() {
+            // 非零退出可能是瞬态失败，仅在途共享、不写入缓存。
+            return (None, false);
+        }
+        let raw = decode_command_output(&out.stdout);
+        let target = first_abs_path_line(&raw)
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_file());
+        (target, true)
+    };
+
+    let env_gen = host_env_snapshot().generation;
+    let Some((mtime_nanos, len)) = file_mtime_nanos_and_len(real) else {
+        return exec_mise_which().0;
+    };
+    let key = MiseShimCacheKey {
+        env_gen,
+        tool: tool.to_string(),
+        real_path: real.to_path_buf(),
+        mtime_nanos,
+        len,
+    };
+
+    enum Lookup {
+        Hit(Option<PathBuf>),
+        Wait(MiseShimFlightSlot),
+        Lead(MiseShimFlightGuard),
     }
-    let raw = decode_command_output(&out.stdout);
-    let target = std::path::PathBuf::from(first_abs_path_line(&raw)?);
-    target.is_file().then_some(target)
+    let lookup = {
+        let mut cache = MISE_SHIM_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(entry) = cache.entries.get(&key) {
+            if entry.checked_at.elapsed() < TOOL_PROBE_CACHE_TTL {
+                Lookup::Hit(entry.target.clone())
+            } else {
+                cache.entries.remove(&key);
+                let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+                cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+                Lookup::Lead(MiseShimFlightGuard {
+                    key,
+                    slot,
+                    completed: false,
+                })
+            }
+        } else if let Some(slot) = cache.in_flight.get(&key) {
+            Lookup::Wait(Arc::clone(slot))
+        } else {
+            let slot = Arc::new((std::sync::Mutex::new(None), std::sync::Condvar::new()));
+            cache.in_flight.insert(key.clone(), Arc::clone(&slot));
+            Lookup::Lead(MiseShimFlightGuard {
+                key,
+                slot,
+                completed: false,
+            })
+        }
+    };
+
+    match lookup {
+        Lookup::Hit(target) => target,
+        Lookup::Wait(slot) => {
+            let (lock, cvar) = &*slot;
+            let mut result = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while result.is_none() {
+                match deadline {
+                    Some(d) => {
+                        let Ok(remaining) = d.remaining() else {
+                            return None;
+                        };
+                        let (guard, timeout) = cvar
+                            .wait_timeout(result, remaining)
+                            .unwrap_or_else(|e| e.into_inner());
+                        result = guard;
+                        if result.is_none() && timeout.timed_out() {
+                            return None;
+                        }
+                    }
+                    None => {
+                        result = cvar.wait(result).unwrap_or_else(|e| e.into_inner());
+                    }
+                }
+            }
+            result.clone().flatten()
+        }
+        Lookup::Lead(guard) => {
+            let (target, cacheable) = exec_mise_which();
+            guard.finish(&target, cacheable);
+            target
+        }
+    }
 }
 
 #[cfg(test)]

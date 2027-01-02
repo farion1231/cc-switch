@@ -443,6 +443,13 @@ fn tool_env_type_and_wsl_distro(_tool: &str) -> (String, Option<String>) {
     ("unknown".to_string(), None)
 }
 
+/// 手动强刷时使宿主环境快照、包管理器目录缓存及探测结果缓存全部失效。
+#[tauri::command]
+pub fn refresh_tool_probe_env() {
+    invalidate_tool_probe_caches();
+    invalidate_manager_bin_cache();
+}
+
 #[tauri::command]
 pub async fn get_tool_versions(
     tools: Option<Vec<String>>,
@@ -534,7 +541,11 @@ impl ToolLifecycleCoordinator {
         tokio::task::spawn_blocking(move || {
             let _execution_guard = execution_guard;
             let _tool_guards = tool_guards;
-            operation(&tools)
+            let result = operation(&tools);
+            // 安装/升级/卸载后可能变更了工具路径、版本或包管理器目录，失效所有探测缓存。
+            invalidate_tool_probe_caches();
+            invalidate_manager_bin_cache();
+            result
         })
         .await
         .map_err(|e| format!("tool lifecycle task join error: {e}"))?
@@ -620,30 +631,33 @@ pub async fn get_tool_installation_updates(
         return Ok(Vec::new());
     }
     let selected = tool.clone();
-    let installs = tokio::task::spawn_blocking(move || {
-        let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
-            .into_iter()
-            .map(|install| {
-                let launcher = Path::new(&install.path);
-                let package_version = (!install.runnable)
-                    .then(|| global_node_package_version(&selected, launcher, &install.real))
-                    .flatten();
-                let plan = plan_selected_tool_update(&selected, &install);
-                let can_check_latest = install.runnable
-                    && (plan.is_some()
-                        || tool_version::installation_supports_update_check(
-                            &selected,
-                            launcher,
-                            &install.real,
-                            install.version.as_deref(),
-                        ));
-                (install, package_version, plan, can_check_latest)
-            })
-            .collect::<Vec<_>>();
-        Ok::<_, String>(installs)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let installs = {
+        let _permit = local_probe_semaphore().acquire().await.ok();
+        tokio::task::spawn_blocking(move || {
+            let installs = enumerate_tool_installations_at(&selected, path.as_deref())?
+                .into_iter()
+                .map(|install| {
+                    let launcher = Path::new(&install.path);
+                    let package_version = (!install.runnable)
+                        .then(|| global_node_package_version(&selected, launcher, &install.real))
+                        .flatten();
+                    let plan = plan_selected_tool_update(&selected, &install);
+                    let can_check_latest = install.runnable
+                        && (plan.is_some()
+                            || tool_version::installation_supports_update_check(
+                                &selected,
+                                launcher,
+                                &install.real,
+                                install.version.as_deref(),
+                            ));
+                    (install, package_version, plan, can_check_latest)
+                })
+                .collect::<Vec<_>>();
+            Ok::<_, String>(installs)
+        })
+        .await
+        .map_err(|error| error.to_string())??
+    };
     let client = crate::proxy::http_client::get();
     Ok(futures::future::join_all(installs.into_iter().map(
         |(install, package_version, plan, can_check_latest)| {
@@ -1160,25 +1174,15 @@ fn install_manager_availability(methods: &[InstallMethod], passive: bool) -> Has
         ("curl", "curl"),
         ("homebrew", "brew"),
     ];
+    // 打开安装弹窗与执行安装前都强制重捕，避免刚在终端装好的 Node / 包管理器被旧快照遮住。
+    let env = refresh_host_env_snapshot();
     #[cfg(not(target_os = "windows"))]
-    let login_env = login_shell_env(CommandDeadline::from_timeout(Some(
-        std::time::Duration::from_secs(10),
-    )));
-    #[cfg(not(target_os = "windows"))]
-    let path = {
-        let inherited = std::env::var("PATH").unwrap_or_default();
-        login_env
-            .as_ref()
-            .and_then(|env| env.path.clone())
-            .map_or_else(
-                || inherited.clone(),
-                |path| merge_path_segments(&path, &inherited),
-            )
-    };
+    let path = env.merged_path.to_string_lossy().into_owned();
     #[cfg(target_os = "windows")]
-    let path = effective_path_string();
+    let path = env.effective_path.clone();
     #[cfg(not(target_os = "windows"))]
-    let vars = login_env
+    let vars = env
+        .login_shell
         .as_ref()
         .map_or(&[][..], |env| env.vars.as_slice());
     #[cfg(target_os = "windows")]
@@ -1187,17 +1191,14 @@ fn install_manager_availability(methods: &[InstallMethod], passive: bool) -> Has
         .into_iter()
         .map(|(key, executable)| {
             #[cfg(not(target_os = "windows"))]
-            let available = std::process::Command::new("/bin/sh")
-                .args(["-c", &format!("command -v {executable}")])
-                .env("PATH", &path)
-                .output()
-                .is_ok_and(|output| output.status.success());
+            let available = find_launchable_in_path(executable, &env.merged_path).is_some();
             #[cfg(target_os = "windows")]
-            let available = resolve_path_default_entry(
+            let available = windows_find_path_default_in(
                 executable,
-                CommandDeadline::from_timeout(Some(std::time::Duration::from_secs(5))),
+                &env.effective_path,
+                env.pathext.as_deref(),
             )
-            .is_ok_and(|entry| entry.is_some());
+            .is_some();
             let available = available
                 && (key != "yarn"
                     || !methods.contains(&InstallMethod::Yarn)
@@ -1322,14 +1323,31 @@ fn manager_query(
     .map(|output| decode_command_output(&output.stdout))
 }
 
+const MANAGER_BIN_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// 已安装的包管理器在冷启动时若偶发查询超时，仅做短 TTL 负缓存，避免 5 分钟内漏扫自定义全局目录。
+const MANAGER_BIN_FAILURE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
 struct ManagerBinEntry {
     started: std::time::Instant,
     published: std::time::Instant,
+    ttl: std::time::Duration,
     path: Option<PathBuf>,
 }
 type ManagerBinCache = HashMap<&'static str, ManagerBinEntry>;
 static MANAGER_BIN_CACHE: LazyLock<std::sync::Mutex<ManagerBinCache>> =
     LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static MANAGER_BIN_REFRESH_LOCK: LazyLock<std::sync::Mutex<()>> =
+    LazyLock::new(|| std::sync::Mutex::new(()));
+
+pub(super) fn invalidate_manager_bin_cache() {
+    if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
+        // 只标过期、保留旧路径：批量更新排队中的下一个工具会在回填前再次枚举安装，
+        // 兜底扫描也直接读这份缓存，清空会让自定义 prefix 安装短暂失联。
+        for entry in cache.values_mut() {
+            entry.ttl = std::time::Duration::ZERO;
+        }
+    }
+}
 
 fn manager_bin_queries(method: Option<InstallMethod>) -> &'static [&'static str] {
     match method {
@@ -1369,20 +1387,26 @@ pub(super) fn manager_bin_paths() -> Vec<PathBuf> {
 }
 
 pub(super) fn configured_yarn_global_dir() -> Option<PathBuf> {
-    static QUERY_LOCK: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
-    let _guard = QUERY_LOCK.lock().ok()?;
+    let _guard = MANAGER_BIN_REFRESH_LOCK.lock().ok()?;
     let fresh = MANAGER_BIN_CACHE
         .lock()
         .ok()?
         .get("yarn-dir")
-        .is_some_and(|entry| entry.published.elapsed().as_secs() < 2);
+        .is_some_and(|entry| entry.published.elapsed() < entry.ttl);
     if !fresh {
-        refresh_manager_bins(Some(InstallMethod::Yarn));
+        refresh_manager_bins_locked(Some(InstallMethod::Yarn));
     }
     MANAGER_BIN_CACHE.lock().ok()?.get("yarn-dir")?.path.clone()
 }
 
 fn refresh_manager_bins(method: Option<InstallMethod>) {
+    let Ok(_guard) = MANAGER_BIN_REFRESH_LOCK.lock() else {
+        return;
+    };
+    refresh_manager_bins_locked(method);
+}
+
+fn refresh_manager_bins_locked(method: Option<InstallMethod>) {
     let queries = manager_bin_queries(method);
     let queries: Vec<_> = if method.is_none() {
         let Ok(cache) = MANAGER_BIN_CACHE.lock() else {
@@ -1394,7 +1418,7 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
             .filter(|query| {
                 cache
                     .get(query)
-                    .is_none_or(|entry| entry.published.elapsed().as_secs() >= 2)
+                    .is_none_or(|entry| entry.published.elapsed() >= entry.ttl)
             })
             .collect()
     } else {
@@ -1404,19 +1428,32 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
         return;
     }
     let checked = std::time::Instant::now();
-    let paths = discover_manager_bins(&queries);
+    let discovery = discover_manager_bins(&queries);
     if let Ok(mut cache) = MANAGER_BIN_CACHE.lock() {
-        for (query, path) in paths {
+        // 在写锁内复核代数，防止失效前的在途查询在缓存失效后回填旧目录。
+        if host_env_generation() != discovery.observed_gen {
+            return;
+        }
+        for item in discovery.entries {
+            let query = item.query;
             if cache
                 .get(query)
                 .is_none_or(|entry| entry.started <= checked)
             {
-                let path = path.or_else(|| cache.get(query).and_then(|entry| entry.path.clone()));
+                let path = item
+                    .path
+                    .or_else(|| cache.get(query).and_then(|entry| entry.path.clone()));
+                let ttl = if item.transient_failure && path.is_none() {
+                    MANAGER_BIN_FAILURE_TTL
+                } else {
+                    MANAGER_BIN_CACHE_TTL
+                };
                 cache.insert(
                     query,
                     ManagerBinEntry {
                         started: checked,
                         published: std::time::Instant::now(),
+                        ttl,
                         path,
                     },
                 );
@@ -1425,27 +1462,134 @@ fn refresh_manager_bins(method: Option<InstallMethod>) {
     }
 }
 
-fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<PathBuf>)> {
+fn manager_executable_for_query(query: &str) -> Option<&'static str> {
+    match query {
+        "npm-prefix" => Some("npm"),
+        "pnpm" => Some("pnpm"),
+        "yarn-bin" | "yarn-dir" => Some("yarn"),
+        "bun-bin" => Some("bun"),
+        _ => None,
+    }
+}
+
+fn process_env_var(name: &str) -> Option<String> {
+    let value = std::env::var_os(name)?;
+    let s = value.to_string_lossy();
+    let trimmed = s.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+fn login_env_var(vars: &[(String, String)], name: &str) -> Option<String> {
+    vars.iter()
+        .find(|(k, _)| k == name)
+        .map(|(_, v)| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn manager_env_var(vars: &[(String, String)], name: &str) -> Option<String> {
+    process_env_var(name).or_else(|| login_env_var(vars, name))
+}
+
+/// 优先从进程环境或登录 shell 快照环境变量解析包管理器全局目录，避免为已有显式配置的
+/// 管理器（如 `PNPM_HOME`、`BUN_INSTALL`、`npm_config_prefix`、`YARN_GLOBAL_FOLDER`）
+/// 再起子进程查询。
+fn manager_dir_from_env(query: &str, vars: &[(String, String)]) -> Option<PathBuf> {
+    let dir = match query {
+        "pnpm" => manager_env_var(vars, "PNPM_HOME").map(PathBuf::from),
+        "bun-bin" => {
+            manager_env_var(vars, "BUN_INSTALL").map(|root| PathBuf::from(root).join("bin"))
+        }
+        // npm 对 npm_config_* 大小写不敏感：先完整检查进程环境的两种写法，
+        // 避免会话显式覆盖的 NPM_CONFIG_PREFIX 被登录 shell 的 npm_config_prefix 倒置覆盖。
+        "npm-prefix" => process_env_var("npm_config_prefix")
+            .or_else(|| process_env_var("NPM_CONFIG_PREFIX"))
+            .or_else(|| login_env_var(vars, "npm_config_prefix"))
+            .or_else(|| login_env_var(vars, "NPM_CONFIG_PREFIX"))
+            .map(|prefix| {
+                #[cfg(not(target_os = "windows"))]
+                {
+                    PathBuf::from(prefix).join("bin")
+                }
+                #[cfg(target_os = "windows")]
+                {
+                    PathBuf::from(prefix)
+                }
+            }),
+        "yarn-dir" => manager_env_var(vars, "YARN_GLOBAL_FOLDER").map(PathBuf::from),
+        _ => None,
+    }?;
+    (dir.is_absolute() && dir.is_dir()).then_some(dir)
+}
+
+struct DiscoveredManagerBin {
+    query: &'static str,
+    path: Option<PathBuf>,
+    transient_failure: bool,
+}
+
+struct ManagerBinDiscovery {
+    observed_gen: u64,
+    entries: Vec<DiscoveredManagerBin>,
+}
+
+fn discover_manager_bins(queries: &[&'static str]) -> ManagerBinDiscovery {
+    let env = host_env_snapshot();
+    let observed_gen = env.generation;
     #[cfg(not(target_os = "windows"))]
-    let env = login_shell_env(CommandDeadline::from_timeout(Some(
-        std::time::Duration::from_secs(10),
-    )));
-    #[cfg(not(target_os = "windows"))]
-    let path = env
-        .as_ref()
-        .and_then(|env| env.path.as_deref())
-        .map_or_else(
-            || std::env::var("PATH").unwrap_or_default(),
-            |path| merge_path_segments(path, &std::env::var("PATH").unwrap_or_default()),
-        );
+    let path = env.merged_path.to_string_lossy().into_owned();
     #[cfg(target_os = "windows")]
-    let path = effective_path_string();
+    let path = env.effective_path.clone();
     #[cfg(not(target_os = "windows"))]
-    let vars = env.as_ref().map_or(&[][..], |env| env.vars.as_slice());
+    let vars = env
+        .login_shell
+        .as_ref()
+        .map_or(&[][..], |env| env.vars.as_slice());
     #[cfg(target_os = "windows")]
     let vars = &[][..];
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = queries
+    let mut entries = Vec::with_capacity(queries.len());
+    let mut runnable_queries = Vec::with_capacity(queries.len());
+    for &query in queries {
+        if let Some(dir) = manager_dir_from_env(query, vars) {
+            entries.push(DiscoveredManagerBin {
+                query,
+                path: Some(dir),
+                transient_failure: false,
+            });
+            continue;
+        }
+        let installed = manager_executable_for_query(query).is_some_and(|executable| {
+            #[cfg(not(target_os = "windows"))]
+            {
+                find_launchable_in_path(executable, &env.merged_path).is_some()
+            }
+            #[cfg(target_os = "windows")]
+            {
+                windows_find_path_default_in(
+                    executable,
+                    &env.effective_path,
+                    env.pathext.as_deref(),
+                )
+                .is_some()
+            }
+        });
+        if installed {
+            runnable_queries.push(query);
+        } else {
+            entries.push(DiscoveredManagerBin {
+                query,
+                path: None,
+                transient_failure: false,
+            });
+        }
+    }
+    if runnable_queries.is_empty() {
+        return ManagerBinDiscovery {
+            observed_gen,
+            entries,
+        };
+    }
+    let discovered: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = runnable_queries
             .iter()
             .map(|&query| {
                 let path = &path;
@@ -1461,7 +1605,12 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
                             directory
                         }
                     });
-                    (query, directory)
+                    let transient_failure = directory.is_none();
+                    DiscoveredManagerBin {
+                        query,
+                        path: directory,
+                        transient_failure,
+                    }
                 })
             })
             .collect();
@@ -1469,7 +1618,12 @@ fn discover_manager_bins(queries: &[&'static str]) -> Vec<(&'static str, Option<
             .into_iter()
             .filter_map(|handle| handle.join().ok())
             .collect()
-    })
+    });
+    entries.extend(discovered);
+    ManagerBinDiscovery {
+        observed_gen,
+        entries,
+    }
 }
 
 fn npm_supports_script_allowlist(version: &str) -> Option<bool> {
@@ -1811,11 +1965,9 @@ fn run_tool_lifecycle_silently(
         // Yarn delegation or package-manager configuration from an inherited CWD.
         .current_dir(crate::config::get_home_dir());
     // GUI 启动时，安装脚本的 node/npm 子进程也需要登录 shell 的 PATH 和 Vite+ 目录。
-    if let Some(login_env) = login_shell_env(None) {
-        if let Some(login_path) = login_env.path.as_deref() {
-            let inherited = std::env::var("PATH").unwrap_or_default();
-            cmd.env("PATH", merge_path_segments(login_path, &inherited));
-        }
+    let env = host_env_snapshot();
+    if let Some(login_env) = env.login_shell.as_ref() {
+        cmd.env("PATH", &env.merged_path);
         apply_login_shell_vars(&mut cmd, &login_env.vars);
     }
     // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理。
@@ -3029,8 +3181,11 @@ async fn tool_installation_reports(
     if requested.is_empty() {
         return Err("No supported tools selected".to_string());
     }
-    let mut reports: Vec<ToolInstallationReport> = tokio::task::spawn_blocking(move || {
-        if install_method.is_some() || apps_listing {
+    let mut reports: Vec<ToolInstallationReport> = {
+        let _permit = local_probe_semaphore().acquire().await.ok();
+        tokio::task::spawn_blocking(move || {
+            // 诊断与更新复查也可能在 MANAGER_BIN_CACHE 标记过期后运行；缓存未过期时
+            // refresh_manager_bins(None) 会直接返回，过期或缺失后则重新填充自定义全局目录。
             refresh_manager_bins(
                 if matches!(
                     install_method,
@@ -3042,88 +3197,92 @@ async fn tool_installation_reports(
                     install_method
                 },
             );
-        }
-        let tools = requested.into_iter();
-        // The Apps row already has a signed desktop installation.
-        // Independent CLI probes remain available via explicit diagnostics.
-        #[cfg(target_os = "macos")]
-        let tools = tools.filter(|&tool| {
-            !(apps_listing
-                && tool == "codex"
-                && crate::codex_config::codex_macos_official_installation().is_some())
-        });
-        #[cfg(not(target_os = "macos"))]
-        let _ = apps_listing;
-        #[cfg(not(target_os = "windows"))]
-        let _ = native_only;
+            let tools = requested.into_iter();
+            // The Apps row already has a signed desktop installation.
+            // Independent CLI probes remain available via explicit diagnostics.
+            #[cfg(target_os = "macos")]
+            let tools = tools.filter(|&tool| {
+                !(apps_listing
+                    && tool == "codex"
+                    && crate::codex_config::codex_macos_official_installation().is_some())
+            });
+            #[cfg(not(target_os = "macos"))]
+            let _ = apps_listing;
+            #[cfg(not(target_os = "windows"))]
+            let _ = native_only;
 
-        tools
-            .map(|tool| {
-                // WSL lifecycle actions resolve inside the configured distro. Windows
-                // paths cannot describe that installation or confirm its update plan.
-                #[cfg(target_os = "windows")]
-                let uses_wsl = !native_only && wsl_distro_for_tool(tool).is_some();
-                #[cfg(not(target_os = "windows"))]
-                let uses_wsl = false;
-                let installs = if uses_wsl {
-                    Vec::new()
-                } else {
-                    enumerate_tool_installations(tool)?
-                };
-                let package_version = default_install(&installs)
-                    .filter(|install| !install.runnable)
-                    .and_then(|install| {
-                        global_node_package_version(tool, Path::new(&install.path), &install.real)
-                    });
-                let update_plan = default_install(&installs)
-                    .and_then(|install| plan_selected_tool_update(tool, install));
-                let (update, needs_confirmation) = if uses_wsl {
+            tools
+                .map(|tool| {
+                    // WSL lifecycle actions resolve inside the configured distro. Windows
+                    // paths cannot describe that installation or confirm its update plan.
                     #[cfg(target_os = "windows")]
-                    let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
-                        .map_or(UpdateCommand::Unmanaged, |_| {
-                            UpdateCommand::Static(String::new())
-                        });
+                    let uses_wsl = !native_only && wsl_distro_for_tool(tool).is_some();
                     #[cfg(not(target_os = "windows"))]
-                    let cmd = UpdateCommand::Static(String::new());
-                    (cmd, false)
-                } else {
-                    plan_command_for(tool, &installs)
-                };
-                let (command, anchored, unmanaged) = if let Some(plan) = update_plan.as_ref() {
-                    (plan.command.clone(), true, false)
-                } else {
-                    match update {
-                        UpdateCommand::Anchored(command) => (command, true, false),
-                        UpdateCommand::Static(command) => (command, false, false),
-                        UpdateCommand::Unmanaged => (String::new(), false, true),
-                    }
-                };
-                let is_conflict = is_conflicting(&installs);
-                Ok(ToolInstallationReport {
-                    tool: tool.to_string(),
-                    confirmation_token: (!unmanaged
-                        && (needs_confirmation
-                            || (!apps_listing
-                                && !uses_wsl
-                                && default_install(&installs).is_some())))
-                    .then(|| update_confirmation_token(tool, &command, &installs)),
-                    installs,
-                    is_conflict,
-                    needs_confirmation,
-                    command,
-                    anchored,
-                    unmanaged,
-                    package_version,
-                    update_plan,
+                    let uses_wsl = false;
+                    let installs = if uses_wsl {
+                        Vec::new()
+                    } else {
+                        enumerate_tool_installations(tool)?
+                    };
+                    let package_version = default_install(&installs)
+                        .filter(|install| !install.runnable)
+                        .and_then(|install| {
+                            global_node_package_version(
+                                tool,
+                                Path::new(&install.path),
+                                &install.real,
+                            )
+                        });
+                    let update_plan = default_install(&installs)
+                        .and_then(|install| plan_selected_tool_update(tool, install));
+                    let (update, needs_confirmation) = if uses_wsl {
+                        #[cfg(target_os = "windows")]
+                        let cmd = wsl_tool_action_shell_command(tool, ToolLifecycleAction::Update)
+                            .map_or(UpdateCommand::Unmanaged, |_| {
+                                UpdateCommand::Static(String::new())
+                            });
+                        #[cfg(not(target_os = "windows"))]
+                        let cmd = UpdateCommand::Static(String::new());
+                        (cmd, false)
+                    } else {
+                        plan_command_for(tool, &installs)
+                    };
+                    let (command, anchored, unmanaged) = if let Some(plan) = update_plan.as_ref() {
+                        (plan.command.clone(), true, false)
+                    } else {
+                        match update {
+                            UpdateCommand::Anchored(command) => (command, true, false),
+                            UpdateCommand::Static(command) => (command, false, false),
+                            UpdateCommand::Unmanaged => (String::new(), false, true),
+                        }
+                    };
+                    let is_conflict = is_conflicting(&installs);
+                    Ok(ToolInstallationReport {
+                        tool: tool.to_string(),
+                        confirmation_token: (!unmanaged
+                            && (needs_confirmation
+                                || (!apps_listing
+                                    && !uses_wsl
+                                    && default_install(&installs).is_some())))
+                        .then(|| update_confirmation_token(tool, &command, &installs)),
+                        installs,
+                        is_conflict,
+                        needs_confirmation,
+                        command,
+                        anchored,
+                        unmanaged,
+                        package_version,
+                        update_plan,
+                    })
                 })
-            })
-            // The Apps page also loads per-tool overviews with partial paths and errors.
-            // Keep other tools' details, but fail closed for explicit action previews.
-            .filter(|report| !apps_listing || report.is_ok())
-            .collect::<Result<Vec<_>, String>>()
-    })
-    .await
-    .map_err(|e| format!("probe task join error: {e}"))??;
+                // The Apps page also loads per-tool overviews with partial paths and errors.
+                // Keep other tools' details, but fail closed for explicit action previews.
+                .filter(|report| !apps_listing || report.is_ok())
+                .collect::<Result<Vec<_>, String>>()
+        })
+        .await
+        .map_err(|e| format!("probe task join error: {e}"))??
+    };
     if pin_updates {
         let client = crate::proxy::http_client::get();
         for report in &mut reports {
@@ -3194,6 +3353,14 @@ pub async fn list_tool_installations(
     tools: Vec<String>,
 ) -> Result<Vec<ToolInstallationOverview>, String> {
     let requested = normalize_requested_tools(&tools);
+    // 先预热宿主环境快照与包管理器全局目录（5 分钟 TTL + 环境变量快路径 + 单飞），
+    // 既避免 18 个并发任务在冷启动时堆在 HOST_ENV_INIT_LOCK 上，也防止前端按概览过滤
+    // get_tool_installation_reports 时漏扫自定义全局目录。
+    let _ = tokio::task::spawn_blocking(|| {
+        let _ = host_env_snapshot();
+        refresh_manager_bins(None);
+    })
+    .await;
     let tasks = requested.into_iter().map(|tool| {
         tokio::task::spawn_blocking(move || {
             let (installs, error) = list_tool_install_locations(tool);
@@ -3536,6 +3703,107 @@ mod tests {
                 "--allow-scripts=@deepseek-ai/dsh-subprocess-local,koffi,node-pty,protobufjs"
             ),
             "{command}"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn manager_dir_from_env_resolves_existing_absolute_dirs() {
+        struct EnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                for (name, value) in &self.0 {
+                    match value {
+                        Some(v) => unsafe { std::env::set_var(name, v) },
+                        None => unsafe { std::env::remove_var(name) },
+                    }
+                }
+            }
+        }
+        let keys = [
+            "PNPM_HOME",
+            "BUN_INSTALL",
+            "npm_config_prefix",
+            "NPM_CONFIG_PREFIX",
+            "YARN_GLOBAL_FOLDER",
+        ];
+        let _guard = EnvGuard(
+            keys.iter()
+                .map(|&name| {
+                    let prev = std::env::var_os(name);
+                    unsafe { std::env::remove_var(name) };
+                    (name, prev)
+                })
+                .collect(),
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let pnpm = dir.path().join("pnpm");
+        let bun = dir.path().join("bun");
+        let bun_bin = bun.join("bin");
+        let npm_prefix = dir.path().join("npm");
+        let npm_bin = npm_prefix.join("bin");
+        let yarn = dir.path().join("yarn");
+        for path in [&pnpm, &bun_bin, &npm_bin, &yarn] {
+            std::fs::create_dir_all(path).unwrap();
+        }
+        let vars = vec![
+            ("PNPM_HOME".to_string(), pnpm.to_string_lossy().into_owned()),
+            (
+                "BUN_INSTALL".to_string(),
+                bun.to_string_lossy().into_owned(),
+            ),
+            (
+                "npm_config_prefix".to_string(),
+                npm_prefix.to_string_lossy().into_owned(),
+            ),
+            (
+                "YARN_GLOBAL_FOLDER".to_string(),
+                yarn.to_string_lossy().into_owned(),
+            ),
+        ];
+        assert_eq!(manager_dir_from_env("pnpm", &vars), Some(pnpm));
+        assert_eq!(manager_dir_from_env("bun-bin", &vars), Some(bun_bin));
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(manager_dir_from_env("npm-prefix", &vars), Some(npm_bin));
+        #[cfg(target_os = "windows")]
+        assert_eq!(
+            manager_dir_from_env("npm-prefix", &vars),
+            Some(npm_prefix.clone())
+        );
+        assert_eq!(manager_dir_from_env("yarn-dir", &vars), Some(yarn));
+        assert_eq!(manager_dir_from_env("yarn-bin", &vars), None);
+
+        // 进程环境任一大小写写法都应优先于登录 shell 快照中的另一种写法。
+        let session_prefix = dir.path().join("session-npm");
+        let session_bin = session_prefix.join("bin");
+        std::fs::create_dir_all(&session_bin).unwrap();
+        #[cfg(not(target_os = "windows"))]
+        let expected_session = session_bin;
+        #[cfg(target_os = "windows")]
+        let expected_session = session_prefix.clone();
+
+        unsafe { std::env::set_var("NPM_CONFIG_PREFIX", &session_prefix) };
+        let lower_login_vars = vec![(
+            "npm_config_prefix".to_string(),
+            npm_prefix.to_string_lossy().into_owned(),
+        )];
+        assert_eq!(
+            manager_dir_from_env("npm-prefix", &lower_login_vars),
+            Some(expected_session.clone())
+        );
+
+        unsafe {
+            std::env::remove_var("NPM_CONFIG_PREFIX");
+            std::env::set_var("npm_config_prefix", &session_prefix);
+        }
+        let upper_login_vars = vec![(
+            "NPM_CONFIG_PREFIX".to_string(),
+            npm_prefix.to_string_lossy().into_owned(),
+        )];
+        assert_eq!(
+            manager_dir_from_env("npm-prefix", &upper_login_vars),
+            Some(expected_session)
         );
     }
 
@@ -5403,6 +5671,44 @@ mod tests {
                 .unwrap();
             assert!(output.status.success(), "mode={mode} failed: {output:?}");
             assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn invalidate_manager_bin_cache_marks_entries_stale_without_dropping_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom_bin = dir.path().join("bin");
+        std::fs::create_dir_all(&custom_bin).unwrap();
+        let previous = MANAGER_BIN_CACHE.lock().unwrap().insert(
+            "npm-prefix",
+            ManagerBinEntry {
+                started: std::time::Instant::now(),
+                published: std::time::Instant::now(),
+                ttl: MANAGER_BIN_CACHE_TTL,
+                path: Some(custom_bin.clone()),
+            },
+        );
+
+        invalidate_manager_bin_cache();
+
+        assert!(manager_bin_paths().contains(&custom_bin));
+        let ttl = MANAGER_BIN_CACHE
+            .lock()
+            .unwrap()
+            .get("npm-prefix")
+            .unwrap()
+            .ttl;
+        assert_eq!(ttl, std::time::Duration::ZERO);
+
+        let mut cache = MANAGER_BIN_CACHE.lock().unwrap();
+        match previous {
+            Some(entry) => {
+                cache.insert("npm-prefix", entry);
+            }
+            None => {
+                cache.remove("npm-prefix");
+            }
         }
     }
 

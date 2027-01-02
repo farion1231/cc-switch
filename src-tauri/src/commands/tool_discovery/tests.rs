@@ -1533,25 +1533,8 @@ mod anchored_upgrade {
         );
         assert_eq!(first_abs_path_line("welcome\nbye\n"), None);
 
-        // `.zshrc` 在标记之前打印了无关绝对路径（甚至另一个二进制路径）时不能截胡
-        assert_eq!(
-            command_v_abs_path_line(&format!(
-                "/opt/homebrew/bin/pnpm\n{COMMAND_V_MARKER}\n/Users/me/Library/pnpm/bin/pi\n"
-            )),
-            Some("/Users/me/Library/pnpm/bin/pi")
-        );
-        // 工具是 shell 别名时，标记之后没有绝对路径，绝不能退回去捡标记前的路径
-        assert_eq!(
-            command_v_abs_path_line(&format!(
-                "/opt/homebrew/bin/pnpm\n{COMMAND_V_MARKER}\nalias pi='pnpm install'\n"
-            )),
-            None
-        );
-        assert_eq!(
-            command_v_abs_path_line("/Users/me/.local/bin/pi\n"),
-            Some("/Users/me/.local/bin/pi")
-        );
-
+        // 仅保留对 `first_abs_path_line` 与 `merge_path_segments` 的回归覆盖；
+        // Unix 默认入口解析已改为纯 Rust PATH 扫描，见 `find_launchable_in_path_checks_abs_executable_only`。
         assert_eq!(
             merge_path_segments(
                 "/Users/me/.nvm/versions/node/v22/bin:/usr/bin:/bin",
@@ -1560,6 +1543,323 @@ mod anchored_upgrade {
             "/Users/me/.nvm/versions/node/v22/bin:/usr/bin:/bin:/usr/sbin"
         );
         assert_eq!(merge_path_segments("/usr/bin::/bin", ""), "/usr/bin:/bin");
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn find_launchable_in_path_checks_abs_executable_only() {
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir1 = tempfile::tempdir().unwrap();
+        let dir2 = tempfile::tempdir().unwrap();
+        let dir3 = tempfile::tempdir().unwrap();
+
+        // dir1 contains a non-executable file with the same name — must be skipped.
+        let non_exec = dir1.path().join("claude");
+        std::fs::write(&non_exec, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&non_exec, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // dir2 contains a directory with the same name — must be skipped.
+        std::fs::create_dir(dir2.path().join("claude")).unwrap();
+
+        // dir3 contains the real executable.
+        let real = dir3.path().join("claude");
+        std::fs::write(&real, "#!/bin/sh\necho 1.0.0\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Relative and empty segments must never match.
+        let path = format!(
+            ":relative/bin:{}:{}:{}",
+            dir1.path().display(),
+            dir2.path().display(),
+            dir3.path().display()
+        );
+        assert_eq!(
+            find_launchable_in_path("claude", std::ffi::OsStr::new(&path)),
+            Some(real.clone())
+        );
+
+        // Non-UTF-8 segment before valid segment survives merge and does not block lookup.
+        let inherited = std::ffi::OsStr::from_bytes(b"/bad-\xff:/usr/bin");
+        let merged = merge_path_segments_os(Some("/usr/bin::/local/bin"), inherited);
+        assert_eq!(merged.as_bytes(), b"/usr/bin:/local/bin:/bad-\xff");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn invalidate_host_env_snapshot_bumps_generation_and_clears_cache() {
+        let before = HOST_ENV_CACHE.read().unwrap().generation;
+        invalidate_host_env_snapshot();
+        let state = HOST_ENV_CACHE.read().unwrap();
+        assert_eq!(state.generation, before.wrapping_add(1));
+        assert!(state.snapshot.is_none());
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn host_env_snapshot_expires_negative_login_shell_cache() {
+        let inherited_path = std::env::var_os("PATH").unwrap_or_default();
+        let inherited_shell = std::env::var_os("SHELL");
+
+        let failed_fresh = HostEnvSnapshot {
+            generation: 0,
+            login_shell: None,
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
+            captured_at: std::time::Instant::now(),
+        };
+        assert!(failed_fresh.is_usable());
+
+        let failed_stale = HostEnvSnapshot {
+            generation: 0,
+            login_shell: None,
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
+            captured_at: std::time::Instant::now()
+                .checked_sub(HOST_ENV_NEGATIVE_TTL + std::time::Duration::from_secs(1))
+                .unwrap(),
+        };
+        assert!(!failed_stale.is_usable());
+
+        let ok_fresh = HostEnvSnapshot {
+            generation: 0,
+            login_shell: Some(LoginShellEnv {
+                path: Some("/usr/bin".to_string()),
+                volta_home: None,
+                vars: Vec::new(),
+            }),
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
+            captured_at: std::time::Instant::now(),
+        };
+        assert!(ok_fresh.is_usable());
+
+        let ok_stale = HostEnvSnapshot {
+            generation: 0,
+            login_shell: Some(LoginShellEnv {
+                path: Some("/usr/bin".to_string()),
+                volta_home: None,
+                vars: Vec::new(),
+            }),
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: inherited_path.clone(),
+            inherited_shell: inherited_shell.clone(),
+            captured_at: std::time::Instant::now()
+                .checked_sub(HOST_ENV_TTL + std::time::Duration::from_secs(1))
+                .unwrap(),
+        };
+        assert!(!ok_stale.is_usable());
+
+        let path_changed = HostEnvSnapshot {
+            generation: 0,
+            login_shell: Some(LoginShellEnv {
+                path: Some("/usr/bin".to_string()),
+                volta_home: None,
+                vars: Vec::new(),
+            }),
+            merged_path: std::ffi::OsString::from("/usr/bin"),
+            inherited_path: std::ffi::OsString::from("/nonexistent-previous-path"),
+            inherited_shell,
+            captured_at: std::time::Instant::now(),
+        };
+        assert!(!path_changed.is_usable());
+    }
+
+    #[test]
+    fn format_probe_launch_error_preserves_timeout_message() {
+        let path = Path::new("/tmp/claude");
+        assert_eq!(
+            format_probe_launch_error(path, "Command timed out after 10s".to_string()),
+            "Command timed out after 10s"
+        );
+        assert_eq!(
+            format_probe_launch_error(path, "permission denied".to_string()),
+            "failed to launch /tmp/claude: permission denied"
+        );
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    #[serial_test::serial]
+    fn tool_probe_cache_hits_and_invalidates_on_file_or_path_change() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("fake-cli");
+        std::fs::write(&bin, "v1").unwrap();
+        let calls = AtomicUsize::new(0);
+        let run = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(std::process::Output {
+                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                stdout: b"1.0.0\n".to_vec(),
+                stderr: Vec::new(),
+            })
+        };
+
+        let env_gen = host_env_generation();
+        let path_a = std::ffi::OsStr::new("/usr/bin");
+        let path_b = std::ffi::OsStr::new("/opt/bin");
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // Different PATH uses a distinct cache entry (e.g. #!/usr/bin/env node).
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_b, None, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+        // Changing file length invalidates the cached fingerprint immediately.
+        std::fs::write(&bin, "v2-longer").unwrap();
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+
+        // Explicit cache invalidation clears entries.
+        clear_tool_probe_caches();
+        assert!(run_probe_command_cached(env_gen, &bin, "--version", path_a, None, run).is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    #[serial_test::serial]
+    fn tool_probe_cache_coalesces_concurrent_single_flight_and_does_not_cache_errors() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let bin = dir.path().join("slow-cli");
+        std::fs::write(&bin, "slow").unwrap();
+        let path = std::ffi::OsStr::new("/usr/bin");
+        let env_gen = host_env_generation();
+
+        // 1. Concurrent success calls coalesce into one execution.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(4));
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| {
+                    let calls = Arc::clone(&calls);
+                    let barrier = Arc::clone(&barrier);
+                    let bin = bin.clone();
+                    scope.spawn(move || {
+                        barrier.wait();
+                        run_probe_command_cached(env_gen, &bin, "--version", path, None, || {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                            Ok(std::process::Output {
+                                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                                stdout: b"2.0.0\n".to_vec(),
+                                stderr: Vec::new(),
+                            })
+                        })
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let out = handle.join().unwrap().unwrap();
+                assert_eq!(out.stdout, b"2.0.0\n");
+            }
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        // 2. Concurrent transient errors coalesce, and are NOT persisted for subsequent calls.
+        let err_bin = dir.path().join("err-cli");
+        std::fs::write(&err_bin, "err").unwrap();
+        let err_calls = Arc::new(AtomicUsize::new(0));
+        let err_barrier = Arc::new(std::sync::Barrier::new(3));
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..3)
+                .map(|_| {
+                    let err_calls = Arc::clone(&err_calls);
+                    let err_barrier = Arc::clone(&err_barrier);
+                    let err_bin = err_bin.clone();
+                    scope.spawn(move || {
+                        err_barrier.wait();
+                        run_probe_command_cached(env_gen, &err_bin, "--version", path, None, || {
+                            err_calls.fetch_add(1, Ordering::SeqCst);
+                            std::thread::sleep(std::time::Duration::from_millis(40));
+                            Err("Command timed out after 10s".to_string())
+                        })
+                    })
+                })
+                .collect();
+            for handle in handles {
+                assert_eq!(
+                    handle.join().unwrap().unwrap_err(),
+                    "Command timed out after 10s"
+                );
+            }
+        });
+        assert_eq!(err_calls.load(Ordering::SeqCst), 1);
+
+        let retried = run_probe_command_cached(env_gen, &err_bin, "--version", path, None, || {
+            err_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(std::process::Output {
+                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                stdout: b"recovered\n".to_vec(),
+                stderr: Vec::new(),
+            })
+        })
+        .unwrap();
+        assert_eq!(retried.stdout, b"recovered\n");
+        assert_eq!(err_calls.load(Ordering::SeqCst), 2);
+
+        // 3. Concurrent non-zero exits coalesce, and are NOT persisted for subsequent calls.
+        let exit_bin = dir.path().join("nonzero-cli");
+        std::fs::write(&exit_bin, "nonzero").unwrap();
+        let exit_calls = Arc::new(AtomicUsize::new(0));
+        let exit_barrier = Arc::new(std::sync::Barrier::new(3));
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..3)
+                .map(|_| {
+                    let exit_calls = Arc::clone(&exit_calls);
+                    let exit_barrier = Arc::clone(&exit_barrier);
+                    let exit_bin = exit_bin.clone();
+                    scope.spawn(move || {
+                        exit_barrier.wait();
+                        run_probe_command_cached(
+                            env_gen,
+                            &exit_bin,
+                            "--version",
+                            path,
+                            None,
+                            || {
+                                exit_calls.fetch_add(1, Ordering::SeqCst);
+                                std::thread::sleep(std::time::Duration::from_millis(40));
+                                Ok(std::process::Output {
+                                    status: std::os::unix::process::ExitStatusExt::from_raw(1 << 8),
+                                    stdout: Vec::new(),
+                                    stderr: b"transient failure\n".to_vec(),
+                                })
+                            },
+                        )
+                    })
+                })
+                .collect();
+            for handle in handles {
+                let out = handle.join().unwrap().unwrap();
+                assert!(!out.status.success());
+                assert_eq!(out.stderr, b"transient failure\n");
+            }
+        });
+        assert_eq!(exit_calls.load(Ordering::SeqCst), 1);
+
+        let recovered_exit =
+            run_probe_command_cached(env_gen, &exit_bin, "--version", path, None, || {
+                exit_calls.fetch_add(1, Ordering::SeqCst);
+                Ok(std::process::Output {
+                    status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                    stdout: b"3.0.0\n".to_vec(),
+                    stderr: Vec::new(),
+                })
+            })
+            .unwrap();
+        assert!(recovered_exit.status.success());
+        assert_eq!(recovered_exit.stdout, b"3.0.0\n");
+        assert_eq!(exit_calls.load(Ordering::SeqCst), 2);
     }
 
     #[test]
@@ -1800,7 +2100,7 @@ mod anchored_upgrade {
     fn parse_login_shell_env_extracts_toolchain_vars_after_marker() {
         let raw = format!(
             "PATH=/stale/bin\nVP_HOME=/stale\n{LOGIN_ENV_MARKER}\
-             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0PNPM_HOME=/Users/me/.local/share/pnpm\0VOLTA_HOME=/Users/me/custom-volta\0XDG_DATA_HOME=relative\0\
+             PATH=/usr/bin\0VP_HOME=/Users/me/.vite-plus\0PNPM_HOME=/Users/me/.local/share/pnpm\0BUN_INSTALL=/Users/me/.bun\0npm_config_prefix=/Users/me/.npm-global\0NPM_CONFIG_PREFIX=/Users/me/.npm-upper\0VOLTA_HOME=/Users/me/custom-volta\0XDG_DATA_HOME=relative\0\
              OTHER=value\nVP_HOME=/wrong/home\0NPM_CONFIG_REGISTRY=https://example.org\0"
         );
         let parsed = parse_login_shell_env_output(raw.as_bytes()).unwrap();
@@ -1813,6 +2113,15 @@ mod anchored_upgrade {
                     "PNPM_HOME".to_owned(),
                     "/Users/me/.local/share/pnpm".to_owned()
                 ),
+                ("BUN_INSTALL".to_owned(), "/Users/me/.bun".to_owned()),
+                (
+                    "npm_config_prefix".to_owned(),
+                    "/Users/me/.npm-global".to_owned()
+                ),
+                (
+                    "NPM_CONFIG_PREFIX".to_owned(),
+                    "/Users/me/.npm-upper".to_owned()
+                ),
                 ("VOLTA_HOME".to_owned(), "/Users/me/custom-volta".to_owned())
             ]
         );
@@ -1821,6 +2130,7 @@ mod anchored_upgrade {
 
     #[cfg(not(target_os = "windows"))]
     #[test]
+    #[serial_test::serial]
     fn apply_login_shell_vars_fills_missing_without_clobbering_process_env() {
         let existing_home = std::env::var("HOME").expect("HOME should be set on Unix");
         let vars = vec![
@@ -1842,6 +2152,50 @@ mod anchored_upgrade {
             String::from_utf8_lossy(&out.stdout),
             format!("/Users/me/.vite-plus|{existing_home}")
         );
+
+        // 进程环境已设置 NPM_CONFIG_PREFIX 时，不应再注入登录 shell 的 npm_config_prefix。
+        {
+            let _env = crate::test_support::EnvVars::new()
+                .remove("npm_config_prefix")
+                .set("NPM_CONFIG_PREFIX", "/session/prefix");
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "printf '%s|%s' \"${npm_config_prefix-<unset>}\" \"$NPM_CONFIG_PREFIX\"",
+            ]);
+            apply_login_shell_vars(
+                &mut cmd,
+                &[("npm_config_prefix".to_string(), "/login/prefix".to_string())],
+            );
+            let out = cmd.output().expect("sh should run");
+            assert!(out.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "<unset>|/session/prefix"
+            );
+        }
+
+        // 反向亦然：进程环境已设置 npm_config_prefix 时，不应再注入 NPM_CONFIG_PREFIX。
+        {
+            let _env = crate::test_support::EnvVars::new()
+                .remove("NPM_CONFIG_PREFIX")
+                .set("npm_config_prefix", "/session/lower");
+            let mut cmd = std::process::Command::new("/bin/sh");
+            cmd.args([
+                "-c",
+                "printf '%s|%s' \"$npm_config_prefix\" \"${NPM_CONFIG_PREFIX-<unset>}\"",
+            ]);
+            apply_login_shell_vars(
+                &mut cmd,
+                &[("NPM_CONFIG_PREFIX".to_string(), "/login/upper".to_string())],
+            );
+            let out = cmd.output().expect("sh should run");
+            assert!(out.status.success());
+            assert_eq!(
+                String::from_utf8_lossy(&out.stdout),
+                "/session/lower|<unset>"
+            );
+        }
     }
 
     #[test]
@@ -2028,6 +2382,58 @@ fn mise_shim_target_resolves_shim_through_mise_which() {
     assert_eq!(
         crate::commands::tool_process::locate_cli_for_cc_switch("claude", None, |_| true).unwrap(),
         target
+    );
+}
+
+#[cfg(not(target_os = "windows"))]
+#[test]
+#[serial_test::serial]
+fn mise_shim_target_does_not_cache_nonzero_exit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = crate::test_support::TestHome::new();
+    let root = home.path().join(".local/share/mise");
+    let node_bin = root.join("installs/node/22.12.0/bin");
+    std::fs::create_dir_all(&node_bin).expect("node bin should be created");
+    let target = node_bin.join("claude");
+    std::fs::write(&target, "").expect("target should be written");
+
+    let flag = root.join("should-succeed");
+    let mise_dir = root.join("bin");
+    std::fs::create_dir_all(&mise_dir).expect("mise dir should be created");
+    let mise = mise_dir.join("mise");
+    std::fs::write(
+        &mise,
+        format!(
+            "#!/bin/sh\nif [ -f '{}' ]; then echo '{}'; exit 0; fi\nexit 1\n",
+            flag.display(),
+            target.display()
+        ),
+    )
+    .expect("fake mise should be written");
+    std::fs::set_permissions(&mise, std::fs::Permissions::from_mode(0o755))
+        .expect("fake mise should be executable");
+
+    let shims = root.join("shims");
+    std::fs::create_dir_all(&shims).expect("shims dir should be created");
+    let shim = shims.join("claude");
+    std::os::unix::fs::symlink(&mise, &shim).expect("shim symlink should be created");
+    let shim_real = std::fs::canonicalize(&shim).expect("shim should canonicalize");
+
+    struct CacheGuard;
+    impl Drop for CacheGuard {
+        fn drop(&mut self) {
+            clear_tool_probe_caches();
+        }
+    }
+    let _cache_guard = CacheGuard;
+    clear_tool_probe_caches();
+    assert_eq!(mise_shim_target("claude", &shim, &shim_real, None), None);
+
+    std::fs::write(&flag, "ok").expect("flag should be written");
+    assert_eq!(
+        mise_shim_target("claude", &shim, &shim_real, None),
+        Some(target)
     );
 }
 
@@ -2253,31 +2659,72 @@ fn expand_env_chars_resolves_nested_vars_and_guards_cycles() {
 
 #[cfg(target_os = "windows")]
 #[test]
+#[serial_test::serial]
 fn windows_path_lookup_ignores_same_named_file_in_current_directory() {
+    struct CwdGuard(std::path::PathBuf);
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+        }
+    }
+
+    let original_cwd = std::env::current_dir().expect("cwd should be readable");
     let current_dir = tempfile::tempdir().expect("current directory should be created");
     let path_dir = tempfile::tempdir().expect("PATH directory should be created");
     std::fs::write(current_dir.path().join("codex.cmd"), "@echo current\r\n").unwrap();
+    let _cwd = CwdGuard(original_cwd);
+    std::env::set_current_dir(current_dir.path()).expect("cwd should change");
+
+    // Relative segment `.` and empty segment must be ignored even when cwd has codex.cmd.
+    assert_eq!(
+        windows_find_path_default_in("codex", ".;;", Some(".COM;.EXE;.BAT;.CMD")),
+        None
+    );
+
     let expected = path_dir.path().join("codex.cmd");
     std::fs::write(&expected, "@echo path\r\n").unwrap();
 
-    let effective_path = std::env::join_paths([path_dir.path()]).unwrap();
-    let output = windows_path_lookup_command("codex", &effective_path)
-        .current_dir(current_dir.path())
-        .output()
-        .expect("where.exe should execute");
-    let stderr = decode_command_output(&output.stderr);
-    let matches = decode_command_output(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(PathBuf::from)
-        .collect::<Vec<_>>();
+    let effective_path = format!(".;;{}", path_dir.path().display());
+    let matched =
+        windows_find_path_default_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD"));
+    assert_eq!(matched, Some(expected));
 
-    assert!(output.status.success(), "where.exe failed: {stderr}");
-    assert_eq!(matches.len(), 1);
+    // PATHEXT order selects the shadowed sibling in the same directory.
+    let exe = path_dir.path().join("codex.exe");
+    std::fs::write(&exe, "mz").unwrap();
     assert_eq!(
-        std::fs::canonicalize(&matches[0]).unwrap(),
-        std::fs::canonicalize(&expected).unwrap()
+        windows_find_path_default_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD")),
+        Some(exe)
+    );
+    assert_eq!(
+        windows_find_path_default_in("codex", &effective_path, Some(".COM;.CMD;.EXE")),
+        Some(path_dir.path().join("codex.cmd"))
+    );
+}
+
+#[cfg(target_os = "windows")]
+#[test]
+fn windows_path_lookup_skips_unreadable_shared_directories() {
+    let bad_dir = PathBuf::from("C:\\inaccessible\0directory");
+    let path_dir = tempfile::tempdir().expect("PATH directory should be created");
+    let expected = path_dir.path().join("codex.cmd");
+    std::fs::write(&expected, "@echo path\r\n").unwrap();
+
+    // Unreadable shared PATH dir must not fail absence detection (#10466).
+    assert_eq!(
+        windows_find_path_default_checked_in(
+            "codex",
+            &bad_dir.to_string_lossy(),
+            Some(".COM;.EXE;.BAT;.CMD"),
+        ),
+        Ok(None)
+    );
+
+    // Lookup continues to subsequent readable PATH directories.
+    let effective_path = format!("{};{}", bad_dir.display(), path_dir.path().display());
+    assert_eq!(
+        windows_find_path_default_checked_in("codex", &effective_path, Some(".COM;.EXE;.BAT;.CMD")),
+        Ok(Some(expected))
     );
 }
 

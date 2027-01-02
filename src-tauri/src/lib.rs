@@ -1841,6 +1841,7 @@ pub fn run() {
             commands::delete_session,
             commands::delete_sessions,
             commands::launch_session_terminal,
+            commands::refresh_tool_probe_env,
             commands::get_tool_versions,
             commands::run_tool_lifecycle_action,
             commands::get_install_manager_availability,
