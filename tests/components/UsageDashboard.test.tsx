@@ -74,7 +74,8 @@ vi.mock("@/lib/query/usage", async () => {
   };
 });
 
-vi.mock("@/components/usage/UsageHero", () => ({
+vi.mock("@/components/usage/UsageHero", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/usage/UsageHero")>()),
   UsageHero: (props: unknown) => {
     usageHeroMock(props);
     return <div data-testid="usage-hero" />;
@@ -85,7 +86,8 @@ vi.mock("@/components/usage/UsageTrendChart", () => ({
   UsageTrendChart: () => <div data-testid="usage-trend" />,
 }));
 
-vi.mock("@/components/usage/UsageHeatmap", () => ({
+vi.mock("@/components/usage/UsageHeatmap", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/components/usage/UsageHeatmap")>()),
   UsageHeatmap: () => <div data-testid="usage-heatmap" />,
 }));
 

@@ -50,6 +50,7 @@ import {
   useProviderStats,
   useRequestLogs,
   useSessionUsageLastSync,
+  useUsageSummaryByApp,
 } from "@/lib/query/usage";
 import { useSettingsQuery } from "@/lib/query";
 import type { AppId } from "@/lib/api/types";
@@ -60,7 +61,7 @@ import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
 import { usageApi } from "@/lib/api/usage";
 import { getUsageRangePresetLabel, resolveUsageRange } from "@/lib/usageRange";
 import { cn } from "@/lib/utils";
-import { UsageHero } from "./UsageHero";
+import { pickSummary, UsageHero } from "./UsageHero";
 import { UsageTrendChart } from "./UsageTrendChart";
 import { RequestLogTable } from "./RequestLogTable";
 import { ProviderStatsTable } from "./ProviderStatsTable";
@@ -73,7 +74,7 @@ import { RequestLogColumnsMenu } from "./RequestLogColumnsMenu";
 import { resolveRequestLogColumns } from "./requestLogColumns";
 import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
-import { UsageHeatmap } from "./UsageHeatmap";
+import { isSingleDayArchived, UsageHeatmap } from "./UsageHeatmap";
 import { UsageExportDialog } from "./UsageExportDialog";
 import {
   LOG_PAGE_SIZES,
@@ -810,6 +811,34 @@ export function UsageDashboard({
   // ── 明细面板 ─────────────────────────────────────────────────────────
   const scopedAppType = appType === "all" ? undefined : appType;
 
+  // 与后端 compute_rollup_date_bounds 一致，只有整天才能使用日汇总。
+  const start = new Date(resolvedRange.startDate * 1000);
+  const end = new Date(resolvedRange.endDate * 1000);
+  const mayHaveRollup =
+    range.preset === "custom" &&
+    !range.liveEndTime &&
+    start.getHours() === 0 &&
+    start.getMinutes() === 0 &&
+    start.getSeconds() === 0 &&
+    end.getHours() === 23 &&
+    end.getMinutes() === 59 &&
+    isSingleDayArchived({ start, end });
+  // 复用指标条的查询和筛选口径，不扩大日期范围，也不单独请求相邻日期。
+  const dailySummary = useUsageSummaryByApp(
+    range,
+    { providerName, model },
+    { ...refetch, enabled: mayHaveRollup },
+  );
+  const rollup = mayHaveRollup
+    ? {
+        pending: dailySummary.isLoading || dailySummary.isPlaceholderData,
+        summary:
+          dailySummary.isPlaceholderData || dailySummary.isError
+            ? undefined
+            : pickSummary(dailySummary.data ?? [], scopedAppType),
+      }
+    : undefined;
+
   // 页签上的计数：和各表格同样的查询参数，react-query 会合并成一次请求。
   // 三个页签都查（只查当前页签时，没点过的页签一直没有数字）；换筛选时沿用上一份
   // 数据直到新数到达，三个数字原地更新，不会先整体消失再冒出来把页签栏挤得抖一下
@@ -1002,8 +1031,11 @@ export function UsageDashboard({
         />
       ) : (
         <UsageTrendChart
+          // 切出归档单日后，不让查询把原来的小时数据当作新图的占位数据。
+          key={mayHaveRollup ? "history-day" : "trend"}
           range={range}
           metric={metric}
+          rollup={rollup}
           appType={appType}
           providerName={providerName}
           model={model}

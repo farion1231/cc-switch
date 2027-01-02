@@ -1,5 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageDashboard } from "@/components/usage/UsageDashboard";
@@ -144,6 +152,105 @@ describe("UsageDashboard (smoke)", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+  });
+
+  it("plots one daily bar when hourly detail cannot account for the full day", async ({
+    onTestFinished,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 11, 30, 12));
+    const client = createTestQueryClient();
+    const start = new Date(2026, 10, 20).getTime() / 1000;
+    const hours = Array.from({ length: 24 }, (_, i) => ({
+      date: new Date((start + i * 3600) * 1000).toISOString(),
+      requestCount: 0,
+      totalCost: "0",
+      totalTokens: 0,
+      totalInputTokens: 0,
+      totalOutputTokens: 0,
+      totalCacheCreationTokens: 0,
+      totalCacheReadTokens: 0,
+    }));
+    const dailyRows = [
+      { appType: "claude", summary: { ...summary, totalRequests: 2 } },
+    ];
+    usageApiMock.getUsageSummaryByApp.mockResolvedValue(dailyRows);
+    usageApiMock.getUsageTrends.mockResolvedValue(hours);
+    const width = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 640, 132));
+    onTestFinished(() => width.mockRestore());
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <UsageDashboard sessionAutoSyncEnabled={false} />
+      </QueryClientProvider>,
+    );
+
+    const chart = () =>
+      container.querySelector("#usage-trend-title")!.closest("section")!;
+    const total = { name: "usage.totalRequests 2" };
+    fireEvent.click(await screen.findByRole("button", total));
+    usageApiMock.getUsageSummaryByApp.mockClear();
+    let resolveSummary!: (data: typeof dailyRows) => void;
+    usageApiMock.getUsageSummaryByApp.mockReturnValueOnce(
+      new Promise<typeof dailyRows>((resolve) => {
+        resolveSummary = resolve;
+      }),
+    );
+    fireEvent.click(screen.getByTitle(/^usage\.timeRange:/));
+    const date = document.querySelector('input[type="date"]')!;
+    fireEvent.change(date, { target: { value: "2026-11-20" } });
+    fireEvent.click(screen.getByRole("button", { name: "common.confirm" }));
+    // 小时数据先到时，既不闪出全零图，也不复用上个日期的汇总。
+    await waitFor(() => expect(client.isFetching()).toBe(1));
+    expect(chart().querySelector("svg.recharts-surface")).toBeNull();
+    resolveSummary(dailyRows);
+    await waitFor(() => expect(chart()).toHaveTextContent("11/20"));
+    expect(chart().querySelectorAll(".recharts-bar-rectangle")).toHaveLength(1);
+    expect(chart().querySelector("svg.recharts-surface")).toHaveAttribute(
+      "height",
+      "132",
+    );
+    expect(usageApiMock.getUsageSummaryByApp).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", total)).toBeInTheDocument();
+    expect(
+      screen.queryByText("usage.heatmap.archivedTitle"),
+    ).not.toBeInTheDocument();
+
+    // 同一天，应用筛选后没有用量，不应拿其他应用的汇总来判断归档。
+    fireEvent.click(screen.getByRole("button", { name: "Codex" }));
+    await waitFor(() => expect(chart()).toHaveTextContent(/\d\d:00/));
+    expect(
+      screen.getByRole("button", { name: "usage.totalRequests —" }),
+    ).toBeInTheDocument();
+
+    // 历史数据重新导入后仍有小时明细，不能只根据日期隐藏图表。
+    let resolveTrends!: (data: typeof hours) => void;
+    usageApiMock.getUsageTrends.mockReturnValueOnce(
+      new Promise<typeof hours>((resolve) => {
+        resolveTrends = resolve;
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Claude Code" }));
+    expect(await screen.findByRole("button", total)).toBeInTheDocument();
+    // 等待新数据时，不能拿上一应用的占位零值判定归档。
+    expect(chart().querySelector("svg.recharts-surface")).toBeNull();
+    resolveTrends(
+      hours.map((row, i) => ({ ...row, requestCount: i < 2 ? 1 : 0 })),
+    );
+    await waitFor(() => expect(chart()).toHaveTextContent(/\d\d:00/));
+    expect(chart()).not.toHaveTextContent("11/20");
+
+    // 新导入的明细只占当天用量的一部分，仍须显示整天的合计。
+    usageApiMock.getUsageTrends.mockResolvedValue(
+      hours.map((row, i) => ({ ...row, requestCount: i === 0 ? 1 : 0 })),
+    );
+    await act(() =>
+      client.invalidateQueries({ queryKey: ["usage", "trends"] }),
+    );
+    await waitFor(() => expect(chart()).toHaveTextContent("11/20"));
+    expect(chart().querySelectorAll(".recharts-bar-rectangle")).toHaveLength(1);
+    expect(screen.getByRole("button", total)).toBeInTheDocument();
   });
 
   it("scans session logs on open and shows imported usage via the backend event", async () => {

@@ -76,7 +76,7 @@ export function aggregateSummaries(items: UsageSummary[]): UsageSummary {
   };
 }
 
-function pickSummary(
+export function pickSummary(
   apps: UsageSummaryByApp[],
   appType: string | undefined,
 ): UsageSummary | undefined {
