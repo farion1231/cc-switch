@@ -608,7 +608,13 @@ impl OmoService {
         state
             .db
             .set_omo_provider_current(&AppType::OpenCode, &provider.id, v.category)?;
-        Self::write_config_to_file(state, v)?;
+        if v.category == SLIM.category && obj.get("preset").is_some_and(Value::is_string) {
+            // This file is already live. Leave its preset definitions and comments intact.
+            let _guard = crate::sync_utils::lock_file_operation(omo_operation_lock());
+            crate::opencode_config::add_plugin(v.plugin_name)?;
+        } else {
+            Self::write_config_to_file(state, v)?;
+        }
         Ok(provider)
     }
 
@@ -1267,6 +1273,43 @@ mod tests {
         // agents and categories should NOT be in other_fields
         assert!(!other_obj.contains_key("agents"));
         assert!(!other_obj.contains_key("categories"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn slim_import_preserves_only_explicit_overrides_across_preset_switches() {
+        let home = crate::test_support::TestHome::new();
+        let dir = home.path().join(".config").join("opencode");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SLIM.preferred_filename);
+        let source = r#"{
+            // Preserve this on startup.
+            "preset": "go",
+            "presets": {
+                "other": {"orchestrator": {"model": "other/model"}},
+                "go": {"orchestrator": {"model": "go/model", "variant": "high"}}
+            },
+            "agents": {"orchestrator": {"variant": "high"}}
+        }"#;
+        std::fs::write(&path, source).unwrap();
+        let mut original: Value = json5::from_str(source).unwrap();
+        let state = AppState::new(std::sync::Arc::new(crate::Database::memory().unwrap()));
+        let data = OmoService::read_local_file(&SLIM).unwrap();
+        let mut provider = OmoService::import_from_local(&state, &SLIM).unwrap();
+
+        assert_eq!(data.agents.unwrap(), original["agents"]);
+        assert_eq!(provider.settings_config["agents"], original["agents"]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), source);
+        let config = crate::opencode_config::read_opencode_config().unwrap();
+        assert_eq!(config["plugin"][0], SLIM.plugin_name);
+
+        provider.settings_config["otherFields"]["preset"] = "other".into();
+        OmoService::write_provider_config_to_file(&provider, &SLIM).unwrap();
+        original["preset"] = "other".into();
+        assert_eq!(
+            Value::Object(OmoService::read_jsonc_object(&path).unwrap()),
+            original
+        );
     }
 
     #[test]
