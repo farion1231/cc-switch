@@ -137,6 +137,43 @@ describe("useModeActions", () => {
     client.clear();
   });
 
+  it.each([
+    ["claude", true, true],
+    ["claude", false, false],
+    ["gemini", true, false],
+  ] as const)(
+    "exitToDirect on %s with toOfficial=%s shows the open sessions hint: %s",
+    async (app, toOfficial, shown) => {
+      server.use(
+        http.post("http://tauri.local/set_proxy_takeover_for_app", () =>
+          HttpResponse.json(null),
+        ),
+      );
+      const client = createTestQueryClient();
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      const { result } = renderHook(() => useModeActions(app), { wrapper });
+
+      await act(async () => {
+        await result.current.exitToDirect({
+          directProviderId: "p1",
+          providerName: "Provider 1",
+          toOfficial,
+        });
+      });
+
+      expect(toast.success).toHaveBeenCalledTimes(1);
+      const options = vi.mocked(toast.success).mock.calls[0][1];
+      if (shown) {
+        expect(options?.description).toContain("/model");
+      } else {
+        expect(options?.description).toBeUndefined();
+      }
+      client.clear();
+    },
+  );
+
   it("attaches desktop restart action and hint when Codex enters route mode", async () => {
     server.use(
       http.post("http://tauri.local/set_proxy_takeover_for_app", () =>

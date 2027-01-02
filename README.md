@@ -449,7 +449,7 @@ CC Switch supports twenty tools: **Claude Code**, **Claude Desktop**, **Codex**,
 
 It depends on the tool:
 
-- **Claude Code**: supports hot-switching of provider data — no restart needed.
+- **Claude Code**: supports hot-switching of provider data — no restart needed. After switching from a third-party provider back to official, pick a model again with `/model` in sessions that are already open.
 - **Codex, Gemini CLI, Grok Build**: restart your terminal or the CLI tool for changes to take effect (CC Switch reminds you after switching). In Routing mode, requests go to the new provider immediately, but all three tools may still need a restart if the switch changes the model.
 - **Antigravity**: a newly started `agy` picks up the change right away; the Antigravity desktop app only reads its config at launch, so restart it.
 - **Aggregation mode**: changes to Claude Code's aggregated models take effect immediately; for Codex, entering or leaving Aggregation and changing the aggregated model list all require a full restart — see the next entry. Claude Desktop and Antigravity also need a restart to see the new model list.

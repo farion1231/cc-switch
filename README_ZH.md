@@ -449,7 +449,7 @@ CC Switch 支持二十个工具：**Claude Code**、**Claude Desktop**、**Codex
 
 视工具而定：
 
-- **Claude Code**：支持供应商数据的热切换，无需重启。
+- **Claude Code**：支持供应商数据的热切换，无需重启。从第三方切回官方后，已打开的会话要用 `/model` 重选模型。
 - **Codex、Gemini CLI、Grok Build**：需要重启终端或 CLI 工具才能生效（切换成功后会有提示）。路由模式下，请求会立即转发到新供应商；但如果切换改变了模型，这三个工具仍可能需要重启。
 - **Antigravity**：新开的 `agy` 立即生效；Antigravity 桌面版只在启动时读配置，需要重启。
 - **聚合模式**：Claude Code 的聚合模型改动立即生效；Codex 进入或退出聚合、改动聚合模型列表后都要彻底重启，见下一条；Claude Desktop 和 Antigravity 也要重启才能看到新的模型列表。

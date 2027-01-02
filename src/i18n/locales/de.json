@@ -389,6 +389,7 @@
     "providerAdded": "Anbieter hinzugefügt",
     "officialProviderExists": "Dieser offizielle Anbieter ist bereits vorhanden – er muss nicht erneut hinzugefügt werden",
     "switchSuccess": "Wechsel erfolgreich!",
+    "claudeOpenSessionsHint": "Wählen Sie in bereits geöffneten Sitzungen das Modell mit /model neu aus. Bei einem 401-Fehler senden Sie die Nachricht erneut.",
     "codexRestartRequired": "Wechsel erfolgreich. Starten Sie den Client neu, um die Änderungen zu übernehmen.",
     "geminiRestartRequired": "Wechsel erfolgreich. Starten Sie Gemini CLI neu, um die Änderungen zu übernehmen.",
     "grokBuildRestartRequired": "Wechsel erfolgreich. Starten Sie die Grok Build CLI neu, um die Änderungen zu übernehmen.",

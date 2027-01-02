@@ -449,7 +449,7 @@ CC Switch unterstützt zwanzig Werkzeuge: **Claude Code**, **Claude Desktop**, *
 
 Das hängt vom Werkzeug ab:
 
-- **Claude Code**: unterstützt Hot-Switching von Anbieterdaten — kein Neustart nötig.
+- **Claude Code**: unterstützt Hot-Switching von Anbieterdaten — kein Neustart nötig. Nach dem Wechsel von einem Drittanbieter zurück zu Offiziell wählen Sie in bereits geöffneten Sitzungen das Modell mit `/model` neu aus.
 - **Codex, Gemini CLI, Grok Build**: Starten Sie Ihr Terminal oder das CLI-Werkzeug neu, damit die Änderungen wirksam werden (CC Switch erinnert Sie nach dem Wechsel daran). Im Routing-Modus gehen Anfragen sofort an den neuen Anbieter; ändert der Wechsel jedoch das Modell, kann bei allen drei Werkzeugen trotzdem ein Neustart nötig sein.
 - **Antigravity**: Ein neu gestarteter `agy` übernimmt die Änderung sofort; die Antigravity-Desktop-App liest ihre Konfiguration nur beim Start, starten Sie sie daher neu.
 - **Aggregationsmodus**: In Claude Code werden Änderungen an den aggregierten Modellen sofort wirksam; Codex muss nach dem Wechsel in die Aggregation oder aus ihr heraus und nach jeder Änderung der aggregierten Modellliste vollständig neu gestartet werden, siehe nächste Frage. Auch Claude Desktop und Antigravity zeigen die neue Modellliste erst nach einem Neustart.

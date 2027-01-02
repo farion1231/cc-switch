@@ -751,6 +751,9 @@ export function SwitchModePanel({
             directProviderId: directId,
             useProviderId,
             providerName: nameOf(useProviderId ?? directId),
+            toOfficial:
+              providers[useProviderId ?? directId ?? ""]?.category ===
+              "official",
           })
         }
         onSwitchDirect={(providerId) => {

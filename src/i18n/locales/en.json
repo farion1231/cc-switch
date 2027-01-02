@@ -389,6 +389,7 @@
     "providerAdded": "Provider added",
     "officialProviderExists": "This official provider already exists — no need to add it again",
     "switchSuccess": "Switch successful!",
+    "claudeOpenSessionsHint": "In sessions already open, pick a model again with /model. If you get a 401, send the message again.",
     "codexRestartRequired": "Switched successfully. Restart the client to apply changes.",
     "geminiRestartRequired": "Switched successfully. Restart Gemini CLI to apply changes.",
     "grokBuildRestartRequired": "Switched successfully. Restart Grok Build CLI to apply changes.",

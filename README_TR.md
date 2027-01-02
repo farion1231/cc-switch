@@ -449,7 +449,7 @@ CC Switch yirmi aracı destekler: **Claude Code**, **Claude Desktop**, **Codex**
 
 Araca bağlıdır:
 
-- **Claude Code**: sağlayıcı verilerinin anlık değiştirilmesini destekler — yeniden başlatma gerekmez.
+- **Claude Code**: sağlayıcı verilerinin anlık değiştirilmesini destekler — yeniden başlatma gerekmez. Üçüncü taraf bir sağlayıcıdan resmî sağlayıcıya döndükten sonra açık oturumlarda modeli `/model` ile yeniden seçin.
 - **Codex, Gemini CLI, Grok Build**: değişikliklerin etkili olması için terminalinizi veya CLI aracını yeniden başlatın (CC Switch geçişten sonra sizi hatırlatır). Yönlendirme modunda istekler hemen yeni sağlayıcıya gider, ancak geçiş modeli değiştiriyorsa üç araç da yine de yeniden başlatma gerektirebilir.
 - **Antigravity**: yeni başlatılan `agy` değişikliği hemen alır; Antigravity masaüstü uygulaması yapılandırmasını yalnızca açılışta okur, bu yüzden onu yeniden başlatın.
 - **Birleştirme modu**: Claude Code'un birleştirilmiş modellerindeki değişiklikler hemen geçerli olur; Codex'te Birleştirme'ye girmek veya çıkmak ve birleştirilmiş model listesini değiştirmek tam yeniden başlatma gerektirir — sonraki maddeye bakın. Claude Desktop ve Antigravity de yeni model listesini görmek için yeniden başlatılmalıdır.

@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import type { AppId } from "@/lib/api";
 import { appHas } from "@/config/appSpecs";
+import { claudeOfficialSwitchToastExtras } from "@/utils/claudeOfficialSwitchHint";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { providersApi } from "@/lib/api/providers";
 import { proxyApi } from "@/lib/api/proxy";
@@ -97,10 +98,13 @@ export function useModeActions(app: AppId) {
       directProviderId,
       useProviderId,
       providerName,
+      toOfficial = false,
     }: {
       directProviderId: string | null;
       useProviderId?: string;
       providerName: string;
+      /** 回到直连后用的是官方卡 */
+      toOfficial?: boolean;
     }) => {
       setPending(true);
       try {
@@ -130,6 +134,9 @@ export function useModeActions(app: AppId) {
         } else {
           showSuccessWithDesktopRestart(app, exitMessage, t, {
             closeButton: true,
+            ...(app === "claude" && toOfficial
+              ? claudeOfficialSwitchToastExtras(t)
+              : {}),
           });
         }
       } catch (error) {

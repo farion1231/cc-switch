@@ -449,7 +449,7 @@ O CC Switch suporta vinte ferramentas: **Claude Code**, **Claude Desktop**, **Co
 
 Depende da ferramenta:
 
-- **Claude Code**: suporta a troca a quente dos dados do provedor — não precisa reiniciar.
+- **Claude Code**: suporta a troca a quente dos dados do provedor — não precisa reiniciar. Depois de voltar de um provedor de terceiros para o oficial, escolha o modelo novamente com `/model` nas sessões já abertas.
 - **Codex, Gemini CLI, Grok Build**: reinicie o terminal ou a ferramenta de CLI para que as alterações entrem em vigor (o CC Switch avisa após a alternância). No modo Roteamento, as solicitações vão imediatamente para o novo provedor, mas as três ferramentas ainda podem precisar de reinício se a alternância mudar o modelo.
 - **Antigravity**: um `agy` recém-iniciado captura a mudança na hora; o aplicativo desktop Antigravity só lê sua configuração ao iniciar, então reinicie-o.
 - **Modo Agregação**: mudanças nos modelos agregados do Claude Code entram em vigor imediatamente; para o Codex, entrar ou sair da Agregação e alterar a lista de modelos agregados exigem um reinício completo — veja a próxima pergunta. Claude Desktop e Antigravity também precisam reiniciar para ver a nova lista de modelos.

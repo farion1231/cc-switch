@@ -389,6 +389,7 @@
     "providerAdded": "Provedor adicionado",
     "officialProviderExists": "Este provedor oficial já existe — não é necessário adicioná-lo novamente",
     "switchSuccess": "Alternância realizada com sucesso!",
+    "claudeOpenSessionsHint": "Nas sessões já abertas, escolha o modelo novamente com /model. Se aparecer um erro 401, envie a mensagem de novo.",
     "codexRestartRequired": "Alternância realizada com sucesso. Reinicie o cliente para aplicar as alterações.",
     "geminiRestartRequired": "Alternado com êxito. Reinicie o Gemini CLI para aplicar as alterações.",
     "grokBuildRestartRequired": "Alternância realizada com sucesso. Reinicie o Grok Build CLI para aplicar as alterações.",

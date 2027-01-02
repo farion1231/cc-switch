@@ -30,6 +30,7 @@ import {
   useDeleteProviderMutation,
   useSwitchProviderMutation,
 } from "@/lib/query";
+import type { ProvidersQueryData } from "@/lib/query/queries";
 import { providerUsageKeys } from "@/lib/query/usage";
 import {
   routeSwitchNeedsRestart,
@@ -44,6 +45,7 @@ import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
+import { claudeOfficialSwitchToastExtras } from "@/utils/claudeOfficialSwitchHint";
 import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { appHas } from "@/config/appSpecs";
@@ -259,6 +261,13 @@ export function useProviderActions(
         return;
       }
 
+      // 切换后列表会刷新，先记下切走的是哪家
+      const list = queryClient.getQueryData<ProvidersQueryData>([
+        "providers",
+        activeApp,
+      ]);
+      const previous = list?.providers[list.currentProviderId];
+
       try {
         const result = await switchProviderMutation.mutateAsync(provider.id);
         await syncClaudePlugin(provider);
@@ -341,8 +350,15 @@ export function useProviderActions(
           const message = result?.route
             ? routeSwitchNotification(result.route, activeApp, provider.name, t)
             : t(messageKey, { defaultValue: defaultMessage });
+          const leavesThirdParty =
+            activeApp === "claude" &&
+            !result?.route &&
+            provider.category === "official" &&
+            !!previous &&
+            previous.category !== "official";
           const toastOptions = {
             closeButton: true,
+            ...(leavesThirdParty ? claudeOfficialSwitchToastExtras(t) : {}),
             ...splitExtras,
           };
           if (

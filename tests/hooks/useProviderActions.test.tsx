@@ -277,6 +277,55 @@ describe("useProviderActions", () => {
     },
   );
 
+  describe("open Claude Code sessions hint", () => {
+    const official = createProvider({ id: "official", category: "official" });
+    const official2 = createProvider({
+      id: "official-2",
+      category: "official",
+    });
+    const thirdParty = createProvider({ id: "third", category: "custom" });
+
+    async function switchFrom(
+      app: "claude" | "gemini",
+      from: Provider | null,
+      to: Provider,
+    ) {
+      switchProviderMutateAsync.mockResolvedValueOnce(undefined);
+      settingsApiGetMock.mockResolvedValue({});
+      const { wrapper, queryClient } = createWrapper();
+      queryClient.setQueryData(["providers", app], {
+        providers: { official, "official-2": official2, third: thirdParty },
+        currentProviderId: from?.id ?? "",
+      });
+      const { result } = renderHook(() => useProviderActions(app), {
+        wrapper,
+      });
+      await act(async () => {
+        await result.current.switchProvider(to);
+      });
+      expect(toastSuccessMock).toHaveBeenCalledTimes(1);
+      return toastSuccessMock.mock.calls[0][1];
+    }
+
+    it("shows when Claude goes from a third party back to official", async () => {
+      expect(await switchFrom("claude", thirdParty, official)).toEqual(
+        expect.objectContaining({
+          closeButton: true,
+          description: expect.stringContaining("/model"),
+        }),
+      );
+    });
+
+    it.each([
+      ["official to official", "claude", official, official2],
+      ["official to third party", "claude", official, thirdParty],
+      ["no previous provider", "claude", null, official],
+      ["another app", "gemini", thirdParty, official],
+    ] as const)("stays hidden: %s", async (_name, app, from, to) => {
+      expect(await switchFrom(app, from, to)).toEqual({ closeButton: true });
+    });
+  });
+
   it("keeps a client reload hint when a routed switch rewrites Codex configuration", async () => {
     switchProviderMutateAsync.mockResolvedValueOnce({
       warnings: [],
