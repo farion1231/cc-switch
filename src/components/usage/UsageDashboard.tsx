@@ -1,3 +1,4 @@
+import { useVisibleMinuteTicker } from "@/hooks/useVisibleMinuteTicker";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -132,16 +133,6 @@ let lastManualSessionSyncAt: number | null = null;
 /** 测试用：重置模块级的上次同步时间。 */
 export function resetUsageSyncClockForTests() {
   lastManualSessionSyncAt = null;
-}
-
-/** 每 30 秒重渲染一次，让「N 分钟前同步」跟着走。 */
-function useMinuteTicker() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
 }
 
 const LOG_PAGE_SIZE_OPTIONS = LOG_PAGE_SIZES.map(Number);
@@ -396,7 +387,7 @@ export function UsageDashboard({
   });
   const lastSyncAt = Math.max(lastManualSyncAt ?? 0, lastScanAt ?? 0) || null;
   const [containerRef, measuredWidth] = useElementWidth<HTMLDivElement>();
-  const now = useMinuteTicker();
+  const now = useVisibleMinuteTicker();
 
   // 测量不到（测试环境）按宽窗口排
   const width = measuredWidth || 1000;
