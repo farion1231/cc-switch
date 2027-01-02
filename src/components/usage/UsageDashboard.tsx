@@ -75,6 +75,7 @@ import type { UsageDisplaySettings } from "@/types";
 import { UsageDateRangePicker } from "./UsageDateRangePicker";
 import { UsageHeatmap } from "./UsageHeatmap";
 import { UsageExportDialog } from "./UsageExportDialog";
+import { useAppSpotlight } from "./useAppSpotlight";
 import {
   LOG_PAGE_SIZES,
   type LogPageSize,
@@ -335,6 +336,7 @@ export function UsageDashboard({
   );
   const [model, setModel] = useState<string | undefined>(undefined);
   const [statusCode, setStatusCode] = useState<number | undefined>(undefined);
+  const spotlight = useAppSpotlight();
 
   // 请求日志显示哪些列在「设置」页签里改，这里只按设置画
   const logColumns = resolveRequestLogColumns(usageDisplay?.requestLogColumns);
@@ -999,6 +1001,7 @@ export function UsageDashboard({
           model={model}
           refreshIntervalMs={0}
           onApplyRange={applyRange}
+          spotlight={spotlight}
         />
       ) : (
         <UsageTrendChart
@@ -1008,6 +1011,7 @@ export function UsageDashboard({
           providerName={providerName}
           model={model}
           refreshIntervalMs={0}
+          spotlight={spotlight}
         />
       )}
     </section>

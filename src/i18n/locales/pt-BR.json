@@ -2770,6 +2770,11 @@
       "cost": "Custo",
       "requestsLegend": "Solicitações",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "breakdown": "Divisão do uso",
+      "byModel": "Por modelo",
+      "unknownModel": "Modelo desconhecido",
+      "otherModels": "Outros modelos",
+      "byApp": "Por app",
       "hourly": "por hora",
       "daily": "diário"
     },

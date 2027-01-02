@@ -118,11 +118,10 @@ export interface UsageSummaryByApp {
   summary: UsageSummary;
 }
 
-export interface DailyStats {
-  date: string;
+export interface RuntimeTrendStats {
+  appType: string;
   requestCount: number;
   totalCost: string;
-  totalTokens: number;
   totalInputTokens: number;
   totalOutputTokens: number;
   totalCacheCreationTokens: number;
@@ -164,6 +163,20 @@ export interface AgentActivitySummary {
   skillsUsedOnceOrTwice: number;
   /** 扫描还在进行，上面的次数不完整 */
   scanning: boolean;
+}
+
+export interface ModelTrendStats {
+  model: string;
+  requestCount: number;
+  totalCost: number;
+  totalTokens: number;
+}
+
+export interface DailyStats extends Omit<RuntimeTrendStats, "appType"> {
+  date: string;
+  runtimeStats?: RuntimeTrendStats[];
+  modelStats?: ModelTrendStats[];
+  totalTokens: number;
 }
 
 export interface ProviderStats {
