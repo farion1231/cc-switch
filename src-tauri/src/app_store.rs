@@ -26,7 +26,7 @@ pub fn get_app_config_dir_override() -> Option<PathBuf> {
     override_cache().read().ok()?.clone()
 }
 
-fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
+pub(crate) fn read_override_from_store(app: &tauri::AppHandle) -> Option<PathBuf> {
     let store = match app.store_builder("app_paths.json").build() {
         Ok(store) => store,
         Err(e) => {
@@ -101,7 +101,7 @@ pub fn set_app_config_dir_to_store(
         .save()
         .map_err(|e| AppError::Message(format!("保存 Store 失败: {e}")))?;
 
-    refresh_app_config_dir_override(app);
+    // The active root belongs to the open SQLite connection until restart.
     Ok(())
 }
 
@@ -145,4 +145,57 @@ mod tests {
             temp.path().join(r"custom\dir")
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+#[serial_test::serial]
+fn import_backs_up_the_open_database_even_if_the_root_changes() {
+    let _home = crate::test_support::TestHome::new();
+    let old = tempfile::tempdir().unwrap();
+    let new = tempfile::tempdir().unwrap();
+    update_cached_override(Some(old.path().into()));
+    let db = crate::Database::init().unwrap();
+    let sql = db.export_sql_string().unwrap();
+    let before = db.import_sql_string(&sql).unwrap();
+    assert!(!before.is_empty());
+    db.save_prompt(
+        &crate::AppType::Codex,
+        &crate::Prompt {
+            id: "p".into(),
+            name: "Original".into(),
+            content: "local".into(),
+            description: None,
+            enabled: false,
+            created_at: None,
+            updated_at: None,
+        },
+    )
+    .unwrap();
+    update_cached_override(Some(new.path().into()));
+    let backup = db.import_sql_string(&sql);
+    update_cached_override(None);
+    let backup = backup.unwrap();
+    let snapshot = rusqlite::Connection::open_with_flags(
+        old.path().join("backups").join(format!("{backup}.db")),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    assert_eq!(
+        snapshot
+            .query_row("SELECT content FROM prompts WHERE id = 'p'", [], |row| {
+                row.get::<_, String>(0)
+            })
+            .unwrap(),
+        "local"
+    );
+    assert!(!new.path().join("backups").exists());
+    assert!(
+        db.get_prompts(&crate::AppType::Codex).unwrap().is_empty(),
+        "import did not run"
+    );
+    assert!(
+        !backup.is_empty(),
+        "SQL import replaced existing data with no safety backup"
+    );
 }
