@@ -1,4 +1,19 @@
 {
+  "codexProbe": {
+    "rejected": "Solicitação rejeitada. Verifique o ID do modelo e o acesso da conta.",
+    "policyCapacity": "Capacidade indisponível por restrição de política",
+    "title": "Verificar capacidade",
+    "hint": "Informe o ID do modelo. Uma solicitação real pode consumir parte da cota. Um erro de capacidade não confirma restrição na conta.",
+    "run": "Executar verificação",
+    "pending": "Verificando…",
+    "available": "Solicitação bem-sucedida",
+    "capacity": "Sem capacidade disponível",
+    "quota": "Cota esgotada",
+    "rate": "Limite de requisições (429)",
+    "auth": "Erro de autenticação ou acesso",
+    "network": "Erro de rede ou tempo limite",
+    "unknown": "Inconclusivo"
+  },
   "common": {
     "unsavedLeaveTitle": "Alterações não salvas",
     "unsavedLeaveMessage": "Se você sair, as alterações nesta página do editor não serão salvas.",
