@@ -417,10 +417,13 @@ pub(crate) fn build_agy_wsl_models_spec(
     })
 }
 
-/// Collect global proxy env pairs for background `agy` runs in WSL.
+/// Collect global or system proxy env pairs for background `agy` runs in WSL,
+/// matching native `agy_config::background_command`.
 #[cfg(target_os = "windows")]
 pub(crate) fn background_proxy_env() -> Vec<(&'static str, String)> {
-    let Some(url) = crate::proxy::http_client::get_current_proxy_url() else {
+    let Some(url) =
+        crate::proxy::http_client::subprocess_proxy_url("https://cloudcode-pa.googleapis.com/")
+    else {
         return Vec::new();
     };
     crate::services::claude_account::login::global_proxy_env(&url, true, |key| {
