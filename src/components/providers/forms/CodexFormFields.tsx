@@ -102,6 +102,7 @@ import {
   UpstreamStreamModeField,
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
+import { ImageCapField } from "./ImageCapField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { PeakPricingField } from "./PeakPricingField";
 import { cn } from "@/lib/utils";
@@ -265,6 +266,8 @@ interface CodexFormFieldsProps {
   /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
   upstreamStreamMode?: UpstreamStreamModeChoice;
   onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
+  imageCap?: string;
+  onImageCapChange?: (value: string) => void;
 
   /**
    * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
@@ -551,6 +554,8 @@ export function CodexFormFields({
   onLocalProxyBodyOverrideChange,
   upstreamStreamMode = "auto",
   onUpstreamStreamModeChange,
+  imageCap,
+  onImageCapChange,
   variant = "classic",
   directModeFormatNotice,
   errorFor,
@@ -679,6 +684,7 @@ export function CodexFormFields({
   const hasRequestOverrides = Boolean(
     localProxyHeadersOverride.trim() ||
       localProxyBodyOverride.trim() ||
+      imageCap ||
       upstreamStreamMode !== "auto",
   );
   const hasAnyAdvancedValue =
@@ -1725,9 +1731,17 @@ export function CodexFormFields({
     </>
   );
 
-  // 峰谷计价之后的几项只在路由模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
-  // Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过，不显示。
-  const userAgentAndOverrides = isCopilotPreset ? null : (
+  const imageCapField = onImageCapChange && (
+    <ImageCapField
+      id="codex-image-cap"
+      value={imageCap ?? ""}
+      onChange={onImageCapChange}
+    />
+  );
+  // Copilot 跳过 UA 和请求覆盖，仍按供应商上限裁剪图片。
+  const routeOptions = isCopilotPreset ? (
+    imageCapField
+  ) : (
     <>
       {onPeakPricingChange && (
         <PeakPricingField
@@ -1769,6 +1783,7 @@ export function CodexFormFields({
             onChange={onUpstreamStreamModeChange}
           />
         )}
+        {imageCapField}
         <LocalProxyRequestOverridesField
           headersJson={localProxyHeadersOverride}
           bodyJson={localProxyBodyOverride}
@@ -2392,7 +2407,7 @@ export function CodexFormFields({
                 value={proxyUrl}
                 onChange={onProxyUrlChange}
               />
-              {userAgentAndOverrides}
+              {routeOptions}
             </div>
           </CollapsibleContent>
         </Collapsible>
@@ -2720,7 +2735,7 @@ export function CodexFormFields({
                 value={proxyUrl}
                 onChange={onProxyUrlChange}
               />
-              {userAgentAndOverrides}
+              {routeOptions}
             </div>
           </CollapsibleContent>
         </Collapsible>

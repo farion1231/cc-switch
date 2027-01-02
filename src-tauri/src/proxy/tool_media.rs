@@ -248,14 +248,13 @@ pub(crate) fn strip_media_from_tool_value(
     replacement_block: &Value,
     replacement_text: &str,
 ) -> usize {
-    strip_media_from_tool_value_at_depth(
+    strip_tool_media(
         value,
         media_parts,
         scope,
         replacement_block,
         replacement_text,
         false,
-        0,
     )
 }
 
@@ -270,14 +269,13 @@ pub(crate) fn strip_and_clamp_media_from_tool_value(
     replacement_block: &Value,
     replacement_text: &str,
 ) -> usize {
-    let replaced = strip_media_from_tool_value_at_depth(
+    let replaced = strip_tool_media(
         value,
         media_parts,
         scope,
         replacement_block,
         replacement_text,
         true,
-        0,
     );
     if replaced > 0 {
         clamp_base64ish_strings(value);
@@ -352,29 +350,68 @@ fn tool_output_contains_media_at_depth(value: &Value, scope: ToolMediaScope, dep
     }
 }
 
-fn strip_media_from_tool_value_at_depth(
+fn strip_tool_media(
     value: &mut Value,
     media_parts: &mut Vec<Value>,
     scope: ToolMediaScope,
     replacement_block: &Value,
     replacement_text: &str,
     clamp_parsed_strings: bool,
-    depth: usize,
 ) -> usize {
-    if depth > MAX_MEDIA_TRAVERSAL_DEPTH {
+    walk_tool_value(value, usize::MAX, clamp_parsed_strings, &mut |part, _| {
+        match part {
+            Value::String(text) if scope.allows(ToolMediaKind::Image) => {
+                media_parts.push(whole_string_image_data_url(text)?);
+                *text = replacement_text.to_string();
+            }
+            Value::Object(_) => {
+                media_parts.push(chat_media_part_from_tool_part(part, scope)?);
+                *part = replacement_block.clone();
+            }
+            _ => return None,
+        }
+        Some(ToolEdit::Handled(1))
+    })
+}
+
+pub(super) enum ToolEdit {
+    /// Number of replacements in the current part. Zero during a counting pass.
+    Handled(usize),
+    /// An untyped object may have both an image URL and nested content.
+    ReplacedField,
+}
+
+/// Visit tool output in wire order. The visitor's second argument indicates
+/// JSON decoded from a string. None descends into a container. Only replacements
+/// spend the limit or cause a JSON string to be serialized again.
+pub(super) fn walk_tool_value(
+    value: &mut Value,
+    limit: usize,
+    clamp_parsed_strings: bool,
+    visit: &mut impl FnMut(&mut Value, bool) -> Option<ToolEdit>,
+) -> usize {
+    walk_tool_value_at_depth(value, limit, clamp_parsed_strings, visit, 0, false)
+}
+
+fn walk_tool_value_at_depth(
+    value: &mut Value,
+    limit: usize,
+    clamp_parsed_strings: bool,
+    visit: &mut impl FnMut(&mut Value, bool) -> Option<ToolEdit>,
+    depth: usize,
+    in_json_string: bool,
+) -> usize {
+    if depth > MAX_MEDIA_TRAVERSAL_DEPTH || limit == 0 {
         return 0;
     }
+    let replaced_field = match visit(value, in_json_string) {
+        Some(ToolEdit::Handled(replaced)) => return replaced,
+        Some(ToolEdit::ReplacedField) => 1,
+        None => 0,
+    };
 
     match value {
         Value::String(text) => {
-            if scope.allows(ToolMediaKind::Image) {
-                if let Some(media_part) = whole_string_image_data_url(text) {
-                    media_parts.push(media_part);
-                    *text = replacement_text.to_string();
-                    return 1;
-                }
-            }
-
             let trimmed = text.trim();
             if trimmed.is_empty() {
                 return 0;
@@ -382,14 +419,13 @@ fn strip_media_from_tool_value_at_depth(
             let Ok(mut parsed) = serde_json::from_str::<Value>(trimmed) else {
                 return 0;
             };
-            let replaced = strip_media_from_tool_value_at_depth(
+            let replaced = walk_tool_value_at_depth(
                 &mut parsed,
-                media_parts,
-                scope,
-                replacement_block,
-                replacement_text,
+                limit,
                 clamp_parsed_strings,
+                visit,
                 depth + 1,
+                true,
             );
             if replaced > 0 {
                 if clamp_parsed_strings {
@@ -399,45 +435,73 @@ fn strip_media_from_tool_value_at_depth(
             }
             replaced
         }
-        Value::Array(items) => items
-            .iter_mut()
-            .map(|item| {
-                strip_media_from_tool_value_at_depth(
+        Value::Array(items) => {
+            let mut replaced = 0;
+            for item in items {
+                if replaced == limit {
+                    break;
+                }
+                replaced += walk_tool_value_at_depth(
                     item,
-                    media_parts,
-                    scope,
-                    replacement_block,
-                    replacement_text,
+                    limit - replaced,
                     clamp_parsed_strings,
+                    visit,
                     depth + 1,
-                )
-            })
-            .sum(),
-        Value::Object(_) => {
-            if let Some(media_part) = chat_media_part_from_tool_part(value, scope) {
-                media_parts.push(media_part);
-                *value = replacement_block.clone();
-                return 1;
+                    in_json_string,
+                );
             }
-
-            value
-                .as_object_mut()
-                .expect("object match arm must remain an object")
-                .get_mut("content")
-                .map(|content| {
-                    strip_media_from_tool_value_at_depth(
+            replaced
+        }
+        Value::Object(object) => {
+            replaced_field
+                + object.get_mut("content").map_or(0, |content| {
+                    walk_tool_value_at_depth(
                         content,
-                        media_parts,
-                        scope,
-                        replacement_block,
-                        replacement_text,
+                        limit - replaced_field,
                         clamp_parsed_strings,
+                        visit,
                         depth + 1,
+                        in_json_string,
                     )
                 })
-                .unwrap_or(0)
         }
         _ => 0,
+    }
+}
+
+/// A loose tool payload can contain unrelated fields. Only the URL itself
+/// represents an image, and a non-image data URI is ordinary tool data.
+pub(super) fn loose_image_url_mut(part: &mut Value) -> Option<&mut Value> {
+    let image = part.get_mut("image_url")?;
+    let url = if image.is_object() {
+        image.get_mut("url")?
+    } else {
+        image
+    };
+    is_image_base64_data_url(url.as_str()?.trim()).then_some(url)
+}
+
+/// Chat bridges stringify file references they cannot turn into images.
+pub(super) fn is_tool_image(part: &Value, allow_file_refs: bool) -> bool {
+    match part {
+        Value::String(text) => whole_string_image_data_url(text).is_some(),
+        Value::Object(_) => {
+            let file_id = match part.get("type").and_then(Value::as_str) {
+                Some("input_image") => part.get("file_id"),
+                Some("image") => part
+                    .get("source")
+                    .filter(|source| source.get("type").and_then(Value::as_str) == Some("file"))
+                    .and_then(|source| source.get("file_id")),
+                Some("image_url") => None,
+                _ => return false,
+            };
+            (allow_file_refs
+                && file_id
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| !id.is_empty()))
+                || tool_media_kind(part) == Some(ToolMediaKind::Image)
+        }
+        _ => false,
     }
 }
 

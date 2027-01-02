@@ -1384,19 +1384,35 @@ describe("ClaudeDesktopProviderForm", () => {
       expect(onSubmit.mock.calls[0][0].meta.billingMultiplier).toBe("0.5");
     });
 
-    it("Copilot 卡不显示入口，保存时原有的值不变", async () => {
-      const { onSubmit } = renderForm(
+    it("Copilot 卡的高级选项只显示范围提示和图片上限，保留已有请求覆盖", async () => {
+      const { onSubmit, unmount } = renderForm(
         card(
           { claudeDesktopMode: "proxy", ...saved },
           "https://api.githubcopilot.com",
         ),
       );
 
-      expect(screen.queryByRole("button", advancedToggle)).toBeNull();
+      const cap = () =>
+        screen.getByLabelText("单请求图片上限", { selector: "input" });
+      const toggle = screen.getByRole("button", advancedToggle);
+      expect(toggle).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByLabelText("单请求图片上限")).toBeNull();
+      fireEvent.click(toggle);
+      expect(
+        screen.getByText("以下设置只在路由、聚合模式下生效。"),
+      ).toBeVisible();
+      expect(screen.queryByPlaceholderText(/Mozilla/)).toBeNull();
+      expect(screen.queryByText("上游流式")).toBeNull();
+      expect(screen.queryByPlaceholderText(/X-Provider/)).toBeNull();
+      type(cap(), "20");
       save();
 
       await waitFor(() => expect(onSubmit).toHaveBeenCalledOnce());
-      expect(onSubmit.mock.calls[0][0].meta).toMatchObject(saved);
+      const { meta } = onSubmit.mock.calls[0][0];
+      expect(meta).toMatchObject({ ...saved, imageCap: 20 });
+      unmount();
+      renderForm(card(meta, "https://api.githubcopilot.com"));
+      expect(cap()).toHaveValue("20");
     });
 
     it("官方卡不显示入口", () => {

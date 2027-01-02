@@ -23,6 +23,7 @@ pub mod handler_context;
 mod handlers;
 pub mod http_client;
 pub mod hyper_client;
+pub(crate) mod image_cap_rectifier;
 pub(crate) mod json_canonical;
 pub mod log_codes;
 pub(crate) mod loopback_probe;

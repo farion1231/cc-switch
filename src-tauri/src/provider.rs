@@ -783,6 +783,10 @@ pub struct ProviderMeta {
     /// （见 `proxy::upstream_stream_mode`）。其余值按缺省处理，留给同步往返。
     #[serde(rename = "upstreamStreamMode", skip_serializing_if = "Option::is_none")]
     pub upstream_stream_mode: Option<String>,
+    /// 单请求图片上限：本地路由发给这家供应商的请求最多携带这么多张图片，
+    /// 超出时丢弃最旧的图片。`None` 与 0 都表示不限制（0 只会出现在手改数据时）。
+    #[serde(rename = "imageCap", skip_serializing_if = "Option::is_none")]
+    pub image_cap: Option<usize>,
     /// 累加模式应用中，该 provider 是否已写入 live config。
     /// `None` 表示旧数据/未知状态，`Some(false)` 表示明确仅存在于数据库中。
     #[serde(rename = "liveConfigManaged", skip_serializing_if = "Option::is_none")]
@@ -1535,6 +1539,27 @@ mod tests {
 
         let parsed: ProviderMeta = serde_json::from_value(value).expect("deserialize ProviderMeta");
         assert_eq!(parsed.max_output_tokens, Some(64000));
+    }
+
+    #[test]
+    fn provider_meta_roundtrips_image_cap() {
+        let meta = ProviderMeta {
+            image_cap: Some(20),
+            ..ProviderMeta::default()
+        };
+
+        let value = serde_json::to_value(&meta).expect("serialize ProviderMeta");
+        assert_eq!(value.get("imageCap").and_then(|v| v.as_u64()), Some(20));
+        assert!(value.get("image_cap").is_none());
+
+        let parsed: ProviderMeta = serde_json::from_value(value).expect("deserialize ProviderMeta");
+        assert_eq!(parsed.image_cap, Some(20));
+    }
+
+    #[test]
+    fn provider_meta_omits_image_cap_when_none() {
+        let value = serde_json::to_value(ProviderMeta::default()).expect("serialize ProviderMeta");
+        assert!(value.get("imageCap").is_none());
     }
 
     #[test]

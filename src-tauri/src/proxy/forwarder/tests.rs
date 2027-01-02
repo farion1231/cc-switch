@@ -5588,6 +5588,38 @@ mod bookkeeping {
             .await
     }
 
+    /// 故障转移后，未设上限的第二家应收到完整的原始请求。
+    #[tokio::test]
+    async fn image_cap_trims_only_the_capped_provider() {
+        let capped_up = upstream(vec![error(500, "boom")]).await;
+        let uncapped_up = upstream(vec![ok()]).await;
+        let mut capped = provider("capped", &capped_up);
+        capped.meta = Some(crate::provider::ProviderMeta {
+            image_cap: Some(1),
+            ..Default::default()
+        });
+        let uncapped = provider("uncapped", &uncapped_up);
+        let fwd = forwarder(2, "capped");
+        let mut body = plain_body();
+        let newest = json!({
+            "type": "image",
+            "source": { "type": "base64", "media_type": "image/png", "data": "bmV3" }
+        });
+        body["messages"][0]["content"] = json!([
+            { "type": "image", "source": { "type": "file", "file_id": "file-old" } },
+            newest
+        ]);
+
+        let result = send(&fwd, vec![capped, uncapped], body.clone()).await;
+
+        assert_eq!(result.ok().map(|r| r.provider.id), Some("uncapped".into()));
+        let first = capped_up.requests.lock().await;
+        let content = &first[0]["messages"][0]["content"];
+        assert_eq!(content[0]["type"], "text");
+        assert_eq!(content[1], newest);
+        assert_eq!(uncapped_up.requests.lock().await[0], body);
+    }
+
     fn ok() -> (u16, Value) {
         (
             200,

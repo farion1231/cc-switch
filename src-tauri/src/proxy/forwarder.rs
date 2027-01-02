@@ -249,6 +249,20 @@ impl RequestForwarder {
         replaced_media
     }
 
+    /// 协议转换后，按当前供应商的上限裁剪最旧的图片。
+    fn apply_image_cap(&self, body: &mut Value, provider: &Provider) -> usize {
+        let Some(removed) = super::image_cap_rectifier::prune_for_provider(body, provider) else {
+            return 0;
+        };
+        if removed > 0 {
+            log::info!(
+                "[ImageCap] Dropped {removed} old image(s) for provider={}",
+                provider.id
+            );
+        }
+        removed
+    }
+
     /// 反应式 media 重试判定：上游因图片输入报错后，是否应替换图片块并对同一供应商重试一次。
     ///
     /// 受 `enabled && request_media_fallback` 管辖；不涉及 `request_media_heuristic`——
@@ -2478,8 +2492,8 @@ impl RequestForwarder {
                 privacy_dirty |= apply_local_proxy_body_overrides(&mut filtered_body, overrides);
             }
         }
-        // 请求体到这里定稿；之后只读不改（日志哈希、序列化）
         let mut filtered_body = prepare_upstream_request_body(filtered_body);
+        privacy_dirty |= self.apply_image_cap(&mut filtered_body, provider) > 0;
         if privacy_dirty {
             self.apply_privacy_filter(app_type, &mut filtered_body, "upstream");
         }
