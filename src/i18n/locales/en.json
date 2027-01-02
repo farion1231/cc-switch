@@ -4925,10 +4925,8 @@
       "showAll": "Show all limits"
     },
     "pace": {
-      "behind": "{{elapsed}}% elapsed ({{diff}}% under pace)",
-      "ahead": "{{elapsed}}% elapsed ({{diff}}% over pace)",
-      "fast": "{{elapsed}}% elapsed ({{diff}}% over pace, rapid)",
-      "onPace": "{{elapsed}}% elapsed (on pace)",
+      "progress": "{{elapsed}}% elapsed ({{used}}% used)",
+      "fast": "{{elapsed}}% elapsed ({{used}}% used, rapid)",
       "notStarted": "Window not started yet; nothing used",
       "badgeRoomy": "Roomy",
       "badgeNormal": "OK",

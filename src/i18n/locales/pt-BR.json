@@ -4924,10 +4924,8 @@
       "showAll": "Mostrar todos os limites"
     },
     "pace": {
-      "behind": "{{elapsed}}% decorrido ({{diff}}% abaixo do ritmo)",
-      "ahead": "{{elapsed}}% decorrido ({{diff}}% acima do ritmo)",
-      "fast": "{{elapsed}}% decorrido ({{diff}}% acima do ritmo, rápido)",
-      "onPace": "{{elapsed}}% decorrido (no ritmo)",
+      "progress": "{{elapsed}}% decorrido ({{used}}% usado)",
+      "fast": "{{elapsed}}% decorrido ({{used}}% usado, rápido)",
       "notStarted": "Janela ainda não iniciada; nada usado",
       "badgeRoomy": "Folgado",
       "badgeNormal": "OK",

@@ -4925,10 +4925,8 @@
       "showAll": "查看各檔額度"
     },
     "pace": {
-      "behind": "時間進度 {{elapsed}}%（低於進度 {{diff}}%）",
-      "ahead": "時間進度 {{elapsed}}%（超出進度 {{diff}}%）",
-      "fast": "時間進度 {{elapsed}}%（超出進度 {{diff}}%，消耗極快）",
-      "onPace": "時間進度 {{elapsed}}%（與進度持平）",
+      "progress": "時間進度 {{elapsed}}%（消耗進度 {{used}}%）",
+      "fast": "時間進度 {{elapsed}}%（消耗進度 {{used}}%，消耗極快）",
       "notStarted": "週期尚未開始，額度未使用",
       "badgeRoomy": "寬裕",
       "badgeNormal": "正常",
