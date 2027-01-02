@@ -1,0 +1,96 @@
+{
+  "version": "4.0.68",
+  "items": [
+    {
+      "type": "new",
+      "zh": "共用提示词：写一份，多个应用一起用、一起更新",
+      "zh-TW": "共用提示詞：寫一份，多個應用一起用、一起更新",
+      "en": "Shared prompts: write once, use and update them in several apps",
+      "ja": "共通プロンプト：1 つ書けば、複数のアプリで使えてまとめて更新"
+    },
+    {
+      "type": "new",
+      "zh": "用量趋势图和热力图可以按模型或应用拆开看",
+      "zh-TW": "用量趨勢圖和熱力圖可以按模型或應用拆開看",
+      "en": "Split the usage trend chart and heatmap by model or app",
+      "ja": "使用量のトレンドグラフとヒートマップをモデル別、アプリ別に表示"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 直连时，可以自动更新供应商的模型列表",
+      "zh-TW": "Codex 直連時，可以自動更新供應商的模型列表",
+      "en": "Codex can update a provider's model list by itself in Direct mode",
+      "ja": "Codex の直接接続で、プロバイダーのモデル一覧を自動更新可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "修复中文 Linux 系统上 AppImage 点输入框就卡死",
+      "zh-TW": "修復中文 Linux 系統上 AppImage 點輸入框就卡死",
+      "en": "Fixed the Linux AppImage freezing on Chinese systems when clicking a text field",
+      "ja": "中国語環境の Linux で、AppImage の入力欄をクリックすると固まる問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复并行工具调用的参数混在一起，会话一直报 400",
+      "zh-TW": "修復並行工具呼叫的參數混在一起，工作階段一直報 400",
+      "en": "Fixed mixed-up arguments of parallel tool calls that left sessions failing with 400",
+      "ja": "並列のツール呼び出しで引数が混ざり、400 エラーが続く問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "Claude Code 预设写明上下文窗口，避免长对话压缩太晚",
+      "zh-TW": "Claude Code 預設寫明上下文視窗，避免長對話壓縮太晚",
+      "en": "Claude Code presets now state the context window, so long chats are compacted in time",
+      "ja": "Claude Code のプリセットにコンテキスト上限を明記し、圧縮の遅れを防止"
+    },
+    {
+      "type": "new",
+      "zh": "会话页可以查看 Grok Build 2.x 的会话",
+      "zh-TW": "工作階段頁可以檢視 Grok Build 2.x 的工作階段",
+      "en": "The Sessions page now shows Grok Build 2.x sessions",
+      "ja": "セッションページで Grok Build 2.x のセッションを表示"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 聚合模式下，自动审批可以跟随主模型的供应商",
+      "zh-TW": "Codex 聚合模式下，自動審批可以跟隨主模型的供應商",
+      "en": "Auto Review can use the main model's provider in Codex Aggregation mode",
+      "ja": "Codex の集約モードで、自動承認をメインモデルのプロバイダーに合わせられるように"
+    },
+    {
+      "type": "improve",
+      "zh": "中文、日文、韩文界面的 Token 数改用「万 / 亿」显示",
+      "zh-TW": "中文、日文、韓文介面的 Token 數改用「萬 / 億」顯示",
+      "en": "Token counts use 万 / 亿 units in the Chinese, Japanese and Korean interfaces",
+      "ja": "中国語、日本語、韓国語の画面で Token 数を「万 / 億」で表示"
+    },
+    {
+      "type": "new",
+      "zh": "Pi 用 /login 登录的渠道会显示成只读卡片",
+      "zh-TW": "Pi 用 /login 登入的管道會顯示成唯讀卡片",
+      "en": "Pi channels signed in with /login appear as read-only cards",
+      "ja": "Pi の /login でログインしたチャネルを読み取り専用カードで表示"
+    },
+    {
+      "type": "new",
+      "zh": "WorkBuddy 供应商可以选择 Responses 格式",
+      "zh-TW": "WorkBuddy 供應商可以選擇 Responses 格式",
+      "en": "WorkBuddy providers can use the Responses format",
+      "ja": "WorkBuddy のプロバイダーで Responses 形式を選択可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "修复启用提示词、保存目录设置时可能丢失原有内容",
+      "zh-TW": "修復啟用提示詞、儲存目錄設定時可能遺失原有內容",
+      "en": "Fixed possible data loss when enabling prompts or saving directory settings",
+      "ja": "プロンプトの有効化やフォルダー設定の保存で、元の内容が失われる問題を修正"
+    },
+    {
+      "type": "improve",
+      "zh": "跟进 Hermes、OpenClaw、Kimi Code 等应用的新版变化",
+      "zh-TW": "跟進 Hermes、OpenClaw、Kimi Code 等應用的新版變化",
+      "en": "Caught up with recent changes in Hermes, OpenClaw, Kimi Code and other apps",
+      "ja": "Hermes、OpenClaw、Kimi Code などの新しいバージョンの変更に対応"
+    }
+  ]
+}
