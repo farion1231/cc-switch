@@ -1,3 +1,4 @@
+mod ade;
 mod agy_config;
 #[cfg(all(test, unix))]
 mod agy_smoke_tests;
@@ -1182,6 +1183,7 @@ pub fn run() {
             );
             // 将同一个实例注入到全局状态，避免重复创建导致的不一致
             app.manage(app_state);
+            app.manage(crate::ade::AdeState::new());
             app.manage(services::desktop_app::DesktopApps::default());
             app.manage(services::kimi_oauth::KimiOAuthManager::default());
             app.manage(commands::QoderAuthState::default());
@@ -1983,6 +1985,25 @@ pub fn run() {
             commands::delete_daily_memory_file,
             commands::search_daily_memory_files,
             commands::open_workspace_directory,
+            // ADE Teamwork commands
+            commands::ade_get_available_agents,
+            commands::ade_inspect_workspace,
+            commands::ade_list_threads,
+            commands::ade_get_thread,
+            commands::ade_create_thread,
+            commands::ade_update_thread,
+            commands::ade_delete_thread,
+            commands::ade_send_message,
+            commands::ade_cancel_run,
+            commands::ade_list_processes,
+            commands::ade_cancel_process,
+            commands::ade_merge_worktree,
+            commands::ade_cleanup_worktrees,
+            commands::ade_list_personas,
+            commands::ade_save_persona,
+            commands::ade_delete_persona,
+            commands::ade_list_branches,
+            commands::ade_switch_branch,
         ]);
 
     let app = builder

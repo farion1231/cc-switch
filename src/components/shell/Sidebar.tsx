@@ -16,6 +16,7 @@ import {
   KeyRound,
   Layers,
   LayoutGrid,
+  MessagesSquare,
   Puzzle,
   Route,
   Server,
@@ -282,6 +283,7 @@ function MainDirectory({
     trailingLabel?: string;
     alert?: string;
   }[] = [
+    { page: "ade", label: t("nav.ade"), icon: MessagesSquare },
     { page: "mcp", label: "MCP", icon: Server },
     { page: "skills", label: t("nav.skills"), icon: SkillsIcon },
     { page: "plugins", label: t("nav.plugins"), icon: Puzzle },

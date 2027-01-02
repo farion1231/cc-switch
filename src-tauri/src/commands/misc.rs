@@ -10,7 +10,7 @@ use tauri::AppHandle;
 use tool_lifecycle_progress::ToolLifecycleProgress;
 
 #[path = "tool_discovery.rs"]
-pub(super) mod tool_discovery;
+pub(crate) mod tool_discovery;
 #[path = "tool_lifecycle_command.rs"]
 mod tool_lifecycle_command;
 #[path = "tool_lifecycle_progress.rs"]
@@ -32,7 +32,7 @@ use tool_version::*;
 use std::os::windows::process::CommandExt;
 
 #[cfg(target_os = "windows")]
-pub(super) const CREATE_NO_WINDOW: u32 = 0x08000000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 /// 打开外部链接
 /// 外部链接白名单：只允许 `http:` / `https:` / `mailto:`。
@@ -2594,7 +2594,7 @@ fn win_double_quote(value: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn windows_cmd_double_quote_arg(value: &str) -> String {
+pub(crate) fn windows_cmd_double_quote_arg(value: &str) -> String {
     win_double_quote(value)
 }
 
@@ -2677,7 +2677,7 @@ fn default_flag_for_shell(shell: &str) -> &'static str {
 /// so a Node that only exists in `fnm env` shells is still visible, while every
 /// explicit PATH entry keeps precedence.
 #[cfg(target_os = "windows")]
-pub(super) fn effective_path_string() -> String {
+pub(crate) fn effective_path_string() -> String {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
 
@@ -3460,7 +3460,7 @@ pub(crate) fn tool_runs_in_wsl(tool: &str) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-pub(super) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
+pub(crate) fn wsl_distro_for_tool(tool: &str) -> Option<String> {
     let override_dir = match known_tool(tool)?.id {
         "qoder" => {
             crate::settings::get_qoder_override_dir(crate::qoder_config::QoderEdition::Global)?
