@@ -342,6 +342,7 @@ impl RequestContext {
         .failover_chain(self.app_config.auto_failover_enabled)
         .route_revision(self.route_revision)
         .privacy_filter(self.privacy_filter_config.clone())
+        .claude_reasoning_replay_cache(state.claude_reasoning_replay_cache.clone())
         .copilot_auto_sessions(state.copilot_auto_sessions.clone())
     }
 
