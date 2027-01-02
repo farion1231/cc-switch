@@ -2,7 +2,7 @@ import { memo, useMemo } from "react";
 
 import { cn } from "@/lib/utils";
 import type { ToolCallBlock } from "@/types";
-import { highlightText } from "../utils";
+import { highlightText, type SessionQuery } from "../utils";
 
 /**
  * 改动渲染：unified diff / apply_patch 文本 →
@@ -215,7 +215,7 @@ const SIGN = { add: "+", del: "−", context: " " } as const;
 export interface SessionDiffProps {
   /** unified diff / apply_patch 文本 */
   text: string;
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
   /** 文件小标题显示用（相对路径） */
   formatPath?: (path: string) => string;
   className?: string;

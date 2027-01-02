@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { copyText } from "@/lib/clipboard";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { highlightText } from "../utils";
+import { highlightText, type SessionQuery } from "../utils";
 
 /** 行内 `code` 与代码块共用的边框与底色，保证两处观感一致 */
 export const SESSION_CODE_SURFACE = "border border-border bg-subtle";
@@ -21,7 +21,7 @@ export interface SessionCodeBlockProps {
   /** 围栏上的语言标记；为空时标签显示 `text` */
   language?: string;
   /** 搜索词：命中部分用 `<mark>` 高亮 */
-  searchQuery?: string;
+  searchQuery?: SessionQuery;
   /** 自定义复制行为；不传时写入剪贴板并弹 toast */
   onCopy?: (code: string) => void;
   className?: string;

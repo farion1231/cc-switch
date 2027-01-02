@@ -167,7 +167,10 @@ export function useSessionContentSearch({
   return {
     hits,
     status: enabled ? (status ?? search.data?.status ?? null) : null,
-    isSearching: enabled && query.trim() !== "" && search.isFetching,
+    isSearching:
+      !!currentQuery &&
+      providerKey.length > 0 &&
+      (debounced !== currentQuery || search.isFetching),
     error,
     // 索引读不出来时重试只重新查询是不够的：后端会删掉坏索引重建出一个**空**索引，
     // 查询随之成功返回零命中，界面又变回「没有会话包含该词」。重新收录挂在这里是
