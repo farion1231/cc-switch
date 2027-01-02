@@ -146,7 +146,7 @@ type SyncStep = (&'static str, SyncStepFn);
 /// 手动同步和 Codex 重建共享，避免 tokio Mutex 重入。
 pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
     // 每一步读一个应用的会话日志；停用的应用不读，用量统计功能关着时一步都不跑。
-    let steps: [(AppType, &'static str, SyncStepFn); 19] = [
+    let steps: [(AppType, &'static str, SyncStepFn); 20] = [
         (AppType::Claude, "Claude", sync_claude_session_logs),
         (
             AppType::Codex,
@@ -162,6 +162,11 @@ pub fn sync_all_unlocked(db: &Database) -> SessionSyncResult {
             AppType::OpenCode,
             "OpenCode",
             crate::services::session_usage_opencode::sync_opencode_usage,
+        ),
+        (
+            AppType::OpenClaw,
+            "OpenClaw",
+            crate::services::session_usage_openclaw::sync_openclaw_usage_with_cursors,
         ),
         (
             AppType::GrokBuild,

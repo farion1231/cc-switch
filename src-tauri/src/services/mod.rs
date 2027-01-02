@@ -39,6 +39,7 @@ pub mod session_usage_gemini;
 pub mod session_usage_grokbuild;
 pub(crate) mod session_usage_grokbuild_desktop;
 pub mod session_usage_omp;
+pub mod session_usage_openclaw;
 pub mod session_usage_opencode;
 pub mod session_usage_pi;
 pub mod session_usage_stepcode;

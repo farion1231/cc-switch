@@ -596,7 +596,7 @@ static URL_PATTERN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"https?://[^\s"'<>]+"#).expect("valid url regex"));
 
 /// 对错误信息做必要脱敏：去掉可能携带的 Bearer / sk- 密钥与常见凭据参数。
-fn redact_error_message(message: Option<&str>) -> Option<String> {
+pub(crate) fn redact_error_message(message: Option<&str>) -> Option<String> {
     let message = message.filter(|text| !text.is_empty())?;
     let mut redacted = message.to_string();
     for (pattern, replacement) in SECRET_PATTERNS.iter() {

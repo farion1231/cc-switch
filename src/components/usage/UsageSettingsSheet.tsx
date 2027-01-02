@@ -254,10 +254,7 @@ export function UsageSettingsSheet({
     KNOWN_APP_TYPES.map((app) => APP_DISPLAY_NAME[app]),
     lang,
   );
-  const unsupportedApps = joinNames(
-    [APP_DISPLAY_NAME.hermes, APP_DISPLAY_NAME.openclaw],
-    lang,
-  );
+  const unsupportedApps = joinNames([APP_DISPLAY_NAME.hermes], lang);
   const coverageSummary = t("usage.sources.coverageSummary", {
     total: KNOWN_APP_TYPES.length,
   });
