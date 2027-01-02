@@ -113,24 +113,16 @@ pub fn anthropic_to_gemini_with_shadow(
         result["generationConfig"] = generation_config;
     }
 
-    let mut hosted_web_search_names = HashSet::new();
-    let mut has_hosted_web_search_tools = false;
-    let mut has_function_declarations = false;
+    let mut dropped_all_tools = false;
     if let Some(tools) = body.get("tools").and_then(|value| value.as_array()) {
         let function_declarations: Vec<Value> = tools
             .iter()
-            .filter_map(|tool| {
-                if is_anthropic_web_search_tool(tool) {
-                    has_hosted_web_search_tools = true;
-                    if let Some(name) = tool.get("name").and_then(Value::as_str) {
-                        hosted_web_search_names.insert(name.to_string());
-                    }
-                    return None;
-                }
-                if tool.get("type").and_then(Value::as_str) == Some("BatchTool") {
-                    return None;
-                }
-                Some(build_gemini_function_declaration(
+            .filter(|tool| {
+                tool.get("type").and_then(|value| value.as_str()) != Some("BatchTool")
+                    && !is_anthropic_web_search_tool(tool)
+            })
+            .map(|tool| {
+                build_gemini_function_declaration(
                     tool.get("name")
                         .and_then(|value| value.as_str())
                         .unwrap_or(""),
@@ -138,23 +130,23 @@ pub fn anthropic_to_gemini_with_shadow(
                     tool.get("input_schema")
                         .cloned()
                         .unwrap_or_else(|| json!({})),
-                ))
+                )
             })
             .collect();
 
-        if !function_declarations.is_empty() {
-            has_function_declarations = true;
+        let has_functions = !function_declarations.is_empty();
+        if has_functions {
             result["tools"] = json!([{ "functionDeclarations": function_declarations }]);
         }
+        dropped_all_tools =
+            reject_unsupported_web_search(tools, body.get("tool_choice"), has_functions)?;
     }
 
-    if let Some(tool_config) = map_tool_choice(
-        body.get("tool_choice"),
-        &hosted_web_search_names,
-        has_hosted_web_search_tools,
-        has_function_declarations,
-    )? {
-        result["toolConfig"] = tool_config;
+    // A toolConfig without any function declaration is invalid.
+    if !dropped_all_tools {
+        if let Some(tool_config) = map_tool_choice(body.get("tool_choice"))? {
+            result["toolConfig"] = tool_config;
+        }
     }
 
     Ok(result)
@@ -1594,30 +1586,52 @@ pub(crate) fn extract_tool_call_meta(parts: &[Value]) -> Vec<GeminiToolCallMeta>
         .collect()
 }
 
-fn map_tool_choice(
+/// Anthropic's hosted WebSearch runs on the server, which this bridge does not implement, so
+/// it is never declared as a function: the client has no such tool to execute.
+///
+/// Fails when the request exists only to search. Claude Code sends its searches with
+/// `tool_choice: auto` for most models and shows whatever text comes back as "Web search
+/// results", so quietly dropping the tool would pass off the model's memory as a real search.
+///
+/// Returns whether dropping WebSearch left the request without any tool.
+fn reject_unsupported_web_search(
+    tools: &[Value],
     tool_choice: Option<&Value>,
-    hosted_web_search_names: &HashSet<String>,
-    has_hosted_web_search_tools: bool,
-    has_function_declarations: bool,
-) -> Result<Option<Value>, ProxyError> {
+    has_functions: bool,
+) -> Result<bool, ProxyError> {
+    let mut hosted = tools
+        .iter()
+        .filter(|tool| is_anthropic_web_search_tool(tool))
+        .peekable();
+    if hosted.peek().is_none() {
+        return Ok(false);
+    }
+
+    let choice_type = tool_choice.and_then(|choice| {
+        choice
+            .as_str()
+            .or_else(|| choice.get("type").and_then(Value::as_str))
+    });
+    let forced_name = tool_choice
+        .filter(|_| choice_type == Some("tool"))
+        .and_then(|choice| choice.get("name"))
+        .and_then(Value::as_str);
+    let forces_search =
+        forced_name.is_some_and(|name| hosted.any(|tool| tool["name"].as_str() == Some(name)));
+
+    if forces_search || (!has_functions && choice_type != Some("none")) {
+        return Err(ProxyError::InvalidRequest(
+            "Web search is not available when Claude requests are routed to a Gemini Native provider"
+                .to_string(),
+        ));
+    }
+    Ok(!has_functions)
+}
+
+fn map_tool_choice(tool_choice: Option<&Value>) -> Result<Option<Value>, ProxyError> {
     let Some(tool_choice) = tool_choice else {
         return Ok(None);
     };
-
-    if has_hosted_web_search_tools && !has_function_declarations {
-        let forced_hosted_search = tool_choice
-            .as_object()
-            .filter(|choice| choice.get("type").and_then(Value::as_str) == Some("tool"))
-            .and_then(|choice| choice.get("name"))
-            .and_then(Value::as_str)
-            .filter(|name| hosted_web_search_names.contains(*name));
-        if let Some(name) = forced_hosted_search {
-            return Err(ProxyError::InvalidRequest(format!(
-                "Anthropic hosted WebSearch tool '{name}' is not supported by the Gemini Native bridge"
-            )));
-        }
-        return Ok(None);
-    }
 
     match tool_choice {
         Value::String(choice) => Ok(match choice.as_str() {
@@ -1647,11 +1661,6 @@ fn map_tool_choice(
                         .get("name")
                         .and_then(|value| value.as_str())
                         .unwrap_or("");
-                    if hosted_web_search_names.contains(name) {
-                        return Err(ProxyError::InvalidRequest(format!(
-                            "Anthropic hosted WebSearch tool '{name}' is not supported by the Gemini Native bridge"
-                        )));
-                    }
                     json!({
                         "mode": "ANY",
                         "allowedFunctionNames": [name]
