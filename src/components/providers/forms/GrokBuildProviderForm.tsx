@@ -56,8 +56,10 @@ import {
 } from "@/utils/codexConfigUtils";
 import {
   buildGrokBuildConfig,
+  extractGrokBuildApiBackend,
   GROK_BUILD_DEFAULT_API_BACKEND,
   GROK_BUILD_DEFAULT_CONTEXT_WINDOW,
+  grokApiFormatFromApiBackend,
   hasDefaultGrokModelTable,
   parseGrokBuildConfig,
   supportsGrokDesktopSync,
@@ -67,6 +69,8 @@ import {
 import { resolveProviderIcon } from "@/utils/providerIcon";
 import { positiveInteger } from "@/lib/modelMetadata";
 import { settingsApi } from "@/lib/api";
+import { proxyApi } from "@/lib/api/proxy";
+import { toast } from "@/lib/toast";
 import { useDraftEditorProjection } from "./hooks/useDraftEditorProjection";
 import { useFormIssues } from "./hooks/useFormIssues";
 import {
@@ -197,6 +201,9 @@ export function GrokBuildProviderForm({
   }, []);
   const [apiFormat, setApiFormat] = useState<CodexApiFormat>(
     (initialData?.meta?.apiFormat as CodexApiFormat | undefined) ??
+      // meta 没写格式时以 config 里既有的 api_backend 为准（deeplink 导入会保留它），
+      // 否则保存会把 chat_completions / messages 静默改回 responses。
+      grokApiFormatFromApiBackend(initialConfig.apiBackend) ??
       "openai_responses",
   );
   const [anthropicAuthField, setAnthropicAuthField] =
@@ -413,7 +420,16 @@ export function GrokBuildProviderForm({
     projectGrokDraft(presetConfig, preset.category);
   };
 
+  // 逐字输入时中间态 TOML 经常无效（刚打出 `[`、引号暂时不成对），这时读不到
+  // api_backend。记住上一次读到的值，读不到时用它比较，否则恢复有效后
+  // responses 会被当成「刚改动」而覆盖 meta 里的真实格式。
+  const lastApiBackendRef = useRef<string | undefined>(undefined);
+
   const handleRawConfigChange = (value: string) => {
+    const previousApiBackend =
+      extractGrokBuildApiBackend(rawConfig) ?? lastApiBackendRef.current;
+    const nextApiBackend = extractGrokBuildApiBackend(value);
+    lastApiBackendRef.current = nextApiBackend ?? previousApiBackend;
     setRawConfig(value);
     if (!hasDefaultGrokModelTable(value)) return;
     const parsed = parseGrokBuildConfig(value, form.getValues("name"));
@@ -422,6 +438,14 @@ export function GrokBuildProviderForm({
     setBaseUrl(parsed.baseUrl);
     setApiKey(parsed.apiKey);
     setContextWindow(String(parsed.contextWindow));
+    // 只在 api_backend 本身被改动时才同步上游格式：表单保存过的卡
+    // api_backend 一律是 responses、真实格式只记在 meta 里，改无关设置
+    // 不能把 Chat / Anthropic / Gemini 卡覆盖成 Responses；删掉
+    // api_backend 这一行同样不触发（没写不等于改成了 responses）。
+    if (nextApiBackend && nextApiBackend !== previousApiBackend) {
+      const rawApiFormat = grokApiFormatFromApiBackend(nextApiBackend);
+      if (rawApiFormat) setApiFormat(rawApiFormat);
+    }
     if (parsed.name) form.setValue("name", parsed.name);
   };
 
@@ -532,6 +556,32 @@ export function GrokBuildProviderForm({
     };
 
     await onSubmit(payload);
+
+    // 本次保存把 config 里的 chat_completions / messages 改写成了
+    // responses（Grok 侧固定写 responses），上游格式靠本地路由转换；
+    // 还没接管 Grok Build 时直连请求会直接以 Responses 发给上游，
+    // 只支持 Chat 的中转会失败，提醒一句开启本地路由。
+    // 结构化字段编辑会先把 rawConfig 里的 api_backend 改写成 responses，
+    // 所以打开时的值也要算
+    const hadNonResponsesBackend = [
+      initialConfig.apiBackend,
+      extractGrokBuildApiBackend(rawConfig),
+    ].some((backend) => backend && backend !== GROK_BUILD_DEFAULT_API_BACKEND);
+    if (apiFormat !== "openai_responses" && hadNonResponsesBackend) {
+      try {
+        const takeover = await proxyApi.getProxyTakeoverStatus();
+        if (!takeover.grokbuild) {
+          toast.warning(
+            t("grokBuild.routingRequiredAfterSave", {
+              defaultValue:
+                "已保存：这张卡的上游格式需要本地路由转换，直连时 Grok 会以 Responses 请求上游。请开启本地路由后再使用。",
+            }),
+          );
+        }
+      } catch {
+        // 查不到接管状态就不提醒，保存本身已经成功
+      }
+    }
   };
 
   const presetSelector = !initialData && (

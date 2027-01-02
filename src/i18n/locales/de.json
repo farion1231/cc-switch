@@ -1579,6 +1579,7 @@
     "inactiveFieldsHint": "Von einer älteren Version in diesem Anbieter gespeichert; beim Wechsel werden sie nicht mehr angewendet. Klicken Sie auf einen Eintrag, um sein TOML zu kopieren und oben einzufügen, falls Sie es benötigen.",
     "inactiveFieldCopied": "Kopiert",
     "routeOnlySettingsHint": "Die folgenden Einstellungen gelten nur im Routing-Modus.",
+    "routingRequiredAfterSave": "Gespeichert: Das Upstream-Format dieses Anbieters muss über lokales Routing konvertiert werden. Im Direktmodus ruft Grok den Upstream mit Responses auf. Bitte aktivieren Sie vor der Nutzung das lokale Routing.",
     "desktopSync": {
       "label": "Mit Grok Build Desktop synchronisieren",
       "description": "Beim Wechsel zu diesem Anbieter werden URL und API-Schlüssel auch in die Desktop-App geschrieben; sie gelten nach deren Neustart. Anfragen laufen samt Schlüssel über die Server von Grok Build, und Schlüssel, die Sie in der Desktop-App hinzufügen, können ersetzt werden. Mit dem Plus-Tarif funktioniert das nicht.",

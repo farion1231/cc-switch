@@ -1579,6 +1579,7 @@
     "inactiveFieldsHint": "Salvo neste provedor por uma versão mais antiga; a alternância não os aplica mais. Clique em um para copiar seu TOML e colá-lo acima, se precisar.",
     "inactiveFieldCopied": "Copiado",
     "routeOnlySettingsHint": "As configurações abaixo só se aplicam no modo de roteamento.",
+    "routingRequiredAfterSave": "Salvo: o formato upstream deste provedor precisa de conversão pelo roteamento local. No modo direto, o Grok chamará o upstream com Responses. Ative o roteamento local antes de usar.",
     "desktopSync": {
       "label": "Sincronizar com o Grok Build Desktop",
       "description": "Ao alternar para este provedor, sua URL e chave de API também são gravadas no aplicativo desktop; reinicie-o para aplicar. As solicitações, incluindo a chave, passam pelos servidores do Grok Build, e as chaves que você adicionar no aplicativo desktop podem ser substituídas. O plano Plus não pode usar isso.",

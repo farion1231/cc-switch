@@ -1579,6 +1579,7 @@
     "inactiveFieldsHint": "這些是舊版存進卡裡的設定，現在切換不會寫出去。點一下複製 TOML，需要時貼到上方。",
     "inactiveFieldCopied": "已複製",
     "routeOnlySettingsHint": "以下設定只在路由模式下生效。",
+    "routingRequiredAfterSave": "已儲存：這張卡的上游格式需要本地路由轉換，直連時 Grok 會以 Responses 請求上游。請開啟本地路由後再使用。",
     "desktopSync": {
       "label": "同步到 Grok Build Desktop",
       "description": "切換到這張卡時，把位址和 API Key 也寫進桌面版，重新啟動桌面版後生效。請求連同 Key 會經過 Grok Build 的伺服器；你在桌面版裡自己加的 Key 可能被取代。Plus 方案不能用。",

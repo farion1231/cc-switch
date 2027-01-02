@@ -1579,6 +1579,7 @@
     "inactiveFieldsHint": "Saved in this provider by an older version; switching no longer applies them. Click one to copy its TOML and paste it above if you need it.",
     "inactiveFieldCopied": "Copied",
     "routeOnlySettingsHint": "The settings below only apply in routing mode.",
+    "routingRequiredAfterSave": "Saved: this provider's upstream format needs local routing to convert. In direct mode Grok will call the upstream with Responses. Please enable local routing before using it.",
     "desktopSync": {
       "label": "Sync to Grok Build Desktop",
       "description": "Switching to this provider also writes its URL and API key to the desktop app; restart it to apply. Requests, including the key, go through Grok Build's servers, and keys you add in the desktop app may be replaced. The Plus plan can't use this.",

@@ -163,6 +163,47 @@ export function extractGrokBuildBaseUrl(configToml: string): string {
 }
 
 /**
+ * 默认模型表里显式写着的 `api_backend`，没写就是 undefined。
+ * 和 parseGrokBuildConfig 不同，这里不补默认值：删掉这一行不该被当成
+ * 「改成了 responses」。
+ */
+export function extractGrokBuildApiBackend(
+  configToml: string,
+): string | undefined {
+  try {
+    const root = asRecord(parseToml(configToml));
+    const profile = asString(asRecord(root?.models)?.default).trim();
+    const selected = profile
+      ? asRecord(asRecord(root?.model)?.[profile])
+      : undefined;
+    const apiBackend = asString(selected?.api_backend).trim();
+    return apiBackend || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * config 里的 `api_backend` 对应的上游格式。deeplink 导入会原样保留
+ * `chat_completions` / `messages`，但链接没写 apiFormat 时 meta 里没有格式；
+ * 表单若只看 meta 就会按 responses 保存，把既有协议静默改掉。
+ */
+export function grokApiFormatFromApiBackend(
+  apiBackend: string | undefined,
+): CodexApiFormat | undefined {
+  switch (apiBackend?.trim()) {
+    case "chat_completions":
+      return "openai_chat";
+    case "messages":
+      return "anthropic";
+    case "responses":
+      return "openai_responses";
+    default:
+      return undefined;
+  }
+}
+
+/**
  * 这张卡能不能同步到 Grok Build Desktop，和后端 `grok_desktop_byok::from_provider` 同一套规则。
  * 地址还没填时算可以，缺地址和 Key 由表单自己的必填检查管。
  */

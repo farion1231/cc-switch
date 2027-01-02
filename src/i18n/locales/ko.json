@@ -1579,6 +1579,7 @@
     "inactiveFieldsHint": "이전 버전에서 이 공급자에 저장한 설정으로, 이제 공급자를 전환해도 적용되지 않습니다. 항목을 선택하여 TOML을 복사한 뒤 필요한 경우 위에 붙여 넣으세요.",
     "inactiveFieldCopied": "복사됨",
     "routeOnlySettingsHint": "아래 설정은 라우팅 모드에서만 적용됩니다.",
+    "routingRequiredAfterSave": "저장됨: 이 공급자의 업스트림 형식은 로컬 라우팅 변환이 필요합니다. 직접 모드에서는 Grok이 Responses로 업스트림에 요청합니다. 사용 전에 로컬 라우팅을 활성화하세요.",
     "desktopSync": {
       "label": "Grok Build Desktop에 동기화",
       "description": "이 공급자로 전환하면 URL과 API 키를 데스크톱 앱에도 기록하며, 데스크톱 앱을 다시 시작하면 적용됩니다. 요청은 키를 포함해 Grok Build 서버를 거치며, 데스크톱 앱에서 직접 추가한 키는 바뀔 수 있습니다. Plus 요금제에서는 사용할 수 없습니다.",
