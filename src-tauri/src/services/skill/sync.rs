@@ -154,10 +154,12 @@ impl SkillService {
         db.save_skill(skill)?;
         if let Err(error) = Self::sync_to_app_dir(&skill.directory, app) {
             if let Err(rollback_error) = db.delete_skill(&skill.id) {
-                log::error!(
+                let rollback = format!(
                     "Failed to roll back Skill {} after sync error: {rollback_error}",
                     skill.id
                 );
+                log::error!("{rollback}");
+                return Err(anyhow!("{error}; {rollback}"));
             }
             return Err(error);
         }

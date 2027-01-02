@@ -1643,6 +1643,38 @@ fn pi_skill_toggle_preserves_a_same_name_external_directory() {
 
 #[test]
 #[serial_test::serial]
+fn failed_skill_install_reports_sync_and_rollback_errors() {
+    let temp = tempdir().unwrap();
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let db = Arc::new(Database::memory().unwrap());
+    let skill = poisoned_skill("owner/repo:test-skill", "test-skill");
+    // An incomplete source passes preflight but fails sync after the row is saved.
+    let source = SkillService::get_ssot_dir().unwrap().join(&skill.directory);
+    fs::create_dir_all(&source).unwrap();
+    let install = || SkillService::persist_and_sync_new_skill(&db, &skill, &AppType::Claude);
+
+    let sync_error = install().unwrap_err().to_string();
+    assert!(sync_error.contains("SKILL.md"), "{sync_error}");
+    assert!(db.get_installed_skill(&skill.id).unwrap().is_none());
+
+    db.conn
+        .lock()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER prevent_rollback BEFORE DELETE ON skills
+             BEGIN SELECT RAISE(ABORT, 'blocked skill deletion'); END;",
+        )
+        .unwrap();
+    let error = install().unwrap_err().to_string();
+    assert!(db.get_installed_skill(&skill.id).unwrap().is_some());
+    assert!(error.contains(&sync_error), "{error}");
+    assert!(error.contains("blocked skill deletion"), "{error}");
+    assert!(error.contains(&skill.id), "{error}");
+}
+
+#[test]
+#[serial_test::serial]
 fn pi_install_conflict_is_rejected_before_persisting() {
     let temp = tempdir().expect("tempdir");
     let _home = TestHomeGuard::set(temp.path());
