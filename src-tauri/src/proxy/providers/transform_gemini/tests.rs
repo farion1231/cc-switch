@@ -2708,3 +2708,99 @@ fn shadow_positional_replay_recovers_signature_for_matching_text() {
         json!([{ "text": "Same answer", "thoughtSignature": "sig-text" }])
     );
 }
+
+fn convert_tools(tools: Value, tool_choice: Value) -> Result<Value, ProxyError> {
+    let mut input = json!({
+        "messages": [{ "role": "user", "content": "Search the web" }],
+        "tools": tools,
+    });
+    if !tool_choice.is_null() {
+        input["tool_choice"] = tool_choice;
+    }
+    anthropic_to_gemini_with_shadow(input, None, None, None)
+}
+
+#[test]
+fn anthropic_to_gemini_strips_hosted_web_search_from_function_declarations() {
+    let result = convert_tools(
+        json!([
+            { "type": "web_search_20260318", "name": "web_search", "allowed_callers": ["direct"] },
+            { "name": "get_weather", "input_schema": { "type": "object" } }
+        ]),
+        json!({ "type": "auto" }),
+    )
+    .unwrap();
+    let declarations = result["tools"][0]["functionDeclarations"]
+        .as_array()
+        .unwrap();
+    assert_eq!(declarations.len(), 1);
+    assert_eq!(declarations[0]["name"], "get_weather");
+    assert_eq!(
+        result["toolConfig"]["functionCallingConfig"]["mode"],
+        "AUTO"
+    );
+}
+
+#[test]
+fn anthropic_to_gemini_rejects_requests_that_only_offer_hosted_web_search() {
+    for tool_choice in [
+        Value::Null,
+        json!({ "type": "auto" }),
+        json!({ "type": "any" }),
+        json!({ "type": "tool", "name": "web_search" }),
+    ] {
+        let error = convert_tools(
+            json!([{ "type": "web_search_20250305", "name": "web_search" }]),
+            tool_choice.clone(),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, ProxyError::InvalidRequest(_)),
+            "{tool_choice}: {error}"
+        );
+    }
+}
+
+#[test]
+fn anthropic_to_gemini_rejects_forced_hosted_web_search_next_to_functions() {
+    let tools = json!([
+        { "type": "web_search_20250305", "name": "web_search" },
+        { "name": "get_weather", "input_schema": { "type": "object" } }
+    ]);
+    assert!(matches!(
+        convert_tools(
+            tools.clone(),
+            json!({ "type": "tool", "name": "web_search" })
+        ),
+        Err(ProxyError::InvalidRequest(_))
+    ));
+    assert!(convert_tools(tools, json!({ "type": "tool", "name": "get_weather" })).is_ok());
+}
+
+#[test]
+fn anthropic_to_gemini_drops_tool_config_when_tools_are_disabled() {
+    let result = convert_tools(
+        json!([{ "type": "web_search_20250305", "name": "web_search" }]),
+        json!({ "type": "none" }),
+    )
+    .unwrap();
+    assert!(result.get("tools").is_none());
+    assert!(result.get("toolConfig").is_none());
+}
+
+#[test]
+fn anthropic_to_gemini_keeps_custom_function_named_web_search() {
+    let result = convert_tools(
+        json!([{ "name": "web_search", "input_schema": { "type": "object" } }]),
+        json!({ "type": "tool", "name": "web_search" }),
+    )
+    .unwrap();
+    assert_eq!(
+        result["tools"][0]["functionDeclarations"][0]["name"],
+        "web_search"
+    );
+    assert_eq!(
+        result["toolConfig"]["functionCallingConfig"]["allowedFunctionNames"][0],
+        "web_search"
+    );
+}
