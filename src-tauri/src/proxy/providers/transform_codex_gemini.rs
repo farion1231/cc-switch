@@ -1355,13 +1355,25 @@ fn build_responses_thinking_config(body: &Value, model: &str) -> Option<Value> {
             };
             Some(json!({ "thinkingBudget": budget }))
         }
-        GeminiThinkingControl::Level { minimal, medium } => {
+        GeminiThinkingControl::Level {
+            minimal,
+            medium,
+            xhigh,
+        } => {
             let level = match effort.as_str() {
                 "none" | "off" | "disabled" | "minimal" if minimal => "minimal",
                 "none" | "off" | "disabled" | "minimal" | "low" => "low",
                 "medium" if medium => "medium",
+                "xhigh" | "max" | "ultra" if xhigh => "xhigh",
                 "medium" | "high" | "xhigh" | "max" | "ultra" => "high",
                 _ => return None,
+            };
+            // Use GenerateContent enum names for Neon and Hydrogen. Other models
+            // keep their existing wire format.
+            let level = if xhigh {
+                level.to_ascii_uppercase()
+            } else {
+                level.to_owned()
             };
             Some(json!({ "thinkingLevel": level }))
         }
@@ -1647,6 +1659,48 @@ mod tests {
             gemini["contents"][1]["parts"][0]["thoughtSignature"],
             GEMINI_SKIP_THOUGHT_SIGNATURE
         );
+    }
+
+    #[test]
+    fn maps_codex_effort_for_neon_and_hydrogen() {
+        for (model, effort, expected) in [
+            ("gemini-4-hydrogen", "xhigh", "XHIGH"),
+            ("gemini-4-neon", "xhigh", "XHIGH"),
+            ("publishers/google/models/gemini-4-neon", "XHigh", "XHIGH"),
+            ("models/gemini-4-hydrogen", "XHigh", "XHIGH"),
+            ("gemini-4-neon", "low", "LOW"),
+            ("gemini-4-neon", "medium", "MEDIUM"),
+            ("gemini-4-neon", "high", "HIGH"),
+            ("gemini-4-hydrogen", "high", "HIGH"),
+            ("gemini-4-neon", "max", "XHIGH"),
+            ("gemini-4-hydrogen", "ultra", "XHIGH"),
+            ("gemini-4-carbon", "xhigh", "high"),
+            ("gemini-4-carbon", "max", "high"),
+            ("gemini-3-pro", "xhigh", "high"),
+            ("gemini-3-pro", "ultra", "high"),
+        ] {
+            let body = json!({ "reasoning": { "effort": effort } });
+            let config = build_responses_generation_config(&body, model).unwrap();
+            assert_eq!(
+                config["thinkingConfig"]["thinkingLevel"], expected,
+                "{model} with effort {effort}"
+            );
+        }
+    }
+
+    #[test]
+    fn omits_thinking_config_for_effort_aliases_and_missing_effort() {
+        let body = json!({ "reasoning": { "effort": "xhigh" } });
+        for model in ["gemini-4-neon-xhigh", "models/gemini-4-hydrogen-xhigh"] {
+            assert_eq!(
+                build_responses_thinking_config(&body, model),
+                None,
+                "{model}"
+            );
+        }
+        for model in ["gemini-4-neon", "gemini-4-hydrogen"] {
+            assert_eq!(build_responses_thinking_config(&json!({}), model), None);
+        }
     }
 
     #[test]

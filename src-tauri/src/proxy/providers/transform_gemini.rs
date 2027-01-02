@@ -404,8 +404,12 @@ enum RequestedThinking {
 pub(crate) enum GeminiThinkingControl {
     /// Gemini 2.5：`thinkingBudget`。`off` 是关思考时发的值。
     Budget { off: i64 },
-    /// Gemini 3 及以后：`thinkingLevel`。`minimal` / `medium` 表示是否收这一档。
-    Level { minimal: bool, medium: bool },
+    /// Gemini 3 及以后：`thinkingLevel`。各字段表示是否支持对应档位。
+    Level {
+        minimal: bool,
+        medium: bool,
+        xhigh: bool,
+    },
 }
 
 /// 把 Claude 的 `thinking` / `output_config.effort` 换成 Gemini 的 `thinkingConfig`。
@@ -448,7 +452,9 @@ fn build_thinking_config(body: &Value) -> Option<Value> {
             };
             json!({ "thinkingBudget": budget })
         }
-        GeminiThinkingControl::Level { minimal, medium } => {
+        GeminiThinkingControl::Level {
+            minimal, medium, ..
+        } => {
             let level = match requested {
                 RequestedThinking::Off if minimal => "minimal",
                 RequestedThinking::Off | RequestedThinking::Effort("low") => "low",
@@ -526,7 +532,7 @@ pub(crate) fn gemini_thinking_control(model: &str) -> Option<GeminiThinkingContr
     if name.split('-').any(|segment| NON_CHAT.contains(&segment))
         || matches!(
             name.rsplit('-').next(),
-            Some("minimal" | "low" | "medium" | "high")
+            Some("minimal" | "low" | "medium" | "high" | "xhigh")
         )
     {
         return None;
@@ -541,7 +547,12 @@ pub(crate) fn gemini_thinking_control(model: &str) -> Option<GeminiThinkingContr
         let minimal = family.starts_with("flash-lite")
             || (family.starts_with("flash") && matches!((major, minor), (3, 0) | (3, 6)));
         let medium = !((major, minor) == (3, 0) && family.starts_with("pro"));
-        return Some(GeminiThinkingControl::Level { minimal, medium });
+        let xhigh = matches!(name.as_str(), "gemini-4-neon" | "gemini-4-hydrogen");
+        return Some(GeminiThinkingControl::Level {
+            minimal,
+            medium,
+            xhigh,
+        });
     }
     if (major, minor) == (2, 5) {
         if family.starts_with("pro") {
