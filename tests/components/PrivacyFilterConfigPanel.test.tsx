@@ -68,6 +68,7 @@ function renderPanel() {
 describe("PrivacyFilterConfigPanel", () => {
   let savedConfig: PrivacyFilterConfig | null = null;
   const setConfigSpy = vi.fn();
+  const previewConfigSpy = vi.fn();
 
   beforeAll(async () => {
     i18n.addResourceBundle("en", "translation", en, true, true);
@@ -81,6 +82,7 @@ describe("PrivacyFilterConfigPanel", () => {
   beforeEach(() => {
     savedConfig = null;
     setConfigSpy.mockReset();
+    previewConfigSpy.mockReset();
     discardUnsavedChanges();
 
     server.use(
@@ -88,6 +90,7 @@ describe("PrivacyFilterConfigPanel", () => {
         HttpResponse.json({
           enabled: false,
           filterToolResults: false,
+          replaceWithSpaces: false,
           customRules: [],
           builtinOverrides: {},
         }),
@@ -113,6 +116,7 @@ describe("PrivacyFilterConfigPanel", () => {
             config: PrivacyFilterConfig;
             sampleText: string;
           };
+          previewConfigSpy(body.config);
           const errors: PrivacyFilterPreviewResult["errors"] = [];
           for (const rule of body.config.customRules ?? []) {
             if (rule.matchType === "regex" && rule.pattern === "[bad") {
@@ -337,5 +341,57 @@ describe("PrivacyFilterConfigPanel", () => {
         screen.queryByRole("heading", { name: /privacy filter rules/i }),
       ).not.toBeInTheDocument();
     });
+  });
+
+  it("enables space replacement only when privacy filtering is on", async () => {
+    const user = userEvent.setup();
+    renderPanel();
+
+    const spacesSwitch = await screen.findByRole("switch", {
+      name: /replace all matches with spaces/i,
+    });
+    expect(spacesSwitch).toBeDisabled();
+    expect(spacesSwitch).not.toBeChecked();
+    await user.click(
+      screen.getByRole("switch", { name: /enable privacy filter/i }),
+    );
+    expect(spacesSwitch).toBeEnabled();
+    await user.click(spacesSwitch);
+    await waitFor(() => {
+      expect(savedConfig?.replaceWithSpaces).toBe(true);
+    });
+    expect(savedConfig?.enabled).toBe(true);
+    expect(savedConfig?.filterToolResults).toBe(false);
+  });
+
+  it("keeps the loaded space mode when previewing and saving rules", async () => {
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
+        HttpResponse.json({
+          enabled: true,
+          filterToolResults: false,
+          replaceWithSpaces: true,
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    expect(
+      await screen.findByRole("switch", {
+        name: /replace all matches with spaces/i,
+      }),
+    ).toBeChecked();
+    await user.click(screen.getByRole("button", { name: /manage rules/i }));
+    await user.click(screen.getByRole("button", { name: /add rule/i }));
+    await user.type(screen.getByLabelText(/keyword/i), "ProjectPhoenix");
+    await user.type(screen.getByLabelText(/sample input/i), "ProjectPhoenix");
+    await waitFor(() => {
+      expect(previewConfigSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ replaceWithSpaces: true }),
+      );
+    });
+    await user.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(savedConfig?.replaceWithSpaces).toBe(true));
+    expect(savedConfig?.customRules?.[0].pattern).toBe("ProjectPhoenix");
   });
 });

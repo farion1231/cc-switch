@@ -764,6 +764,7 @@ export const handlers = [
     success({
       enabled: false,
       filterToolResults: false,
+      replaceWithSpaces: false,
       customRules: [],
       builtinOverrides: {},
     }),

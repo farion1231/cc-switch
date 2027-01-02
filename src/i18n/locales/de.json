@@ -570,6 +570,8 @@
         "enabled": "Datenschutzfilter aktivieren",
         "filterToolResults": "Auch Tool-Ergebnisse filtern",
         "filterToolResultsDescription": "Tool-Ergebnisse wie Dateiinhalte und Befehlsausgaben werden ebenfalls ersetzt. Das Modell sieht dann nur Platzhalter: Edit / apply_patch können fehlschlagen, weil sie nicht mehr zum Originaltext passen, und ein vollständiges Neuschreiben einer Datei kann Platzhalter in Ihre echten Dateien schreiben. Aktivieren Sie dies nur, wenn Sie das in Kauf nehmen.",
+        "replaceWithSpaces": "Alle Treffer durch Leerzeichen ersetzen",
+        "replaceWithSpacesDescription": "Jedes Zeichen eines Treffers wird durch ein Leerzeichen ersetzt. Zeilenumbrüche bleiben erhalten. Nach dem Deaktivieren gelten wieder die gespeicherten Platzhalter.",
         "rulesLabel": "Filterregeln",
         "rulesSummaryDefault": "Integrierte Regeln aktiv (keine eigenen Regeln)",
         "rulesSummaryCustom": "{{customCount}} aktive eigene Regel(n) · {{builtinCount}} geänderte integrierte Regel(n)",

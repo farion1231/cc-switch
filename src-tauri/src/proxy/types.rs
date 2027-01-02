@@ -294,6 +294,9 @@ pub struct PrivacyFilterConfig {
     /// 同时过滤工具结果（默认关闭）。模型拿不到原文，改文件可能失败或写回占位符
     #[serde(default)]
     pub filter_tool_results: bool,
+    /// 每个命中字符替换为一个空格，保留换行；不修改已保存的规则占位符。
+    #[serde(default)]
+    pub replace_with_spaces: bool,
     /// 自定义关键词 / 正则规则列表
     #[serde(default)]
     pub custom_rules: Vec<PrivacyCustomRule>,

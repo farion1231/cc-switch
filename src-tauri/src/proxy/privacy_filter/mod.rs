@@ -72,6 +72,28 @@ impl<'a> Replacement<'a> {
     }
 }
 
+/// 输出方式属于本次请求，不参与规则编译或缓存。空格模式不会写出占位符，
+/// 因此不能把原文中与占位符相同的内容当作上一遍的脱敏结果。
+#[derive(Clone, Copy)]
+enum RedactionMode<'a> {
+    Labels(&'a Placeholders),
+    Spaces,
+}
+
+impl<'a> RedactionMode<'a> {
+    fn for_config(config: &PrivacyFilterConfig, labels: &'a Placeholders) -> Self {
+        if config.replace_with_spaces {
+            Self::Spaces
+        } else {
+            Self::Labels(labels)
+        }
+    }
+
+    fn protects_label(self, text: &str, start: usize, end: usize, rep: Replacement<'_>) -> bool {
+        matches!(self, Self::Labels(ph) if is_already_replaced(text, start, end, rep.resolve(ph)))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SpanOrigin {
     Custom(usize),
@@ -369,10 +391,13 @@ impl Filter {
     }
 
     /// 合并后的命中区间（按起点升序、互不重叠）
-    fn detect<'a>(&'a self, text: &str, placeholders: &'a Placeholders) -> Vec<Span<'a>> {
-        let mut spans = self.custom.detect(text, placeholders);
-        spans.extend(self.pii.detect(text, placeholders));
-        spans.extend(self.secrets.detect(text));
+    fn detect(&self, text: &str, mode: RedactionMode<'_>) -> Vec<Span<'_>> {
+        let mut spans = self.custom.detect(text, mode);
+        spans.extend(self.pii.detect(text, mode));
+        spans.extend(self.secrets.detect(text, mode));
+        let RedactionMode::Labels(placeholders) = mode else {
+            return merge_spans(spans);
+        };
         if !self.protected_custom_placeholders.is_empty()
             || spans
                 .iter()
@@ -386,7 +411,7 @@ impl Filter {
     /// 检测并脱敏文本，命中处替换为 `placeholders` 里对应的占位符
     #[cfg(test)]
     pub fn redact(&self, text: &str, placeholders: &Placeholders) -> RedactResult {
-        let (redacted, count) = self.redact_cow(text, placeholders);
+        let (redacted, count) = self.redact_cow(text, RedactionMode::Labels(placeholders));
         RedactResult {
             redacted: redacted.into_owned(),
             count,
@@ -397,9 +422,9 @@ impl Filter {
     fn redact_cow<'t>(
         &self,
         text: &'t str,
-        placeholders: &Placeholders,
+        mode: RedactionMode<'_>,
     ) -> (std::borrow::Cow<'t, str>, usize) {
-        let merged = self.detect(text, placeholders);
+        let merged = self.detect(text, mode);
 
         // merged 已按起点升序且互不重叠，单遍重建。替换结果和原文一样的命中（例如第二遍过滤时
         // 「密码是 [密钥]」里的 [密钥] 又被上下文规则按密钥命中）不改写、不计数。只比较这一处
@@ -408,15 +433,26 @@ impl Filter {
         let mut prev = 0;
         let mut count = 0;
         for s in &merged {
-            let label = s.replacement.resolve(placeholders);
-            if is_already_replaced(text, s.start, s.end, label)
-                || self.is_cross_placeholder_span(text, s, placeholders)
-            {
+            let matched = &text[s.start..s.end];
+            let unchanged = match mode {
+                RedactionMode::Labels(ph) => {
+                    mode.protects_label(text, s.start, s.end, s.replacement)
+                        || self.is_cross_placeholder_span(text, s, ph)
+                }
+                RedactionMode::Spaces => matched.bytes().all(|b| matches!(b, b' ' | b'\r' | b'\n')),
+            };
+            if unchanged {
                 continue;
             }
             let out = out.get_or_insert_with(|| String::with_capacity(text.len()));
             out.push_str(&text[prev..s.start]);
-            out.push_str(label);
+            match mode {
+                RedactionMode::Labels(ph) => out.push_str(s.replacement.resolve(ph)),
+                RedactionMode::Spaces => out.extend(matched.chars().map(|c| match c {
+                    '\r' | '\n' => c,
+                    _ => ' ',
+                })),
+            }
             prev = s.end;
             count += 1;
         }
@@ -631,7 +667,8 @@ pub fn preview(
 
     let filter = filter_for_config(&normalized);
     let active_filter = filter.as_deref().unwrap_or_else(|| global());
-    let (redacted, count) = active_filter.redact_cow(sample_text, placeholders);
+    let mode = RedactionMode::for_config(&normalized, placeholders);
+    let (redacted, count) = active_filter.redact_cow(sample_text, mode);
     PrivacyFilterPreviewResult {
         redacted: redacted.into_owned(),
         count,
@@ -645,7 +682,7 @@ pub fn preview(
 
 struct Redactor<'a> {
     filter: &'a Filter,
-    placeholders: &'a Placeholders,
+    mode: RedactionMode<'a>,
     /// 是否同时脱敏工具结果
     tool_results: bool,
 }
@@ -659,7 +696,7 @@ pub fn redact_request_body(
 ) -> usize {
     let r = Redactor {
         filter: global(),
-        placeholders,
+        mode: RedactionMode::Labels(placeholders),
         tool_results,
     };
     redact_body(&r, body)
@@ -679,7 +716,7 @@ pub fn redact_request_body_with_config(
     let custom_filter = filter_for_config(config);
     let r = Redactor {
         filter: custom_filter.as_deref().unwrap_or_else(|| global()),
-        placeholders,
+        mode: RedactionMode::for_config(config, placeholders),
         tool_results: config.filter_tool_results,
     };
     redact_body(&r, body)
@@ -749,7 +786,7 @@ fn redact_string(r: &Redactor, v: &mut Value) -> usize {
     let Value::String(s) = v else {
         return 0;
     };
-    let (redacted, count) = r.filter.redact_cow(s, r.placeholders);
+    let (redacted, count) = r.filter.redact_cow(s, r.mode);
     if let std::borrow::Cow::Owned(redacted) = redacted {
         *s = redacted;
     }
@@ -850,7 +887,7 @@ fn redact_own_compaction_summary(r: &Redactor, item: &mut serde_json::Map<String
     let Some(summary) = decode_compaction_summary(encrypted) else {
         return 0;
     };
-    let (redacted, count) = r.filter.redact_cow(&summary, r.placeholders);
+    let (redacted, count) = r.filter.redact_cow(&summary, r.mode);
     if count > 0 {
         *encrypted = encode_compaction_summary(&redacted);
     }

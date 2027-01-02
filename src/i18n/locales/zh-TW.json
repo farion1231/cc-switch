@@ -570,6 +570,8 @@
         "enabled": "啟用隱私過濾",
         "filterToolResults": "同時過濾工具結果",
         "filterToolResultsDescription": "檔案內容、命令輸出等工具結果也會被替換。模型只能看到佔位符：Edit / apply_patch 可能因對不上原文而失敗，整檔重寫時佔位符可能被寫回你的真實檔案。請確認能接受後再開啟。",
+        "replaceWithSpaces": "用空格取代全部命中",
+        "replaceWithSpacesDescription": "每個符合規則的字元都會換成一個空格，並保留換行。關閉後恢復使用各條規則原有的佔位符。",
         "rulesLabel": "過濾規則",
         "rulesSummaryDefault": "使用內建規則（暫無自訂規則）",
         "rulesSummaryCustom": "{{customCount}} 條已啟用自訂規則 · {{builtinCount}} 條已修改內建規則",

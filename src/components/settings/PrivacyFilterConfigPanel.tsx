@@ -16,6 +16,7 @@ export function PrivacyFilterConfigPanel() {
   const [config, setConfig] = useState<PrivacyFilterConfig>({
     enabled: false,
     filterToolResults: false,
+    replaceWithSpaces: false,
     customRules: [],
     builtinOverrides: {},
   });
@@ -29,6 +30,7 @@ export function PrivacyFilterConfigPanel() {
         setConfig({
           enabled: loaded.enabled,
           filterToolResults: loaded.filterToolResults,
+          replaceWithSpaces: loaded.replaceWithSpaces ?? false,
           customRules: loaded.customRules ?? [],
           builtinOverrides: loaded.builtinOverrides ?? {},
         }),
@@ -90,6 +92,17 @@ export function PrivacyFilterConfigPanel() {
           disabled={!config.enabled}
           onCheckedChange={(checked) =>
             void handleChange({ filterToolResults: checked })
+          }
+        />
+        <SettingsSwitchRow
+          label={t("settings.advanced.privacyFilter.replaceWithSpaces")}
+          description={t(
+            "settings.advanced.privacyFilter.replaceWithSpacesDescription",
+          )}
+          checked={config.replaceWithSpaces}
+          disabled={!config.enabled}
+          onCheckedChange={(checked) =>
+            void handleChange({ replaceWithSpaces: checked })
           }
         />
         <SettingsRow

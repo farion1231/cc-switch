@@ -565,6 +565,114 @@ fn stored_config_without_sub_switch_keeps_tool_results_off() {
         serde_json::from_str(r#"{"enabled":true}"#).unwrap();
     assert!(config.enabled);
     assert!(!config.filter_tool_results);
+    assert!(!config.replace_with_spaces);
+}
+
+#[test]
+fn space_mode_is_distinct_from_a_blank_replacement() {
+    let mut settings = json!({
+        "enabled": true,
+        "builtinOverrides": {"pii:email": {"replacement": "   "}}
+    });
+    let sample = "<a@example.com>|<demo@example.com>";
+    let legacy: PrivacyFilterConfig = serde_json::from_value(settings.clone()).unwrap();
+    assert_eq!(preview(&legacy, sample, ZH).redacted, "<[邮箱]>|<[邮箱]>");
+
+    settings["replaceWithSpaces"] = json!(true);
+    let config = serde_json::from_value(settings).unwrap();
+    let result = preview(&config, sample, ZH);
+    assert_eq!(result.count, 2);
+    assert_eq!(
+        result.redacted,
+        format!("<{}>|<{}>", " ".repeat(13), " ".repeat(16))
+    );
+    assert_eq!(
+        serde_json::to_value(config).unwrap()["replaceWithSpaces"],
+        true
+    );
+}
+
+#[test]
+fn space_mode_preserves_line_breaks_and_ignores_saved_labels() {
+    let mut config: PrivacyFilterConfig = serde_json::from_value(json!({
+        "replaceWithSpaces": true,
+        "customRules": [
+            {"id": "ref", "matchType": "regex", "pattern": "ref:([^;]+)", "replacement": "[REF]"}
+        ],
+        "builtinOverrides": {"pii:email": {"replacement": "[WORK]"}}
+    }))
+    .unwrap();
+    let input = "ref:甲🌱\r\nB\tC\n丁;demo@example.com";
+    let result = preview(&config, input, ZH);
+    assert_eq!(
+        result.redacted,
+        format!("ref:  \r\n   \n ;{}", " ".repeat(16))
+    );
+    assert_eq!(result.count, 2);
+    let again = preview(&config, &result.redacted, ZH);
+    assert_eq!(again.redacted, result.redacted);
+    assert_eq!(again.count, 0);
+
+    config.replace_with_spaces = false;
+    assert_eq!(preview(&config, input, ZH).redacted, "ref:[REF];[WORK]");
+}
+
+#[test]
+fn space_mode_does_not_exempt_input_matching_saved_placeholders() {
+    let config = serde_json::from_value(json!({
+        "replaceWithSpaces": true,
+        "customRules": [
+            {"id": "same", "pattern": "Acme", "replacement": "Acme"},
+            {"id": "other", "pattern": "Beta", "replacement": "[Acme]"}
+        ],
+        "builtinOverrides": {
+            "pii:email": {"replacement": "demo@example.com"},
+            "secret:context-secret": {"replacement": "[Acme]"},
+            "pii:ip": {"enabled": false}
+        }
+    }))
+    .unwrap();
+    let result = preview(&config, "Acme [Acme] demo@example.com 192.0.2.1", ZH);
+    assert_eq!(
+        result.redacted,
+        format!("     [    ] {} 192.0.2.1", " ".repeat(16))
+    );
+    assert_eq!(result.count, 3);
+    assert_eq!(
+        preview(&config, "password: [Acme]", ZH).redacted,
+        "password:       "
+    );
+}
+
+#[test]
+fn space_mode_redacts_requests_and_own_summaries_but_respects_tool_scope() {
+    use crate::proxy::providers::codex_compaction::{
+        decode_compaction_summary, encode_compaction_summary,
+    };
+    let mut config: PrivacyFilterConfig = serde_json::from_value(json!({
+        "enabled": true, "replaceWithSpaces": true
+    }))
+    .unwrap();
+    let mail = "demo@example.com";
+    let mut body = json!({
+        "input": [
+            {"role": "user", "content": mail},
+            {"role": "assistant", "content": mail},
+            {"type": "function_call_output", "output": mail},
+            {"type": "compaction", "encrypted_content": encode_compaction_summary(mail)}
+        ]
+    });
+    let masked = " ".repeat(mail.len());
+    assert_eq!(redact_request_body_with_config(&mut body, ZH, &config), 2);
+    assert_eq!(body["input"][0]["content"], masked);
+    assert_eq!(body["input"][1]["content"], mail);
+    assert_eq!(body["input"][2]["output"], mail);
+    let summary = body["input"][3]["encrypted_content"].as_str().unwrap();
+    assert_eq!(decode_compaction_summary(summary).unwrap(), masked);
+    config.filter_tool_results = true;
+    assert_eq!(redact_request_body_with_config(&mut body, ZH, &config), 1);
+    assert_eq!(body["input"][2]["output"], masked);
+    assert_eq!(redact_request_body_with_config(&mut body, ZH, &config), 0);
 }
 
 // --- P1：关键词预筛与旧实现等价 ---
@@ -842,7 +950,7 @@ fn detection_and_output_match_the_naive_gate() {
     for text in &corpus {
         let naive_raw = filter.secrets.detect_naive(text);
         assert_eq!(
-            triples(&filter.secrets.detect(text)[..]),
+            triples(&filter.secrets.detect(text, RedactionMode::Labels(ZH))[..]),
             triples(&naive_raw[..]),
             "raw spans differ for {text:?}"
         );
@@ -850,7 +958,7 @@ fn detection_and_output_match_the_naive_gate() {
         spans.extend(naive_raw);
         let naive_merged = merge_spans(spans);
         assert_eq!(
-            triples(&filter.detect(text, ZH)[..]),
+            triples(&filter.detect(text, RedactionMode::Labels(ZH))[..]),
             triples(&naive_merged[..]),
             "merged spans differ for {text:?}"
         );
@@ -1029,6 +1137,7 @@ fn custom_keyword_and_regex_rules_work_with_placeholders() {
     let config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![
             // 含正则元字符，字面匹配不应被当成正则解释
             custom_rule(
@@ -1096,6 +1205,7 @@ fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
     let config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![
             // 与内置邮箱规则起点相同，自定义占位符优先
             custom_rule(
@@ -1187,6 +1297,7 @@ fn custom_rules_take_priority_and_remain_idempotent_across_passes() {
     let builtin_ph_filter = Filter::from_config(&PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![custom_rule(
             "email-word",
             PrivacyRuleMatchType::Keyword,
@@ -1248,6 +1359,7 @@ fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
     let config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: Vec::new(),
         builtin_overrides: overrides,
     };
@@ -1276,6 +1388,7 @@ fn builtin_rule_overrides_cover_pii_heuristics_and_gitleaks() {
     let ctx_filter = Filter::from_config(&PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: Vec::new(),
         builtin_overrides: disable_ctx,
     });
@@ -1332,6 +1445,7 @@ fn builtin_catalog_normalization_and_validation() {
     let mut config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: Vec::new(),
         builtin_overrides: noop_overrides,
     };
@@ -1351,6 +1465,7 @@ fn builtin_catalog_normalization_and_validation() {
     let bad_config = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![
             custom_rule("empty", PrivacyRuleMatchType::Keyword, "  ", false, ""),
             custom_rule(
@@ -1384,6 +1499,7 @@ fn builtin_catalog_normalization_and_validation() {
     let regex_ci_cfg = PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![custom_rule(
             "re-flag-ignored",
             PrivacyRuleMatchType::Regex,
@@ -1407,6 +1523,7 @@ fn unbracketed_custom_placeholders_do_not_exempt_plain_words_in_source() {
     let plain_filter = Filter::from_config(&PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![custom_rule(
             "alice-to-admin",
             PrivacyRuleMatchType::Keyword,
@@ -1433,6 +1550,7 @@ fn unbracketed_custom_placeholders_do_not_exempt_plain_words_in_source() {
     let bracketed_filter = Filter::from_config(&PrivacyFilterConfig {
         enabled: true,
         filter_tool_results: false,
+        replace_with_spaces: false,
         custom_rules: vec![
             custom_rule(
                 "alice-bracketed",

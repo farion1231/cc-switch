@@ -1,6 +1,6 @@
 //! 用户自定义规则检测：字面关键词（Aho-Corasick / RegexSet）与正则表达式
 
-use super::{is_already_replaced, Kind, Placeholders, Replacement, Span, SpanOrigin};
+use super::{Kind, RedactionMode, Replacement, Span, SpanOrigin};
 use crate::proxy::types::{PrivacyCustomRule, PrivacyRuleMatchType};
 use aho_corasick::{AhoCorasick, MatchKind};
 use regex::{Regex, RegexBuilder, RegexSet};
@@ -145,11 +145,7 @@ impl CustomDetector {
         }
     }
 
-    pub(super) fn detect<'a>(
-        &'a self,
-        text: &str,
-        placeholders: &'a Placeholders,
-    ) -> Vec<Span<'a>> {
+    pub(super) fn detect<'a>(&'a self, text: &str, mode: RedactionMode<'_>) -> Vec<Span<'a>> {
         if self.literal_rules.is_empty() && self.pattern_rules.is_empty() {
             return Vec::new();
         }
@@ -167,8 +163,7 @@ impl CustomDetector {
                 Some(custom) => Replacement::Custom(custom),
                 None => Replacement::Kind(Kind::Custom),
             };
-            let label = rep.resolve(placeholders);
-            if is_already_replaced(text, start, end, label) {
+            if mode.protects_label(text, start, end, rep) {
                 return;
             }
             spans.push(Span {

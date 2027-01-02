@@ -4,7 +4,7 @@
 
 use super::custom::non_empty_replacement;
 use super::secrets::{lookback_start, CONTEXT_LOOKBACK};
-use super::{is_already_replaced, Kind, Placeholders, Replacement, Span, SpanOrigin};
+use super::{Kind, RedactionMode, Replacement, Span, SpanOrigin};
 use crate::proxy::types::{PrivacyBuiltinCategory, PrivacyBuiltinOverride, PrivacyBuiltinRuleInfo};
 use regex::Regex;
 use std::collections::BTreeMap;
@@ -168,11 +168,7 @@ impl PiiDetector {
         }
     }
 
-    pub(super) fn detect<'a>(
-        &'a self,
-        text: &str,
-        placeholders: &'a Placeholders,
-    ) -> Vec<Span<'a>> {
+    pub(super) fn detect<'a>(&'a self, text: &str, mode: RedactionMode<'_>) -> Vec<Span<'a>> {
         let b = text.as_bytes();
         let mut spans = Vec::new();
 
@@ -188,9 +184,7 @@ impl PiiDetector {
                 Some(rep) => Replacement::Custom(rep),
                 None => Replacement::Kind(kind),
             };
-            if custom_rep.is_some()
-                && is_already_replaced(text, start, end, replacement.resolve(placeholders))
-            {
+            if custom_rep.is_some() && mode.protects_label(text, start, end, replacement) {
                 return;
             }
             spans.push(Span {
@@ -268,7 +262,7 @@ impl PiiDetector {
 #[cfg(test)]
 pub(super) fn detect(text: &str) -> Vec<Span<'static>> {
     static DEFAULT: LazyLock<PiiDetector> = LazyLock::new(PiiDetector::default);
-    DEFAULT.detect(text, &super::PLACEHOLDERS_ZH)
+    DEFAULT.detect(text, RedactionMode::Labels(&super::PLACEHOLDERS_ZH))
 }
 
 /// email 命中所在行（行首到命中起点）是否出现 ssh/scp/rsync 等命令前缀

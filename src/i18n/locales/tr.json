@@ -570,6 +570,8 @@
         "enabled": "Gizlilik filtresini etkinleştir",
         "filterToolResults": "Araç sonuçlarını da filtrele",
         "filterToolResultsDescription": "Dosya içerikleri ve komut çıktıları gibi araç sonuçları da değiştirilir. Model yalnızca yer tutucuları görür: Edit / apply_patch özgün metinle eşleşmediği için başarısız olabilir, dosyanın tamamı yeniden yazılırken yer tutucular gerçek dosyalarınıza yazılabilir. Yalnızca bunu kabul ediyorsanız açın.",
+        "replaceWithSpaces": "Tüm eşleşmeleri boşluklarla değiştir",
+        "replaceWithSpacesDescription": "Eşleşen her karakteri bir boşlukla değiştirir ve satır sonlarını korur. Kayıtlı yer tutucuları yeniden kullanmak için bu seçeneği kapatın.",
         "rulesLabel": "Filtre kuralları",
         "rulesSummaryDefault": "Yerleşik kurallar kullanılıyor (özel kural yok)",
         "rulesSummaryCustom": "{{customCount}} etkin özel kural · {{builtinCount}} değiştirilmiş yerleşik kural",

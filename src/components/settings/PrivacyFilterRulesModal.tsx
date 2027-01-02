@@ -248,17 +248,11 @@ export function PrivacyFilterRulesModal({
 
   const draftConfig = useMemo<PrivacyFilterConfig>(
     () => ({
-      enabled: config.enabled,
-      filterToolResults: config.filterToolResults,
+      ...config,
       customRules: draftCustomRules,
       builtinOverrides: normalizedOverrides,
     }),
-    [
-      config.enabled,
-      config.filterToolResults,
-      draftCustomRules,
-      normalizedOverrides,
-    ],
+    [config, draftCustomRules, normalizedOverrides],
   );
 
   // Debounced real-time validation & preview powered by the Rust filter engine
