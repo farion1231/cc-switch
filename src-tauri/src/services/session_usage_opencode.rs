@@ -899,7 +899,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("opencode.db");
         source
-            .backup(rusqlite::DatabaseName::Main, &path, None)
+            .backup(
+                rusqlite::MAIN_DB,
+                &path,
+                None::<fn(rusqlite::backup::Progress)>,
+            )
             .unwrap();
         (dir, path)
     }
