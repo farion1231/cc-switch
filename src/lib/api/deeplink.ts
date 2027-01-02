@@ -9,14 +9,23 @@ export interface DeepLinkImportRequest {
   // Common fields
   app?:
     | "claude"
+    | "claude-desktop"
     | "codex"
     | "gemini"
     | "agy"
+    | "copilot"
     | "grokbuild"
     | "opencode"
     | "openclaw"
     | "hermes"
-    | "pi";
+    | "pi"
+    | "mcode"
+    | "kimi"
+    | "dsh"
+    | "omp"
+    | "workbuddy"
+    | "zcode"
+    | "stepcode";
   name?: string;
   enabled?: boolean;
 
@@ -32,6 +41,7 @@ export interface DeepLinkImportRequest {
   haikuModel?: string;
   sonnetModel?: string;
   opusModel?: string;
+  fableModel?: string;
   /** 接口格式，后端按应用换算成各自的字段 */
   apiFormat?:
     | "anthropic"
@@ -66,18 +76,10 @@ export interface DeepLinkImportRequest {
   usageAutoInterval?: number;
 }
 
-export interface McpImportResult {
-  importedCount: number;
-  importedIds: string[];
-  failed: Array<{
-    id: string;
-    error: string;
-  }>;
-}
-
 export type ImportResult =
-  | { type: "provider"; id: string }
-  | { type: "prompt"; id: string }
+  // activationError：已经保存，但随后的切换 / 启用失败的原因
+  | { type: "provider"; id: string; activationError?: string | null }
+  | { type: "prompt"; id: string; activationError?: string | null }
   | {
       type: "mcp";
       importedCount: number;
@@ -109,15 +111,6 @@ export const deeplinkApi = {
   /** Clear the pending deep link after it has been shown; a stale id is ignored */
   ackPendingDeeplink: async (id: number): Promise<void> => {
     return invoke("ack_pending_deeplink", { id });
-  },
-
-  /**
-   * Parse a deep link URL
-   * @param url The ccswitch:// URL to parse
-   * @returns Parsed deep link request
-   */
-  parseDeeplink: async (url: string): Promise<DeepLinkImportRequest> => {
-    return invoke("parse_deeplink", { url });
   },
 
   /**

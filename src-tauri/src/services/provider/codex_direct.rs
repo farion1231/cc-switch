@@ -19,15 +19,16 @@ use toml_edit::{Item, Table, Value as TomlValue};
 
 use crate::app_config::AppType;
 use crate::codex_config::{
-    apply_codex_auto_review_model, codex_stack_third_party_rows, plan_codex_stack_catalog,
-    CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
+    apply_codex_auto_review_model, codex_bundled_models_loaded, codex_stack_third_party_rows,
+    plan_codex_stack_catalog, CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
 };
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
     codex_disables_web_search, codex_live_auth_is_managed_chatgpt_login,
-    codex_managed_oauth_marker_bytes, extract_codex_auth_api_key, get_codex_auth_path,
-    get_codex_config_path, get_codex_managed_oauth_live_auth_marker_path,
-    get_codex_model_catalog_path, plan_codex_model_catalog, CodexAuthStoreMode,
+    codex_managed_oauth_marker_bytes, codex_model_catalog_from_settings,
+    extract_codex_auth_api_key, get_codex_auth_path, get_codex_config_path,
+    get_codex_managed_oauth_live_auth_marker_path, get_codex_model_catalog_path,
+    plan_codex_model_catalog, CodexAuthStoreMode,
 };
 use crate::config::sorted_json_bytes;
 use crate::database::Database;
@@ -36,9 +37,10 @@ use crate::live::engine::{digest, read_current, DeviceStore, LiveFile};
 use crate::live::patch::toml::{value_text, TomlDocPatch, TomlSteps};
 use crate::live::patch::{Guarded, LivePatch, WholeFile};
 use crate::live::project::codex::{
-    official_mirror_table, proxy_route_table, requires_openai_auth, row_catalog_pointer,
-    without_row_catalog, CodexConfigPatch, CodexProjection, KnownTable, Route, RouteAuth,
-    RouteWrite, RowInput, ROUTE_ID, WEB_SEARCH_DISABLED,
+    actor_authorization, is_cc_switch_route_id, is_effort_field, live_catalog_is_ours,
+    model_field_paths, official_mirror_table, proxy_route_table, requires_openai_auth,
+    row_catalog_pointer, without_row_catalog, CodexConfigPatch, CodexProjection, KnownTable, Route,
+    RouteAuth, RouteWrite, RowInput, ACTOR_AUTHORIZATION_HEADER, ROUTE_ID, WEB_SEARCH_DISABLED,
 };
 use crate::mode::contract::CONTRACT_VERSION;
 use crate::mode::operation::{AppWrite, FileChange, OperationReport};
@@ -61,7 +63,7 @@ fn app() -> &'static str {
 /// 官方卡：`category == "official"`，或按 `is_codex_official_provider` 认出来的（早期
 /// 绑定托管账号时没存 category 的卡）。
 pub(crate) fn is_official(provider: &Provider) -> bool {
-    provider.category.as_deref() == Some("official")
+    provider.has_official_category()
         || crate::proxy::providers::is_codex_official_provider(provider)
 }
 
@@ -124,6 +126,9 @@ pub(crate) enum Target<'a> {
 #[derive(Clone, Copy)]
 pub(crate) enum Owner<'a> {
     Provider(&'a Provider),
+    /// 同 `Provider`，而且能确定 live 就是直连这家写的：重写同一张卡时保留用户在 Codex 里
+    /// 选的模型、推理档位（见 [`kept_model_fields`]）。云同步之后当前供应商可能换过，不能用它。
+    Current(&'a Provider),
     /// 代理契约，`route` 是契约对应的路由供应商（找得到时）。
     Contract {
         contract: &'a Contract,
@@ -135,7 +140,7 @@ pub(crate) enum Owner<'a> {
 impl<'a> Owner<'a> {
     fn provider(&self) -> Option<&'a Provider> {
         match self {
-            Self::Provider(provider) => Some(provider),
+            Self::Provider(provider) | Self::Current(provider) => Some(provider),
             Self::Contract { route, .. } => *route,
             Self::None => None,
         }
@@ -406,7 +411,7 @@ fn auth_target<'a>(goal: &'a AuthGoal, op_name: &str) -> AuthTarget<'a> {
     }
 }
 
-fn project(provider: &Provider) -> Result<CodexProjection, AppError> {
+pub(super) fn project(provider: &Provider) -> Result<CodexProjection, AppError> {
     CodexProjection::of(&RowInput {
         settings: &provider.settings_config,
         official: is_official(provider),
@@ -415,7 +420,10 @@ fn project(provider: &Provider) -> Result<CodexProjection, AppError> {
 }
 
 /// 这个供应商的独有字段，含 `web_search`（需要时为 `"disabled"`）。
-fn exclusive_of(provider: &Provider, projection: &CodexProjection) -> Vec<(String, TomlValue)> {
+pub(super) fn exclusive_of(
+    provider: &Provider,
+    projection: &CodexProjection,
+) -> Vec<(String, TomlValue)> {
     let mut exclusive = projection.exclusive.clone();
     let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
     if codex_disables_web_search(
@@ -435,7 +443,7 @@ fn exclusive_of(provider: &Provider, projection: &CodexProjection) -> Vec<(Strin
 /// live 现在对应的那一家带进来的独有字段：切走时值还相同就删。
 pub(crate) fn outgoing_exclusive(owner: &Owner<'_>) -> Vec<(String, TomlValue)> {
     match owner {
-        Owner::Provider(provider) => match project(provider) {
+        Owner::Provider(provider) | Owner::Current(provider) => match project(provider) {
             Ok(projection) => exclusive_of(provider, &projection),
             Err(err) => {
                 log::warn!(
@@ -457,6 +465,38 @@ pub(crate) fn outgoing_exclusive(owner: &Owner<'_>) -> Vec<(String, TomlValue)> 
     }
 }
 
+/// 直连模式下重写正在用的同一张卡（编辑保存、改会话历史开关）时，不清的模型字段。
+///
+/// 行里没写的，是用户在 Codex 里用 `/model` 选的，Codex 写进 `config.toml`。这不是切换，
+/// live 里的值就是在这张卡上选的；改之前和改之后的行里都没有的字段，就不是这次保存删掉的，
+/// 留着（#10969）。切换、云同步、进出代理时照旧清空。
+///
+/// 第三方卡只留推理档位：保存时可以改地址，模型名在新上游不一定有；表单也靠「没有默认模型」
+/// 来补上模型列表的第一个。
+fn kept_model_fields(
+    owner: &Owner<'_>,
+    target: &Target<'_>,
+    projection: Option<&CodexProjection>,
+) -> Vec<Vec<String>> {
+    let (Owner::Current(prev), Target::Direct(Some(next)), Some(projection)) =
+        (owner, target, projection)
+    else {
+        return Vec::new();
+    };
+    let official = is_official(next);
+    if prev.id != next.id || is_official(prev) != official {
+        return Vec::new();
+    }
+    // 改之前的行投影不了，就不知道哪些字段是它带进来的：照旧清空。
+    let Ok(prev) = project(prev) else {
+        return Vec::new();
+    };
+    model_field_paths()
+        .filter(|path| official || is_effort_field(path))
+        .filter(|path| !prev.has_model_field(path) && !projection.has_model_field(path))
+        .collect()
+}
+
 /// 数据库里所有 Codex 行能证明的事：它们的投影写过哪些表、第三方的 Key、官方卡里存着的
 /// 登录（登录暂存第一次建立时用）。
 struct RowFacts {
@@ -471,7 +511,12 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
         third_party_keys: Vec::new(),
         official_logins: Vec::new(),
     };
-    for provider in db.get_all_providers(app())?.values() {
+    // 写的是另一行：读不出来的行没有能认出来的内容（和旧版把它读成空配置一样），跳过。
+    for provider in db
+        .get_provider_rows(&AppType::Codex)?
+        .into_readable("Codex 写入前收集各行的凭据")
+        .values()
+    {
         let auth = provider.settings_config.get("auth");
         if is_official(provider) {
             if managed_account(provider).is_none() {
@@ -483,8 +528,23 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
             }
             continue;
         }
-        if let Some(key) = auth.and_then(extract_codex_auth_api_key) {
-            facts.third_party_keys.push(key);
+        // 只收真的指向第三方上游的行的 Key（路由表，或旧版顶层的 `openai_base_url`）。首启从
+        // `codex login --with-api-key` 导入的 default 行也是非官方，但它的 config 没有路由，
+        // Key 就是用户自己的登录：收进来会把 live 里这份登录认成残留，切到第三方时删掉、不进
+        // 暂存，切回官方也还不回来（#10195）。
+        let routes_elsewhere =
+            crate::proxy::providers::has_explicit_codex_third_party_upstream(provider)
+                || provider
+                    .settings_config
+                    .get("config")
+                    .and_then(Value::as_str)
+                    .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
+                    .and_then(|doc| doc.get("openai_base_url")?.as_str().map(str::to_string))
+                    .is_some_and(|url| !url.trim().is_empty());
+        if routes_elsewhere {
+            if let Some(key) = auth.and_then(extract_codex_auth_api_key) {
+                facts.third_party_keys.push(key);
+            }
         }
         let Some(doc) = provider
             .settings_config
@@ -503,12 +563,14 @@ fn row_facts(db: &Database) -> Result<RowFacts, AppError> {
                 .and_then(Item::as_str)
                 .map(|url| url.trim().to_string())
         };
-        // 旧版整份写入时，路由表用的是行自己的 id（custom 是 CC Switch 现在写的，不算）。
+        // 旧版整份写入时，路由表用的是行自己的 id。只收 CC Switch 自己用过的 id（旧版预设、
+        // 旧版归一的名字，见 `is_cc_switch_route_id`；记在这些 id 下的会话已经迁到 custom
+        // 组）；用户自己起的 id 原样写，那张表是用户的，删了记在它下面的会话就续不上。
         let selector = doc
             .get("model_provider")
             .and_then(Item::as_str)
             .map(str::trim)
-            .filter(|id| !id.is_empty() && *id != ROUTE_ID);
+            .filter(|id| *id != ROUTE_ID && is_cc_switch_route_id(id));
         if let Some((id, base_url)) = selector.and_then(|id| Some((id, base_url_of(id)?))) {
             facts.retired.push(KnownTable {
                 id: id.to_string(),
@@ -562,6 +624,12 @@ pub(crate) struct Planned {
     official_logins: Vec<Value>,
     /// 目录里的官方行取自哪个登录的官方列表：拿写锁后和实际的目标登录核对。
     native_identity: Option<String>,
+    /// 代理的第三方路由可以和官方路由一样写成内置 openai（不写选路，顶层 `openai_base_url`
+    /// 指向本地代理）时的代理地址。写入时盘上有登录才这样写，否则仍写 custom 表：内置 openai
+    /// 没有登录会卡在登录页。这样路由 / 聚合模式下换哪一家，新会话都记在 `openai` 组，
+    /// 官方和第三方之间换路由时旧会话也都跟着走（Codex 续聊用线程自己记的 provider id）。
+    /// 代理负责把请求带着的 ChatGPT 身份剥掉、换上第三方的 Key。
+    openai_route: Option<String>,
     /// 代理契约（直连时也算，没有用处）。
     pub contract: Contract,
 }
@@ -595,6 +663,10 @@ pub(crate) fn plan(
 
     let official = provider.is_some_and(is_official);
     let managed_login = prepared.target_login.as_ref().map(|(_, auth)| auth.clone());
+    let mut openai_route = None;
+    // 「暂停使用官方登录」只管代理契约：直连照常。
+    let without_login = matches!(target, Target::Proxy { .. })
+        && crate::settings::codex_proxy_without_official_login();
     let (route, stamp, auth) = match (target, &projection) {
         (Target::Direct(None), _) | (_, None) => (RouteWrite::Default, None, AuthGoal::KeepNative),
         (Target::Direct(Some(provider)), Some(projection)) => {
@@ -604,9 +676,15 @@ pub(crate) fn plan(
                 None => AuthGoal::ThirdParty,
             };
             match &projection.route {
-                Route::Official if crate::settings::unify_codex_session_history() => {
-                    (RouteWrite::OfficialMirror, None, auth)
-                }
+                Route::Official if crate::settings::unify_codex_session_history() => (
+                    RouteWrite::OfficialMirror {
+                        supports_websockets: projection
+                            .official_supports_websockets
+                            .unwrap_or(true),
+                    },
+                    None,
+                    auth,
+                ),
                 Route::Official => (
                     RouteWrite::Official {
                         dormant_base_url: configured_proxy_base_url(db),
@@ -614,9 +692,25 @@ pub(crate) fn plan(
                     None,
                     auth,
                 ),
-                Route::Custom { table, auth: kind } => {
-                    (RouteWrite::Custom(table.clone()), Some(*kind), auth)
-                }
+                Route::Custom {
+                    id,
+                    table,
+                    auth: kind,
+                } if id == ROUTE_ID => (RouteWrite::Custom(table.clone()), Some(*kind), auth),
+                // 用户自己起的 id：选路和表都用它，旧会话和新会话留在同一组。
+                Route::Custom {
+                    id,
+                    table,
+                    auth: kind,
+                } => (
+                    RouteWrite::Own {
+                        id: id.clone(),
+                        table: table.clone(),
+                        dormant_base_url: configured_proxy_base_url(db),
+                    },
+                    Some(*kind),
+                    auth,
+                ),
                 Route::BuiltIn { id, table } => (
                     RouteWrite::BuiltIn {
                         id: id.clone(),
@@ -639,20 +733,53 @@ pub(crate) fn plan(
                     Some(login) => AuthGoal::Managed(login.clone()),
                     None => AuthGoal::Official(row_auth(route)),
                 };
-                (
+                // 暂停使用官方登录：官方路由也写成不要求登录的 custom 表（Codex 就不按登录
+                // 账号的额度锁发送键），登录照常留在 auth.json；代理在本地拒绝官方请求，
+                // 聚合里的第三方成员照常可用。
+                let route = if without_login {
+                    RouteWrite::Custom(proxy_route_table(ROUTE_ID, base_url, false))
+                } else {
                     RouteWrite::OfficialProxy {
                         base_url: base_url.to_string(),
                         unified: crate::settings::unify_codex_session_history(),
-                    },
-                    None,
-                    auth,
-                )
+                    }
+                };
+                (route, None, auth)
             } else {
                 // The proxy owns its URL/auth, but the route still owns the remote
                 // compaction preference. Preserve the existing UI's OpenAI-name
                 // toggle and Codex's explicit override (including "unsupported").
                 let mut proxy_table = proxy_route_table(ROUTE_ID, base_url, false);
+                // 写完后盘上有登录时，改成和官方路由一样的写法（见 `Planned::openai_route`）。
+                // 行里写了内置 openai 表达不了的客户端设置时仍写 custom 表，统一会话历史开着时
+                // 本来就全在 custom 组。
+                let client_owned = match &projection.route {
+                    Route::Custom { table, .. } => {
+                        PROXY_KEPT_CLIENT_KEYS
+                            .iter()
+                            .any(|key| table.contains_key(key))
+                            || table
+                                .get("capabilities")
+                                .and_then(|capabilities| capabilities.get("remote_compaction"))
+                                .is_some()
+                    }
+                    _ => false,
+                };
+                if !client_owned
+                    && !without_login
+                    && !crate::settings::unify_codex_session_history()
+                {
+                    openai_route = Some(base_url.to_string());
+                }
                 if let Route::Custom { table, .. } = &projection.route {
+                    // Codex 看这个头决定给不给模型生图工具（#8797），其余的头由转发层按实际
+                    // 选中的那家补。不算进 `client_owned`：盘上有登录时它不起作用，照常写成
+                    // 内置 openai，会话才留在 `openai` 组。
+                    if let Some(actor) = actor_authorization(table) {
+                        let mut headers = Table::new();
+                        headers.insert(ACTOR_AUTHORIZATION_HEADER, toml_edit::value(actor));
+                        proxy_table.insert("http_headers", Item::Table(headers));
+                    }
                     if table.get("name").and_then(Item::as_str) == Some("OpenAI") {
                         proxy_table.insert("name", toml_edit::value("OpenAI"));
                     }
@@ -674,7 +801,8 @@ pub(crate) fn plan(
                 }
                 (
                     RouteWrite::Custom(proxy_table),
-                    Some(RouteAuth::Bearer),
+                    // 暂停使用官方登录时不按盘上的登录补 `requires_openai_auth`，恒为 false。
+                    (!without_login).then_some(RouteAuth::Bearer),
                     AuthGoal::KeepNative,
                 )
             }
@@ -703,6 +831,8 @@ pub(crate) fn plan(
     }
     if let Some(catalog) = &stack_catalog {
         let (model, effort) = crate::settings::codex_stack_subagent();
+        // 原生 slug 只对应官方默认那家：默认换成第三方后，同名的第三方模型不能顶替。
+        let model = model.filter(|m| m.starts_with("ccs-") || provider.is_some_and(is_official));
         nested.extend(stack_subagent_nested(
             catalog,
             model.as_deref(),
@@ -716,12 +846,15 @@ pub(crate) fn plan(
             Some(catalog)
         }
         (None, Some(provider), Some(projection)) => {
-            plan_codex_model_catalog(
-                &provider.settings_config,
-                &projection.catalog_input_text(),
-                crate::proxy::providers::resolve_codex_catalog_tool_profile(provider),
-            )?
-            .catalog
+            let settings = &provider.settings_config;
+            let config = projection.catalog_input_text();
+            let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
+            match target {
+                Target::Proxy { .. } => {
+                    codex_model_catalog_from_settings(settings, &config, profile)?
+                }
+                Target::Direct(_) => plan_codex_model_catalog(settings, &config, profile)?.catalog,
+            }
         }
         _ => None,
     };
@@ -739,6 +872,7 @@ pub(crate) fn plan(
         nested,
         exclusive,
         outgoing: outgoing_exclusive(owner),
+        keep: kept_model_fields(owner, target, projection.as_ref()),
         route,
         catalog: catalog.is_some(),
         retired: facts.retired,
@@ -753,10 +887,13 @@ pub(crate) fn plan(
         catalog.as_deref(),
         prepared,
         official_login.as_deref(),
+        openai_route.is_some(),
+        without_login,
     );
     Ok(Planned {
         config,
         stamp,
+        openai_route,
         catalog,
         auth,
         leaving_official,
@@ -798,7 +935,7 @@ pub(crate) fn settings_without_row_catalog(route: &Provider) -> Option<Value> {
 }
 
 /// 代理契约的路由表从行的路由表照搬的客户端键：Codex 自己的重试和流空闲超时。
-const PROXY_KEPT_CLIENT_KEYS: &[&str] = &[
+pub(super) const PROXY_KEPT_CLIENT_KEYS: &[&str] = &[
     "request_max_retries",
     "stream_max_retries",
     "stream_idle_timeout_ms",
@@ -852,8 +989,8 @@ fn stack_subagent_nested(
 }
 
 /// 聚合面板「子代理模型」下拉的选项：发布 Stack 模型的成员（按名单顺序）发布的每个模型，
-/// 带上它在合并目录里的推理强度档位。和 [`stack_catalog`] 用同一份行（只算本地，不取官方
-/// 列表），配置坏掉的成员同样跳过。
+/// 带上它在合并目录里的推理强度档位。和 [`stack_catalog`] 用同一份第三方行，
+/// 配置坏掉的成员同样跳过。官方行见 [`published_official_subagent_choices`]。
 pub(crate) fn stack_subagent_choices(
     members: &[Member],
 ) -> Vec<crate::mode::stack::StackSubagentModel> {
@@ -892,6 +1029,56 @@ pub(crate) fn stack_subagent_choices(
         }
     }
     choices
+}
+
+/// Only the active official route may expose unprefixed catalog models.
+pub(crate) fn published_official_subagent_choices(
+    provider: &Provider,
+) -> Vec<crate::mode::stack::StackSubagentModel> {
+    if !is_official(provider) || route_owns_catalog(provider) {
+        return Vec::new();
+    }
+    crate::config::read_json_file::<Value>(&get_codex_model_catalog_path())
+        .map(|catalog| official_subagent_choices(&catalog, provider))
+        .unwrap_or_default()
+}
+
+fn official_subagent_choices(
+    catalog: &Value,
+    provider: &Provider,
+) -> Vec<crate::mode::stack::StackSubagentModel> {
+    catalog
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.get("visibility").and_then(Value::as_str) == Some("list"))
+        .filter(|entry| {
+            entry.get("multi_agent_version").and_then(Value::as_str) != Some("disabled")
+        })
+        .filter_map(|entry| {
+            let model = entry.get("slug")?.as_str()?;
+            // Keep this aligned with the UI's reserved-prefix filtering, including
+            // incomplete ccs-* names that the router treats as plain models.
+            if model.starts_with("ccs-") {
+                return None;
+            }
+            let display = entry
+                .get("display_name")
+                .and_then(Value::as_str)
+                .unwrap_or(model);
+            Some(crate::mode::stack::StackSubagentModel {
+                id: model.to_string(),
+                provider_id: provider.id.clone(),
+                display_name: crate::mode::stack::display_name(display, &provider.name),
+                efforts: catalog_entry_efforts(entry).map(str::to_string).collect(),
+                default_effort: entry
+                    .get("default_reasoning_level")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
+            })
+        })
+        .collect()
 }
 
 /// 目录条目支持的推理强度（`supported_reasoning_levels[].effort`）。
@@ -1003,6 +1190,8 @@ fn contract_of(
     catalog: Option<&[u8]>,
     prepared: &Prepared,
     official_login: Option<&str>,
+    openai_route: bool,
+    without_login: bool,
 ) -> Contract {
     let base_url = match target {
         Target::Proxy { base_url, .. } => *base_url,
@@ -1010,6 +1199,7 @@ fn contract_of(
     };
     let (selector, table) = match &config.route {
         RouteWrite::Custom(table) => (ROUTE_ID, table_text(table)),
+        RouteWrite::Own { id, table, .. } => (id.as_str(), table_text(table)),
         RouteWrite::OfficialProxy {
             base_url,
             unified: true,
@@ -1034,7 +1224,7 @@ fn contract_of(
         .iter()
         .map(|(path, value)| serde_json::json!([path.join("."), value_text(value)]))
         .collect();
-    let parts = serde_json::json!({
+    let mut parts = serde_json::json!({
         "app": "codex",
         "version": CONTRACT_VERSION,
         "url": base_url,
@@ -1047,6 +1237,14 @@ fn contract_of(
         "managed": prepared.target_login.as_ref().map(|(account, _)| account),
         "login": official_login,
     });
+    // 第三方路由按登录写成内置 openai：和以前只写 custom 表的契约区分开，升级后接上时重写一次。
+    if openai_route {
+        parts["openai_route"] = Value::Bool(true);
+    }
+    // 暂停使用官方登录改的是不进契约的 `requires_openai_auth`：单独记一笔，开关一动就重写。
+    if without_login {
+        parts["without_login"] = Value::Bool(true);
+    }
     let key = digest(Some(
         &serde_json::to_vec(&parts).expect("contract parts serialize"),
     ))
@@ -1217,7 +1415,15 @@ pub(crate) fn run_with_edits(
         }
     };
     let mut config = planned.config;
-    if let (Some(kind), RouteWrite::Custom(table)) = (planned.stamp, &mut config.route) {
+    if let Some(base_url) = planned.openai_route.filter(|_| login) {
+        config.route = RouteWrite::OfficialProxy {
+            base_url,
+            unified: false,
+        };
+    }
+    if let (Some(kind), RouteWrite::Custom(table) | RouteWrite::Own { table, .. }) =
+        (planned.stamp, &mut config.route)
+    {
         if matches!(kind, RouteAuth::Bearer | RouteAuth::EnvKey) {
             table.insert(
                 "requires_openai_auth",
@@ -1324,6 +1530,35 @@ pub(crate) fn write_direct(
     run(db, op, planned, &prepared, pending)
 }
 
+/// 直连的当前供应商：按现在的官方列表重算模型目录，和盘上的不同就只换目录文件，返回换了
+/// 没有。不走 [`write_direct`]：顶层 `model` 会被换回行里的，冲掉用户在 Codex 里选的模型。
+/// 客户端没指向 CC Switch 的目录，或者还没读到过 Codex 的列表（照写会退回通用模板）时不动。
+/// 调用方持有切换锁。
+pub(crate) fn refresh_catalog(db: &Database, provider: &Provider) -> Result<bool, AppError> {
+    if !codex_bundled_models_loaded() || !live_catalog_is_ours(&read_config_text()) {
+        return Ok(false);
+    }
+    let projection = project(provider)?;
+    let Some(catalog) = plan_codex_model_catalog(
+        &provider.settings_config,
+        &projection.catalog_input_text(),
+        crate::proxy::providers::resolve_codex_catalog_tool_profile(provider),
+    )?
+    .catalog
+    else {
+        return Ok(false);
+    };
+    let patch = WholeFile::Write(sorted_json_bytes(&catalog)?);
+    let write = AppWrite::begin(db, app())?;
+    let changes = [FileChange {
+        file: LiveFile::shared(get_codex_model_catalog_path()),
+        patch: &patch,
+    }];
+    let report = write.run(op::APPLY, &changes, PendingTarget::default());
+    super::codex_client_catalog::observe(&write.store);
+    report.map(|report| !report.changed.is_empty())
+}
+
 /// 只校验，不写：切换前用它挡住会被拒绝的目标（行有问题时指针不能先动）。
 pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppError> {
     let target = Target::Direct(Some(provider));
@@ -1332,8 +1567,80 @@ pub(crate) fn preflight(db: &Database, provider: &Provider) -> Result<(), AppErr
 
 #[cfg(test)]
 mod tests {
-    use super::{is_proxy_base_url, stack_subagent_nested};
+    use super::{
+        is_proxy_base_url, official_subagent_choices, plan, stack_subagent_nested, Database, Owner,
+        Prepared, Provider, Target, ROUTE_ID,
+    };
+    use crate::live::project::codex::CATALOG_FILENAME;
     use serde_json::json;
+    use std::path::Path;
+    use toml_edit::DocumentMut;
+
+    #[test]
+    fn proxy_generates_a_local_catalog_with_remote_catalog_enabled() {
+        let provider = Provider::with_id(
+            "relay".into(),
+            "Relay".into(),
+            json!({
+                "auth": { "OPENAI_API_KEY": "sk-relay" },
+                "config": concat!(
+                    "model_provider = 'relay'\nmodel = 'relay-model'\n",
+                    "[model_providers.relay]\nbase_url = 'https://relay.example/v1'\n",
+                ),
+                "modelCatalog": {
+                    "useRemoteCatalogUrl": true,
+                    "models": [{ "model": "relay-model" }],
+                },
+            }),
+            None,
+        );
+        let planned = plan(
+            &Database::memory().unwrap(),
+            &Owner::None,
+            &Target::Proxy {
+                route: &provider,
+                base_url: "http://127.0.0.1:15721/v1",
+                stack: &[],
+            },
+            &Prepared::default(),
+        )
+        .unwrap();
+
+        let catalog: serde_json::Value =
+            serde_json::from_slice(planned.catalog.as_deref().unwrap()).unwrap();
+        assert_eq!(catalog["models"][0]["slug"], "relay-model");
+
+        let mut doc = DocumentMut::new();
+        planned
+            .config()
+            .apply_to(Path::new("config.toml"), &mut doc)
+            .unwrap();
+        assert!(doc["model_providers"][ROUTE_ID]
+            .get("model_catalog_url")
+            .is_none());
+        assert_eq!(doc["model_catalog_json"].as_str(), Some(CATALOG_FILENAME));
+    }
+
+    #[test]
+    fn official_subagent_choices_only_offer_published_usable_native_models() {
+        let provider = Provider::with_id("official".into(), "OpenAI".into(), json!({}), None);
+        let catalog = json!({"models": [
+            {"slug": "gpt-official", "visibility": "list", "display_name": "GPT", "supported_reasoning_levels": [{"effort": "high"}], "default_reasoning_level": "high"},
+            {"slug": "hidden", "visibility": "hide"},
+            {"slug": "disabled", "visibility": "list", "multi_agent_version": "disabled"},
+            {"slug": "ccs-other/gpt", "visibility": "list"},
+            {"slug": "ccs-malformed", "visibility": "list"},
+            {"visibility": "list"}
+        ]});
+        let choices = official_subagent_choices(&catalog, &provider);
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].id, "gpt-official");
+        assert_eq!(choices[0].provider_id, "official");
+        assert_eq!(choices[0].display_name, "GPT（OpenAI）");
+        assert_eq!(choices[0].efforts, vec!["high"]);
+        assert_eq!(choices[0].default_effort.as_deref(), Some("high"));
+        assert!(official_subagent_choices(&json!({}), &provider).is_empty());
+    }
 
     /// 子代理设置按合并目录校验：不在目录里、或者父 agent 用新版工具时会拒收的
     /// （`multi_agent_version = "disabled"`）都不写；强度不在档位里只写模型。

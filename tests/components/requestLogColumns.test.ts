@@ -1,22 +1,25 @@
 import { describe, expect, it } from "vitest";
 import {
   REQUEST_LOG_COLUMNS,
+  requestLogGroupBreaks,
+  requestLogPinnedStart,
   resolveRequestLogColumns,
   setRequestLogColumn,
   TOGGLEABLE_REQUEST_LOG_COLUMNS,
 } from "@/components/usage/requestLogColumns";
 
 describe("request log columns", () => {
-  it("shows the ten original columns by default and hides the new ones", () => {
+  it("shows the common columns by default and hides the extra ones", () => {
     expect(resolveRequestLogColumns(undefined)).toEqual([
       "time",
       "app",
       "provider",
       "model",
+      "reasoningEffort",
+      "cost",
       "freshInput",
       "output",
       "cacheRead",
-      "cost",
       "speed",
       "firstToken",
     ]);
@@ -34,10 +37,11 @@ describe("request log columns", () => {
       "time",
       "provider",
       "model",
+      "reasoningEffort",
+      "cost",
       "freshInput",
       "output",
       "cacheRead",
-      "cost",
       "speed",
       "firstToken",
       "statusCode",
@@ -48,6 +52,29 @@ describe("request log columns", () => {
     expect(TOGGLEABLE_REQUEST_LOG_COLUMNS).toHaveLength(
       REQUEST_LOG_COLUMNS.length - 1,
     );
+  });
+
+  it("breaks groups at the first shown column of each group", () => {
+    expect([
+      ...requestLogGroupBreaks([
+        "time",
+        "model",
+        "cost",
+        "output",
+        "cacheRead",
+        "firstToken",
+      ]),
+    ]).toEqual(["cost", "output", "firstToken"]);
+    expect(requestLogGroupBreaks(["time", "app"]).size).toBe(0);
+  });
+
+  it("pins time and app when they lead the table, and only time when app is hidden", () => {
+    expect(requestLogPinnedStart(["time", "app", "provider", "model"])).toEqual(
+      ["time", "app"],
+    );
+    expect(requestLogPinnedStart(["time", "provider", "app"])).toEqual([
+      "time",
+    ]);
   });
 
   it("stores only columns that differ from their default", () => {

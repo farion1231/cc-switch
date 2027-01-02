@@ -1,0 +1,47 @@
+{
+  "version": "4.0.64",
+  "items": [
+    {
+      "type": "new",
+      "zh": "用不到的应用可以停用，MCP、路由等功能也可以单独关掉",
+      "zh-TW": "用不到的應用程式可以停用，MCP、路由等功能也可以單獨關掉",
+      "en": "Turn off the apps you don't use, and features such as MCP or routing",
+      "ja": "使わないアプリや、MCP・ルーティングなどの機能を個別にオフにできます"
+    },
+    {
+      "type": "new",
+      "zh": "新增 Step Code，支持 Step Plan 账号登录和额度显示",
+      "zh-TW": "新增 Step Code，支援 Step Plan 帳號登入和額度顯示",
+      "en": "Added Step Code, with Step Plan sign-in and quota display",
+      "ja": "Step Code に対応、Step Plan のログインと使用枠の表示も可能"
+    },
+    {
+      "type": "fix",
+      "zh": "修复重启 CC Switch 后，Codex 首条请求报 401",
+      "zh-TW": "修復重新啟動 CC Switch 後，Codex 首條請求報 401",
+      "en": "Fixed the first Codex request failing with 401 after CC Switch restarts",
+      "ja": "CC Switch の再起動後、Codex の最初のリクエストが 401 になる問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "修复在 Codex 里切换工作区后，ChatGPT 账号串号",
+      "zh-TW": "修復在 Codex 裡切換工作區後，ChatGPT 帳號串號",
+      "en": "Fixed ChatGPT accounts getting mixed up after switching workspaces in Codex",
+      "ja": "Codex でワークスペースを切り替えると ChatGPT アカウントが混ざる問題を修正"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 供应商可以勾选 500K 上下文窗口",
+      "zh-TW": "Codex 供應商可以勾選 500K 上下文視窗",
+      "en": "Codex providers now offer a 500K context window option",
+      "ja": "Codex のプロバイダーで 500K のコンテキストウィンドウを選べるように"
+    },
+    {
+      "type": "fix",
+      "zh": "可以统计 Grok Build 2.0 的用量",
+      "zh-TW": "可以統計 Grok Build 2.0 的用量",
+      "en": "Usage from Grok Build 2.0 is now counted",
+      "ja": "Grok Build 2.0 の使用量を集計できるように"
+    }
+  ]
+}

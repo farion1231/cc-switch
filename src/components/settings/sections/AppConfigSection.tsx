@@ -6,11 +6,19 @@ import type {
 } from "@/hooks/useSettings";
 import type { Settings } from "@/types";
 import { Button } from "@/components/ui/button";
+import { DirectoryInput } from "@/components/settings/DirectorySettings";
 import {
-  DirectoryInput,
+  DIRECTORY_APP,
+  DIRECTORY_APPS,
+  directoryFieldForApp,
   type DirectoryAppId,
-} from "@/components/settings/DirectorySettings";
+  sanitizeDir,
+} from "@/config/directoryApps";
+import { isAppManaged } from "@/config/appConfig";
+import { qoderEdition } from "@/config/qoder";
+import { workbuddyEdition } from "@/config/workbuddy";
 import { CodexAuthSettings } from "@/components/settings/CodexAuthSettings";
+import { CopilotVscodeSettings } from "@/components/settings/CopilotVscodeSettings";
 import { APP_DISPLAY_NAME, AppGlyph } from "@/components/shell/AppGlyph";
 import {
   SettingsBlock,
@@ -19,46 +27,12 @@ import {
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
 
-const DIRECTORY_FIELD: Record<DirectoryAppId, keyof Settings> = {
-  claude: "claudeConfigDir",
-  codex: "codexConfigDir",
-  gemini: "geminiConfigDir",
-  grokbuild: "grokConfigDir",
-  opencode: "opencodeConfigDir",
-  openclaw: "openclawConfigDir",
-  hermes: "hermesConfigDir",
-  pi: "piConfigDir",
-};
-
-const DIRECTORY_PLACEHOLDER: Record<DirectoryAppId, string> = {
-  claude: "settings.browsePlaceholderClaude",
-  codex: "settings.browsePlaceholderCodex",
-  gemini: "settings.browsePlaceholderGemini",
-  grokbuild: "settings.browsePlaceholderGrok",
-  opencode: "settings.browsePlaceholderOpencode",
-  openclaw: "settings.browsePlaceholderOpenclaw",
-  hermes: "settings.browsePlaceholderHermes",
-  pi: "settings.browsePlaceholderPi",
-};
-
-const DIRECTORY_APPS: DirectoryAppId[] = [
-  "claude",
-  "codex",
-  "gemini",
-  "grokbuild",
-  "opencode",
-  "openclaw",
-  "hermes",
-  "pi",
-];
-
-const normalizeDir = (value: unknown) =>
-  typeof value === "string" && value.trim() ? value.trim() : undefined;
-
 interface AppConfigSectionProps {
   settings: SettingsFormState;
   savedSettings?: Settings;
   resolvedDirs: ResolvedDirectories;
+  dirtyApps?: ReadonlySet<DirectoryAppId>;
+  orderedApps?: readonly DirectoryAppId[];
   isSaving: boolean;
   onAutoSave: (updates: Partial<SettingsFormState>) => Promise<boolean>;
   onDirectoryChange: (app: DirectoryAppId, value?: string) => void;
@@ -67,14 +41,33 @@ interface AppConfigSectionProps {
   onSaveDirectories: () => Promise<void>;
 }
 
+/** 计算当前存在未保存目录修改的应用集合。 */
+export function getDirtyDirectoryApps(
+  settings: SettingsFormState,
+  savedSettings?: Settings,
+  language?: string,
+): Set<DirectoryAppId> {
+  const dirty = new Set<DirectoryAppId>();
+  for (const { app } of DIRECTORY_APPS) {
+    const field = directoryFieldForApp(app, settings, language);
+    if (sanitizeDir(settings[field]) !== sanitizeDir(savedSettings?.[field])) {
+      dirty.add(app);
+    }
+  }
+  return dirty;
+}
+
 /**
  * 设置 → 应用配置：每个应用一节，放只属于它的开关和配置目录。
+ * 停用的应用只留配置目录：它的开关要改客户端文件才生效，停用着时不会写。
  * 目录改动要点「保存」才写入（各节自己的保存按钮，保存时一并写入所有改过的目录）。
  */
 export function AppConfigSection({
   settings,
   savedSettings,
   resolvedDirs,
+  dirtyApps,
+  orderedApps,
   isSaving,
   onAutoSave,
   onDirectoryChange,
@@ -82,14 +75,32 @@ export function AppConfigSection({
   onResetDirectory,
   onSaveDirectories,
 }: AppConfigSectionProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
-  const isDirty = (app: DirectoryAppId) => {
-    const field = DIRECTORY_FIELD[app];
-    return (
-      normalizeDir(settings[field as keyof SettingsFormState]) !==
-      normalizeDir(savedSettings?.[field])
-    );
+  const appList = orderedApps ?? DIRECTORY_APPS.map(({ app }) => app);
+
+  const fieldForApp = (app: DirectoryAppId) =>
+    directoryFieldForApp(app, settings, i18n?.language);
+
+  const resolvedDirtyApps =
+    dirtyApps ?? getDirtyDirectoryApps(settings, savedSettings, i18n?.language);
+
+  const isManaged = (app: DirectoryAppId) => isAppManaged(savedSettings, app);
+
+  const isDirty = (app: DirectoryAppId) => resolvedDirtyApps.has(app);
+
+  const placeholderForApp = (app: DirectoryAppId) => {
+    const text = t(DIRECTORY_APP[app].placeholderKey);
+    if (app === "qoder" && qoderEdition(settings, i18n?.language) === "cn") {
+      return text.replace(/\.qoder\b/, ".qoder-cn");
+    }
+    if (
+      app === "workbuddy" &&
+      workbuddyEdition(settings, i18n?.language) === "global"
+    ) {
+      return text.replace(/\.workbuddy\b/, ".workbuddy-ai");
+    }
+    return text;
   };
 
   const directoryRow = (app: DirectoryAppId) => (
@@ -102,13 +113,9 @@ export function AppConfigSection({
     >
       <DirectoryInput
         label=""
-        value={
-          settings[DIRECTORY_FIELD[app] as keyof SettingsFormState] as
-            | string
-            | undefined
-        }
+        value={settings[fieldForApp(app)]}
         resolvedValue={resolvedDirs[app]}
-        placeholder={t(DIRECTORY_PLACEHOLDER[app])}
+        placeholder={placeholderForApp(app)}
         onChange={(value) => onDirectoryChange(app, value)}
         onBrowse={() => onBrowseDirectory(app)}
         onReset={() => onResetDirectory(app)}
@@ -138,16 +145,16 @@ export function AppConfigSection({
 
   return (
     <>
-      {DIRECTORY_APPS.map((app) => (
+      {appList.map((app) => (
         <SettingsBlock
           key={app}
           id={`app-config-${app}`}
-          className="rounded-panel"
+          className="scroll-mt-6 rounded-panel"
           title={blockTitle(app)}
           actions={saveButton(app)}
         >
           <SettingsCard>
-            {app === "claude" && (
+            {app === "claude" && isManaged(app) && (
               <>
                 <SettingsSwitchRow
                   label={t("settings.enableClaudePluginIntegration")}
@@ -175,11 +182,18 @@ export function AppConfigSection({
                 />
               </>
             )}
-            {app === "codex" && (
+            {app === "codex" && isManaged(app) && (
               <CodexAuthSettings
                 settings={settings}
                 onChange={onAutoSave}
                 codexConfigDir={savedSettings?.codexConfigDir}
+              />
+            )}
+            {app === "copilot" && isManaged(app) && (
+              <CopilotVscodeSettings
+                settings={settings}
+                isSaving={isSaving}
+                onAutoSave={onAutoSave}
               />
             )}
             {directoryRow(app)}

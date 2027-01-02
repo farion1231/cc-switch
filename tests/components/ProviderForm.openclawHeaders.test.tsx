@@ -65,7 +65,7 @@ async function mount(headers?: Record<string, string>) {
       />
     </QueryClientProvider>,
   );
-  await screen.findByText("该供应商已添加到应用配置中，供应商标识不可修改");
+  await screen.findByText("opencode.providerKeyLockedHint");
   const section = screen
     .getByText("发送 User-Agent")
     .closest("div.border-l") as HTMLElement;
@@ -85,8 +85,6 @@ async function mount(headers?: Record<string, string>) {
 }
 
 beforeEach(() => {
-  // All Tauri calls are intercepted fixtures; any unexpected request fails closed.
-  server.listen({ onUnhandledRequest: "error" });
   server.use(
     http.post("http://tauri.local/get_openclaw_live_provider_ids", () =>
       HttpResponse.json(["fixture-provider"]),

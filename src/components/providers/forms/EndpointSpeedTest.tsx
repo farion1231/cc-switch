@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Zap, Loader2, Plus, X, AlertCircle, Save } from "lucide-react";
 import type { AppId } from "@/lib/api";
 import { vscodeApi } from "@/lib/api/vscode";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import type { CustomEndpoint, EndpointCandidate } from "@/types";
@@ -20,7 +20,16 @@ const ENDPOINT_TIMEOUT_SECS: Record<AppId, number> = {
   hermes: 8,
   pi: 8,
   mcode: 8,
+  kimi: 8,
+  dsh: 8,
+  qoder: 8,
   agy: 8,
+  omp: 8,
+  copilot: 8,
+  workbuddy: 8,
+  codebuddy: 8,
+  zcode: 8,
+  stepcode: 8,
 };
 
 interface TestResult {
@@ -43,6 +52,8 @@ interface EndpointSpeedTestProps {
   // 新建模式：当自定义端点列表变化时回传（仅包含 isCustom 的条目）
   // 编辑模式：不使用此回调，端点直接保存到后端
   onCustomEndpointsChange?: (urls: string[]) => void;
+  // 表单里当前填写的供应商代理；全局代理开启时后端会忽略它
+  proxyUrl?: string;
 }
 
 interface EndpointEntry extends EndpointCandidate {
@@ -98,6 +109,7 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
   autoSelect,
   onAutoSelectChange,
   onCustomEndpointsChange,
+  proxyUrl,
 }) => {
   const { t } = useTranslation();
   const [entries, setEntries] = useState<EndpointEntry[]>(() =>
@@ -334,6 +346,7 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
     try {
       const results = await vscodeApi.testApiEndpoints(urls, {
         timeoutSecs: ENDPOINT_TIMEOUT_SECS[appId],
+        proxyUrl: proxyUrl?.trim() || undefined,
       });
 
       const resultMap = new Map(
@@ -383,7 +396,7 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
     } finally {
       setIsTesting(false);
     }
-  }, [entries, autoSelect, appId, normalizedSelected, onChange, t]);
+  }, [entries, autoSelect, appId, normalizedSelected, onChange, proxyUrl, t]);
 
   const handleSelect = useCallback(
     (url: string) => {
@@ -545,14 +558,13 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
               }}
               className="flex-1"
             />
-            <Button
-              type="button"
+            <IconButton
+              label={t("common.add")}
               onClick={handleAddEndpoint}
               variant="outline"
-              size="icon"
             >
-              <Plus className="h-4 w-4" />
-            </Button>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+            </IconButton>
           </div>
           {addError && (
             <div className="flex items-center gap-1.5 text-xs text-danger-text">
@@ -625,13 +637,16 @@ const EndpointSpeedTest: React.FC<EndpointSpeedTestProps> = ({
 
                     <button
                       type="button"
+                      aria-label={t("endpointTest.removeEndpoint", {
+                        url: entry.url,
+                      })}
                       onClick={(event) => {
                         event.stopPropagation();
                         handleRemoveEndpoint(entry);
                       }}
-                      className="opacity-0 transition hover:text-danger-text group-hover:opacity-100"
+                      className="opacity-0 transition hover:text-danger-text focus-visible:opacity-100 group-hover:opacity-100"
                     >
-                      <X className="h-4 w-4" />
+                      <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>

@@ -1,0 +1,33 @@
+{
+  "version": "4.0.51",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "Codex 经格式转换时，运行后台命令不再让缓存失效",
+      "zh-TW": "Codex 經格式轉換時，執行背景命令不再讓快取失效",
+      "en": "Codex background commands no longer break prompt caching in format conversion",
+      "ja": "Codex の形式変換時、バックグラウンドコマンドでキャッシュが無効になる問題を修正"
+    },
+    {
+      "type": "fix",
+      "zh": "Antigravity 可用 Google 官方的 Gemini API Key",
+      "zh-TW": "Antigravity 可用 Google 官方的 Gemini API Key",
+      "en": "Antigravity now works with Google's own Gemini API keys",
+      "ja": "Antigravity で Google 公式の Gemini API キーを使えるように"
+    },
+    {
+      "type": "new",
+      "zh": "Codex 可为每个模型选择工具模式，适合 MCP 工具很多时",
+      "zh-TW": "Codex 可為每個模型選擇工具模式，適合 MCP 工具很多時",
+      "en": "Pick a tool mode per Codex model, useful when you have many MCP tools",
+      "ja": "Codex のモデルごとにツールモードを選択可能に。MCP ツールが多いときに便利"
+    },
+    {
+      "type": "new",
+      "zh": "Claude Desktop 可以自定义 User-Agent、请求头和请求体",
+      "zh-TW": "Claude Desktop 可以自訂 User-Agent、請求標頭和請求本文",
+      "en": "Set a custom User-Agent, headers and body for Claude Desktop providers",
+      "ja": "Claude Desktop で User-Agent、ヘッダー、ボディをカスタマイズ可能に"
+    }
+  ]
+}

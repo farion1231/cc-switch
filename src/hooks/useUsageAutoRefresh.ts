@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from "react";
 import { focusManager, useQueryClient } from "@tanstack/react-query";
+import { annualReportKeys } from "@/components/usage/annual-report/useAnnualReport";
 import { usageApi } from "@/lib/api/usage";
 import { usageKeys } from "@/lib/query/usage";
 import type { SessionSyncResult } from "@/types/usage";
@@ -34,12 +35,23 @@ export function useUsageAutoRefresh({
   // 手动同步复用尚未完成的静默扫描；慢扫描不会在后端互斥锁前排队累积。
   const syncSessionUsage = useCallback(() => {
     if (!pendingSync.current) {
-      pendingSync.current = usageApi.syncSessionUsage().finally(() => {
-        pendingSync.current = null;
-      });
+      pendingSync.current = usageApi
+        .syncSessionUsage()
+        .then((result) => {
+          // 命令统计在同步返回前才写完。只标记过期：静默扫描反复跑，
+          // 开着的报告不该每轮重查整年，下次打开再取
+          void queryClient.invalidateQueries({
+            queryKey: annualReportKeys.all,
+            refetchType: "none",
+          });
+          return result;
+        })
+        .finally(() => {
+          pendingSync.current = null;
+        });
     }
     return pendingSync.current;
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     if (!sessionAutoSyncEnabled || refreshIntervalMs <= 0 || paused) return;
@@ -85,14 +97,14 @@ export function useUsageAutoRefresh({
   ]);
 
   useEffect(() => {
-    if (!rollingRange) return;
+    if (!rollingRange || paused) return;
     const timer = window.setInterval(() => {
       if (focusManager.isFocused()) {
         void queryClient.invalidateQueries({ queryKey: usageKeys.all });
       }
     }, ROLLING_RANGE_REFRESH_MS);
     return () => window.clearInterval(timer);
-  }, [queryClient, rollingRange]);
+  }, [paused, queryClient, rollingRange]);
 
   return { syncSessionUsage };
 }

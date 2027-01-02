@@ -2,7 +2,7 @@
 //!
 //! This module implements the ccswitch:// protocol for importing configurations
 //! via deep links. Supports importing:
-//! - Provider configurations (Claude/Codex/Gemini)
+//! - Provider configurations (switch-mode and additive-mode apps)
 //! - MCP server configurations
 //! - Prompts
 //! - Skills
@@ -21,6 +21,7 @@ mod utils;
 #[cfg(test)]
 mod tests;
 
+use crate::sync_utils::MutexExt;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -32,6 +33,14 @@ pub use parser::parse_deeplink_url;
 pub use prompt::import_prompt_from_deeplink;
 pub use provider::{import_provider_from_deeplink, parse_and_merge_config};
 pub use skill::import_skill_from_deeplink;
+
+/// 供应商 / 提示词导入的结果。先保存、再切换（启用）：后一步失败时东西已经存好，
+/// 原因放在 `activation_error`，不当成导入失败。
+#[derive(Debug)]
+pub struct DeepLinkImported {
+    pub id: String,
+    pub activation_error: Option<String>,
+}
 
 /// 等前端处理的深链接（解析结果或解析错误）
 ///
@@ -59,9 +68,7 @@ static PENDING_DEEPLINK: Mutex<Option<PendingDeepLinkEntry>> = Mutex::new(None);
 static NEXT_PENDING_ID: AtomicU64 = AtomicU64::new(1);
 
 fn pending_slot() -> std::sync::MutexGuard<'static, Option<PendingDeepLinkEntry>> {
-    PENDING_DEEPLINK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    PENDING_DEEPLINK.lock_recover()
 }
 
 /// 暂存一条待处理的深链接，覆盖还没处理的旧链接（只保留最新一条）
@@ -130,15 +137,18 @@ pub struct DeepLinkImportRequest {
     /// Optional notes/description
     #[serde(skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
-    /// Optional Haiku model (Claude only, v3.7.1+)
+    /// Optional Haiku model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub haiku_model: Option<String>,
-    /// Optional Sonnet model (Claude only, v3.7.1+)
+    /// Optional Sonnet model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sonnet_model: Option<String>,
-    /// Optional Opus model (Claude only, v3.7.1+)
+    /// Optional Opus model (Claude & ClaudeDesktop, v3.7.1+)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opus_model: Option<String>,
+    /// Optional Fable model（Claude Code 的 `ANTHROPIC_DEFAULT_FABLE_MODEL`，Claude Desktop 的第四档）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fable_model: Option<String>,
     /// 供应商的接口格式：`anthropic` | `openai_chat` | `openai_responses` | `gemini_native`，
     /// 按应用换算成各自的字段（见 `provider::ApiFormat`）。没写时用各应用的默认格式。
     #[serde(skip_serializing_if = "Option::is_none")]

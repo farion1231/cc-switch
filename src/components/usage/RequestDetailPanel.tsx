@@ -1,19 +1,25 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ChevronRight, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { HoverTip } from "@/components/ui/hover-tip";
 import { Notice } from "@/components/ui/notice";
 import {
   Sheet,
   SheetBody,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
 import { useRequestDetail } from "@/lib/query/usage";
+import { copyText } from "@/lib/clipboard";
+import { toast } from "@/lib/toast";
 import {
-  getFreshInputTokens,
+  isAgyUsagePending,
   isUnpricedUsage,
+  pricingTiers,
+  providerMultiplier,
+  resolveUnpricedModelId,
   type RequestLog,
 } from "@/types/usage";
 import { cn } from "@/lib/utils";
@@ -27,15 +33,21 @@ import {
   formatOutputTokensPerSecond,
   getLocaleFromLanguage,
   getResolvedLang,
+  isSpeedBurstExcluded,
   parseFiniteNumber,
 } from "./format";
+import { PricingMark } from "./PricingMark";
 import { appDisplayName } from "./RequestLogTable";
 import { getUsageProviderLabel } from "./providerLabel";
 
 interface RequestDetailPanelProps {
   /** 要看的请求；null 时抽屉关闭 */
   requestId: string | null;
+  /** 临时挂起抽屉（如从详情跳转去新增定价），保留 requestId 和滚动位置 */
+  suspended?: boolean;
   onClose: () => void;
+  /** 点击未定价记录的「未定价」入口时触发，传入实际计价模型 ID */
+  onAddPricing?: (modelId: string) => void;
 }
 
 interface DetailRow {
@@ -46,19 +58,48 @@ interface DetailRow {
   strong?: boolean;
   muted?: boolean;
   title?: string;
+  /** 行尾给一个复制按钮：显示被截断时也复制完整原文 */
+  copy?: { text: string; label: string; copied: string };
+}
+
+function CopyRowButton({ copy }: { copy: NonNullable<DetailRow["copy"]> }) {
+  const { t } = useTranslation();
+  const handleCopy = async () => {
+    try {
+      await copyText(copy.text);
+      toast.success(copy.copied);
+    } catch (error) {
+      toast.error(t("prompts.copyFailed"), { description: String(error) });
+    }
+  };
+  return (
+    <HoverTip content={copy.label}>
+      <Button
+        type="button"
+        variant="quiet"
+        size="icon-compact"
+        className="h-6 w-6 shrink-0"
+        aria-label={copy.label}
+        onClick={() => void handleCopy()}
+      >
+        <Copy className="h-3.5 w-3.5" strokeWidth={1.5} />
+      </Button>
+    </HoverTip>
+  );
 }
 
 function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
   return (
     <section className="flex flex-col gap-2">
       <h3 className="m-0 text-strong font-semibold text-fg-1">{title}</h3>
-      <dl className="m-0 rounded-panel border border-border">
-        {rows.map((row, index) => (
+      {/* 卡片外框已经把一组框住，行与行靠间距分开，不再每行画线；只有「合计」上方留一道 */}
+      <dl className="m-0 rounded-panel border border-border py-1.5">
+        {rows.map((row) => (
           <div
             key={row.key}
             className={cn(
-              "flex min-h-8 items-center gap-3 px-3.5 py-1.5",
-              index < rows.length - 1 && "border-b border-border",
+              "flex min-h-8 items-center gap-3 px-3.5 py-1",
+              row.key === "total" && "mt-1.5 border-t border-border pt-2.5",
             )}
           >
             <dt className="shrink-0 text-caption text-fg-2">{row.label}</dt>
@@ -66,6 +107,7 @@ function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
               className={cn(
                 "m-0 min-w-0 flex-1 truncate text-end tabular-nums",
                 row.mono ? "font-mono text-caption" : "text-body",
+                row.key === "requestId" && "selectable",
                 row.strong && "font-semibold",
                 row.muted ? "text-fg-3" : "text-fg-1",
               )}
@@ -76,6 +118,7 @@ function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
             >
               {row.value}
             </dd>
+            {row.copy && <CopyRowButton copy={row.copy} />}
           </div>
         ))}
       </dl>
@@ -83,15 +126,20 @@ function DetailSection({ title, rows }: { title: string; rows: DetailRow[] }) {
   );
 }
 
-function useDetailSections(request: RequestLog) {
+function useDetailSections(
+  request: RequestLog,
+  onAddPricing?: (modelId: string) => void,
+) {
   const { t, i18n } = useTranslation();
   const { money, moneyTitle } = useMoneyFormat();
   const usd = (value: string) => money(value, 4);
   const locale = getLocaleFromLanguage(getResolvedLang(i18n));
-  const freshInput = getFreshInputTokens(request);
+  const freshInput = request.freshInputTokens;
   const isCacheInclusive = request.inputTokens !== freshInput;
   const unpriced = isUnpricedUsage(request);
   const multiplier = parseFiniteNumber(request.costMultiplier);
+  const tiers = pricingTiers(request);
+  const providerRate = providerMultiplier(multiplier, tiers.speed?.rate);
   const isProxy = !request.dataSource || request.dataSource === "proxy";
   const tps = formatOutputTokensPerSecond(request);
   const estimatedTps = formatEstimatedTokensPerSecond(request);
@@ -115,13 +163,35 @@ function useDetailSections(request: RequestLog) {
       value: getUsageProviderLabel(request.providerName, t).shortLabel,
     },
     {
+      key: "model",
+      label: t("usage.model"),
+      value: tiers.speed ? (
+        <span className="inline-flex items-center gap-1">
+          {request.model}
+          <PricingMark kind={tiers.speed.kind} />
+        </span>
+      ) : (
+        request.model
+      ),
+      mono: true,
+    },
+    {
+      key: "reasoningEffort",
+      label: t("usage.reasoningEffort"),
+      value: request.reasoningEffort || "—",
+      mono: true,
+      muted: !request.reasoningEffort,
+    },
+  ];
+  // 会话日志的供应商就叫「会话日志」，ID 是内部的 _session：不再重复列「供应商 ID」和「来源」
+  if (isProxy) {
+    basic.splice(3, 0, {
       key: "providerId",
       label: t("usage.detail.providerId"),
       value: request.providerId,
       mono: true,
-    },
-    { key: "model", label: t("usage.model"), value: request.model, mono: true },
-  ];
+    });
+  }
   if (request.requestModel && request.requestModel !== request.model) {
     basic.push({
       key: "requestModel",
@@ -138,22 +208,25 @@ function useDetailSections(request: RequestLog) {
       mono: true,
     });
   }
-  basic.push(
-    {
+  if (isProxy) {
+    basic.push({
       key: "source",
       label: t("usage.detail.source"),
-      value: isProxy
-        ? t("usage.detail.sourceProxy", { code: request.statusCode })
-        : t("usage.detail.sourceSession"),
+      value: t("usage.detail.sourceProxy", { code: request.statusCode }),
       title: request.dataSource ?? "proxy",
+    });
+  }
+  basic.push({
+    key: "requestId",
+    label: t("usage.requestId"),
+    value: request.requestId,
+    mono: true,
+    copy: {
+      text: request.requestId,
+      label: t("usage.detail.copyRequestId"),
+      copied: t("usage.detail.requestIdCopied"),
     },
-    {
-      key: "requestId",
-      label: t("usage.requestId"),
-      value: request.requestId,
-      mono: true,
-    },
-  );
+  });
 
   const tokens: DetailRow[] = [
     {
@@ -202,22 +275,66 @@ function useDetailSections(request: RequestLog) {
       value: usd(request.cacheCreationCostUsd),
     },
   ];
-  if (multiplier != null && multiplier !== 1) {
+  if (tiers.longContext) {
+    cost.push({
+      key: "longContext",
+      label: t("usage.longContext"),
+      value: t("usage.longContextRate"),
+      title: t("usage.longContextHint"),
+    });
+  }
+  if (tiers.period) {
+    cost.push({
+      key: "period",
+      label: t("usage.pricePeriod"),
+      value: t(`usage.${tiers.period}Price`),
+      title: t("usage.peakPriceHint"),
+    });
+  }
+  if (tiers.speed) {
+    cost.push({
+      key: "speed",
+      label: t(`usage.${tiers.speed.kind}Mode`),
+      value: `×${tiers.speed.rate}`,
+    });
+  }
+  if (providerRate != null && providerRate !== 1) {
     cost.push({
       key: "multiplier",
       label: t("usage.costMultiplier"),
-      value: `×${request.costMultiplier}`,
+      value: `×${tiers.speed ? providerRate : request.costMultiplier}`,
     });
   }
+  const unpricedModelId = unpriced ? resolveUnpricedModelId(request) : null;
+  const canAddPricing = Boolean(unpriced && unpricedModelId && onAddPricing);
   cost.push({
     key: "total",
     label:
       multiplier != null && multiplier !== 1
         ? `${t("usage.detail.total")} (${t("usage.withMultiplier")})`
         : t("usage.detail.total"),
-    value: unpriced ? t("usage.unpriced") : usd(request.totalCostUsd),
+    value: canAddPricing ? (
+      <HoverTip
+        content={t("usage.pricing.addForQuery", {
+          query: unpricedModelId,
+        })}
+      >
+        <button
+          type="button"
+          className="-me-1 inline-flex max-w-full items-center gap-0.5 rounded-[4px] px-1 text-body text-action-text underline-offset-[3px] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          onClick={() => onAddPricing!(unpricedModelId!)}
+        >
+          <span className="truncate">{t("usage.unpriced")}</span>
+          <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+        </button>
+      </HoverTip>
+    ) : unpriced ? (
+      t("usage.unpriced")
+    ) : (
+      usd(request.totalCostUsd)
+    ),
     strong: !unpriced,
-    muted: unpriced,
+    muted: unpriced && !canAddPricing,
     title: unpriced ? undefined : moneyTitle(request.totalCostUsd, 6),
   });
 
@@ -288,12 +405,19 @@ function useDetailSections(request: RequestLog) {
                 value: t("usage.detail.speedTooFew"),
                 muted: true,
               }
-            : {
-                key: "speed",
-                label: t("usage.speed"),
-                value: "—",
-                muted: true,
-              };
+            : isSpeedBurstExcluded(request)
+              ? {
+                  key: "speed",
+                  label: t("usage.speed"),
+                  value: t("usage.detail.speedBurst"),
+                  muted: true,
+                }
+              : {
+                  key: "speed",
+                  label: t("usage.speed"),
+                  value: "—",
+                  muted: true,
+                };
     performance = [speedRow];
     if (firstToken != null) {
       performance.push({
@@ -312,13 +436,30 @@ function useDetailSections(request: RequestLog) {
     }
   }
 
+  if (isAgyUsagePending(request)) {
+    const unknown = (label: string) => [
+      { key: "unknown", label, value: t("common.unknown"), muted: true },
+    ];
+    return {
+      basic,
+      performance,
+      tokens: unknown(t("usage.detail.total")),
+      cost: unknown(t("usage.detail.total")),
+    };
+  }
   return { basic, tokens, cost, performance };
 }
 
-function RequestDetailBody({ request }: { request: RequestLog }) {
+function RequestDetailBody({
+  request,
+  onAddPricing,
+}: {
+  request: RequestLog;
+  onAddPricing?: (modelId: string) => void;
+}) {
   const { t } = useTranslation();
   const { currency } = useMoneyFormat();
-  const sections = useDetailSections(request);
+  const sections = useDetailSections(request, onAddPricing);
   return (
     <div className="flex flex-col gap-4">
       <DetailSection title={t("usage.basicInfo")} rows={sections.basic} />
@@ -339,7 +480,7 @@ function RequestDetailBody({ request }: { request: RequestLog }) {
           <h3 className="m-0 text-strong font-semibold text-danger-text">
             {t("usage.errorMessage")}
           </h3>
-          <p className="m-0 whitespace-pre-wrap break-words rounded-panel bg-danger-soft px-3.5 py-2.5 font-mono text-caption text-fg-1">
+          <p className="selectable m-0 whitespace-pre-wrap break-words rounded-panel bg-danger-soft px-3.5 py-2.5 font-mono text-caption text-fg-1">
             {request.errorMessage}
           </p>
         </section>
@@ -351,9 +492,36 @@ function RequestDetailBody({ request }: { request: RequestLog }) {
 /** 请求详情抽屉（v7 S6：点表格一行打开）。 */
 export function RequestDetailPanel({
   requestId,
+  suspended = false,
   onClose,
+  onAddPricing,
 }: RequestDetailPanelProps) {
   const { t } = useTranslation();
+  const sheetBodyRef = useRef<HTMLDivElement | null>(null);
+  const savedScrollTopRef = useRef(0);
+  const suspendedRef = useRef(suspended);
+  suspendedRef.current = suspended;
+
+  useEffect(() => {
+    savedScrollTopRef.current = 0;
+  }, [requestId]);
+
+  const handleBodyRef = useCallback((node: HTMLDivElement | null) => {
+    sheetBodyRef.current = node;
+    if (node && savedScrollTopRef.current > 0) {
+      node.scrollTop = savedScrollTopRef.current;
+    }
+  }, []);
+
+  const handleAddPricing = useCallback(
+    (modelId: string) => {
+      savedScrollTopRef.current = sheetBodyRef.current?.scrollTop ?? 0;
+      suspendedRef.current = true;
+      onAddPricing?.(modelId);
+    },
+    [onAddPricing],
+  );
+
   const {
     data: request,
     isLoading,
@@ -361,37 +529,37 @@ export function RequestDetailPanel({
     refetch,
   } = useRequestDetail(requestId ?? "");
 
-  const subtitle = request
-    ? [
-        new Date(request.createdAt * 1000).toLocaleString(),
-        appDisplayName(request.appType),
-        getUsageProviderLabel(request.providerName, t).shortLabel,
-      ].join(" · ")
-    : undefined;
-
   return (
     <Sheet
-      open={requestId != null}
+      open={requestId != null && !suspended}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !suspendedRef.current) {
+          savedScrollTopRef.current = 0;
+          onClose();
+        }
       }}
     >
       <SheetContent
         width={420}
         closeLabel={t("common.close")}
         dismissOnOutsideClick
+        onCloseAutoFocus={(event) => {
+          if (suspendedRef.current) event.preventDefault();
+        }}
+        // 不放副标题：时间、应用、供应商就是「基本信息」前三行
+        aria-describedby={undefined}
       >
         <SheetHeader className="pb-3">
           <SheetTitle>{t("usage.requestDetail")}</SheetTitle>
-          <SheetDescription className={subtitle ? "truncate" : "sr-only"}>
-            {subtitle ?? t("usage.requestDetail")}
-          </SheetDescription>
         </SheetHeader>
-        <SheetBody className="border-t border-border">
+        <SheetBody ref={handleBodyRef} className="border-t border-border">
           {isLoading ? (
             <div className="h-[320px] animate-pulse rounded-panel bg-subtle" />
           ) : request ? (
-            <RequestDetailBody request={request} />
+            <RequestDetailBody
+              request={request}
+              onAddPricing={onAddPricing ? handleAddPricing : undefined}
+            />
           ) : error ? (
             // 查询失败和「没有这条记录」分开说：前者能重试，也要让人看到原因
             <Notice

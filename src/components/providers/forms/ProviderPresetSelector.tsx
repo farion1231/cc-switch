@@ -15,8 +15,13 @@ import type { OpenCodeProviderPreset } from "@/config/opencodeProviderPresets";
 import type { OpenClawProviderPreset } from "@/config/openclawProviderPresets";
 import type { HermesProviderPreset } from "@/config/hermesProviderPresets";
 import type { McodeProviderPreset } from "@/config/mcodeProviderPresets";
+import type { KimiProviderPreset } from "@/config/kimiProviderPresets";
+import type { CopilotProviderPreset } from "@/config/copilotProviderPresets";
+import type { WorkBuddyProviderPreset } from "@/config/workbuddyProviderPresets";
+import type { CodebuddyProviderPreset } from "@/config/codebuddyProviderPresets";
 import type { PiProviderPreset } from "@/config/piProviderPresets";
-import type { ProviderCategory } from "@/types";
+import type { OmpProviderPreset } from "@/config/ompProviderPresets";
+import type { QoderProviderPreset } from "@/config/qoderProviderPresets";
 import type { AppId } from "@/lib/api";
 import {
   universalProviderPresets,
@@ -24,6 +29,7 @@ import {
 } from "@/config/universalProviderPresets";
 import { cn } from "@/lib/utils";
 import { usePresetStep } from "./presetStep";
+import { officialAuthTargetForPreset } from "./shared";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
   Select,
@@ -42,7 +48,6 @@ import {
   presetDisplayName,
   presetDomain,
   presetGroup,
-  presetMatches,
   presetNeedsRouting,
   presetPlanLabel,
   presetRegionLabel,
@@ -55,7 +60,6 @@ import {
   presetVersions,
   sectionPresetRows,
   sortPresetRowsByName,
-  sortPresetsByName,
   type PresetGroup,
   type PresetRowItem,
 } from "./presetGroups";
@@ -71,37 +75,18 @@ export type AnyPreset =
   | OpenClawProviderPreset
   | HermesProviderPreset
   | PiProviderPreset
-  | McodeProviderPreset;
+  | McodeProviderPreset
+  | KimiProviderPreset
+  | OmpProviderPreset
+  | CopilotProviderPreset
+  | WorkBuddyProviderPreset
+  | CodebuddyProviderPreset
+  | QoderProviderPreset;
 
 export type PresetEntry = {
   id: string;
   preset: AnyPreset;
 };
-
-export function getPresetDisplayName(
-  preset: AnyPreset,
-  t: PresetTranslator,
-): string {
-  return presetDisplayName(preset, t);
-}
-
-/** 搜索：名称、显示名、域名主体、别名（中文名、公司名） */
-export function filterPresetEntries(
-  entries: PresetEntry[],
-  query: string,
-  t: PresetTranslator,
-): PresetEntry[] {
-  if (!query.trim()) return entries;
-  return entries.filter((entry) => presetMatches(entry, query, t));
-}
-
-/** 一律按名称排（中文名按拼音插进字母序），不再有官方 / 赞助商置顶 */
-export function getVisiblePresetEntries(
-  entries: PresetEntry[],
-  { query, t }: { query: string; t: PresetTranslator },
-): PresetEntry[] {
-  return sortPresetsByName(filterPresetEntries(entries, query, t), t);
-}
 
 /** 第 1 步的一行和搜索命中的版本下标（空 = 整家命中） */
 export interface VisiblePresetRow {
@@ -126,12 +111,12 @@ type PickerCategory = "all" | PresetGroup | "universal";
 interface ProviderPresetSelectorProps {
   selectedPresetId: string | null;
   presetEntries: PresetEntry[];
-  /** 旧的分类名表，保留给调用方；v7 的分类由预设字段推算 */
-  presetCategoryLabels?: Record<string, string>;
   onPresetChange: (value: string) => void;
   onUniversalPresetSelect?: (preset: UniversalProviderPreset) => void;
   onManageUniversalProviders?: () => void;
-  category?: ProviderCategory;
+  barAction?: React.ReactNode;
+  /** Claude 官方预设不能跳授权中心（配置目录在 WSL，或状态还没读到）：留在表单里 */
+  claudeOfficialBlocked?: boolean;
 }
 
 /**
@@ -144,12 +129,26 @@ export function ProviderPresetSelector({
   onPresetChange,
   onUniversalPresetSelect,
   onManageUniversalProviders,
+  barAction,
+  claudeOfficialBlocked,
 }: Readonly<ProviderPresetSelectorProps>) {
   const step = usePresetStep();
   const registerSelector = step?.registerSelector;
   useEffect(() => registerSelector?.(), [registerSelector]);
 
   const pick = (id: string) => {
+    const picked = presetEntries.find((item) => item.id === id);
+    const authTarget = picked
+      ? officialAuthTargetForPreset(
+          step?.appId,
+          picked.preset.category,
+          claudeOfficialBlocked,
+        )
+      : null;
+    if (authTarget && step?.openAuthCenter) {
+      step.openAuthCenter(authTarget);
+      return;
+    }
     onPresetChange(id);
     step?.setStep("form");
   };
@@ -199,6 +198,7 @@ export function ProviderPresetSelector({
 
   return (
     <PresetBar
+      action={barAction}
       appId={step.appId}
       entry={entry}
       versions={entry ? presetVersions(presetEntries, entry) : []}
@@ -262,6 +262,7 @@ function PresetBar({
   versions,
   onChange,
   onVersionChange,
+  action,
 }: {
   appId: AppId;
   entry?: PresetEntry;
@@ -269,6 +270,7 @@ function PresetBar({
   versions: PresetEntry[];
   onChange: () => void;
   onVersionChange: (id: string) => void;
+  action?: React.ReactNode;
 }) {
   const { t } = useTranslation();
   const family = versions.length > 1 ? entry?.preset.family : undefined;
@@ -304,9 +306,16 @@ function PresetBar({
             </div>
           )}
         </div>
-        <Button type="button" variant="quiet" size="compact" onClick={onChange}>
-          {t("providerPreset.change")}
-        </Button>
+        {action ?? (
+          <Button
+            type="button"
+            variant="quiet"
+            size="compact"
+            onClick={onChange}
+          >
+            {t("providerPreset.change")}
+          </Button>
+        )}
       </div>
       {entry && family && (
         <VersionSwitch

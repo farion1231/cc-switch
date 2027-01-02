@@ -1,0 +1,33 @@
+{
+  "version": "4.0.56",
+  "items": [
+    {
+      "type": "new",
+      "zh": "「应用」页可选官方安装方式，并逐份管理已装的 CLI",
+      "zh-TW": "「應用」頁可選官方安裝方式，並逐份管理已裝的 CLI",
+      "en": "The Apps page offers official install methods and manages each installed CLI copy",
+      "ja": "「アプリ」ページで公式のインストール方法を選び、CLI を 1 つずつ管理可能に"
+    },
+    {
+      "type": "new",
+      "zh": "供应商表单随时可以保存，一次标出所有问题",
+      "zh-TW": "供應商表單隨時可以儲存，一次標出所有問題",
+      "en": "Save is always available in provider forms and marks every problem at once",
+      "ja": "プロバイダーのフォームはいつでも保存でき、問題をまとめて表示"
+    },
+    {
+      "type": "new",
+      "zh": "授权中心可以隐藏用不到的服务并调整顺序",
+      "zh-TW": "授權中心可以隱藏用不到的服務並調整順序",
+      "en": "Hide services you don't use in Accounts and change their order",
+      "ja": "「アカウント」で使わないサービスの非表示と並べ替えが可能に"
+    },
+    {
+      "type": "fix",
+      "zh": "Codex 保留 ∞ 持续模式，接 DeepSeek 时会话不再卡在 400",
+      "zh-TW": "Codex 保留 ∞ 持續模式，接 DeepSeek 時工作階段不再卡在 400",
+      "en": "Codex keeps ∞ Persistent Mode, and DeepSeek sessions no longer get stuck on a 400",
+      "ja": "Codex の ∞ 表示を維持し、DeepSeek で 400 が続く問題を修正"
+    }
+  ]
+}

@@ -23,6 +23,16 @@ describe("withClaudeGatewayDefaults", () => {
     },
   );
 
+  it.each(["https://api.anthropic.com", "https://api.anthropic.com/"])(
+    "leaves official Anthropic API base URL (%s) on the default",
+    (baseUrl) => {
+      const officialApi = { env: { ANTHROPIC_BASE_URL: baseUrl } };
+      expect(withClaudeGatewayDefaults(officialApi, "cn_official")).toBe(
+        officialApi,
+      );
+    },
+  );
+
   it("keeps a value the preset sets itself", () => {
     const preset = { env: { CLAUDE_CODE_AUTO_MODE_SERVER: "1" } };
     expect(withClaudeGatewayDefaults(preset, "third_party")).toBe(preset);

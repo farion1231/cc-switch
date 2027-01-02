@@ -9,5 +9,14 @@ export type AppId =
   | "openclaw"
   | "hermes"
   | "pi"
+  | "kimi"
+  | "dsh"
   | "mcode"
-  | "agy";
+  | "agy"
+  | "omp"
+  | "copilot"
+  | "workbuddy"
+  | "codebuddy"
+  | "zcode"
+  | "qoder"
+  | "stepcode";

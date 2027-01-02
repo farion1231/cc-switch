@@ -123,10 +123,6 @@ const ToolsPanel: React.FC = () => {
 
   return (
     <div className="px-6 pt-4 pb-8">
-      <p className="text-sm text-fg-2 mb-6">
-        {t("openclaw.tools.description")}
-      </p>
-
       {unsupportedProfile && (
         <Alert className="mb-6 border-transparent bg-warning-soft">
           <TriangleAlert className="h-4 w-4" />
@@ -158,7 +154,10 @@ const ToolsPanel: React.FC = () => {
             setConfig((prev) => ({ ...prev, profile: value }));
           }}
         >
-          <SelectTrigger className="w-[220px]">
+          <SelectTrigger
+            className="w-[220px]"
+            aria-label={t("openclaw.tools.profile")}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

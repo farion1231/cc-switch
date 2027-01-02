@@ -3,6 +3,7 @@
 //! 只迁移本机 `~/.codex` 历史数据；完成标记写入设备级 `settings.json`，
 //! 失败时不写标记，下一次启动自动重试。
 
+use crate::app_config::AppType;
 use crate::codex_config::{
     get_codex_config_dir, read_codex_config_text, CC_SWITCH_CODEX_MODEL_PROVIDER_ID,
     CC_SWITCH_CODEX_OFFICIAL_PROXY_PROVIDER_ID,
@@ -16,6 +17,7 @@ use crate::settings::{
     CodexLegacyOfficialHistoryBucketMigration, CodexOfficialHistoryUnifyMigration,
     CodexProviderTemplateMigration, CodexThirdPartyHistoryProviderBucketMigration,
 };
+use crate::sync_utils::MutexExt;
 use chrono::{Local, Utc};
 use rusqlite::{backup::Backup, params_from_iter, Connection};
 use serde_json::Value;
@@ -40,9 +42,7 @@ const STATE_DB_ID_CHUNK: usize = 500;
 static CODEX_OFFICIAL_HISTORY_OP_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn lock_codex_official_history_op() -> std::sync::MutexGuard<'static, ()> {
-    CODEX_OFFICIAL_HISTORY_OP_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+    CODEX_OFFICIAL_HISTORY_OP_LOCK.lock_recover()
 }
 
 /// 用户在「备份与恢复」里删除迁移备份目录时拿同一把锁，避免抽掉正在写的备份。
@@ -195,11 +195,15 @@ pub fn maybe_migrate_codex_provider_template_bucket(
     Ok(outcome)
 }
 
-/// 统一会话开关的存量迁移：把官方会话（内建 "openai" 桶）迁入共享 "custom" 桶。
+/// 统一会话开关的迁移：把留在内建 "openai" 桶的官方会话迁入共享 "custom" 桶。
 ///
-/// 仅当用户在开启弹窗里勾选了"迁入既有官方会话"（`unify_codex_migrate_existing`）
-/// 且本轮未完成时执行；开关关闭时标记与勾选意愿都会被清除（见 `save_settings`），
-/// 重新开启并再次勾选即可补迁关闭期间产生的官方会话。
+/// 仅当用户在开启弹窗里勾选了"迁入既有官方会话"（`unify_codex_migrate_existing`）时执行；
+/// 开关关闭时标记与勾选意愿都会被清除（见 `save_settings`）。
+/// 勾选后不只跑一次：开启时一次、之后每次启动一次。Codex 续聊用线程自己记的 provider id，
+/// 开关开着（live 选 custom）时之后又落进 openai 桶的会话（开关关过又开、绕过 CC Switch
+/// 用过 Codex）也得跟着迁，否则切到第三方后它们仍走官方，不跟着切换。
+/// 为免每次启动都扫一遍会话目录（几千个文件、还要解压 .zst），先查 state DB：
+/// 没有 openai 线程就跳过；读不到 state DB 时退回「每个 Codex 目录只全扫一次」。
 /// custom 桶里官方与第三方会话无法区分，自动逻辑绝不反向搬回；
 /// 用户可在关闭开关时选择按备份账本精确还原（见 `restore_codex_official_history_from_backups`）。
 /// 迁移前 jsonl / state DB 均备份到 `~/.cc-switch/backups/codex-official-history-unify-v1/`。
@@ -222,23 +226,40 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
     // marker 绑定迁移时的 Codex 目录：切换 codex_config_dir 后旧 marker 不再
     // 挡住新目录的迁移（迁移幂等，重跑无害）。
     let codex_dir_key = canonical_dir_string(&codex_dir);
-    if crate::settings::is_codex_official_history_unify_migrated_for_dir(&codex_dir_key) {
-        return Ok(CodexHistoryProviderBucketMigrationOutcome {
-            skipped_reason: Some("already_migrated".to_string()),
-            ..Default::default()
-        });
-    }
+    let config_text = read_codex_config_text().unwrap_or_default();
     // live 必须已实际路由到共享 custom 桶才允许迁移：官方配置的注入可能被拒
     // （已有显式 model_provider / 形态冲突的 custom 表，见
     // `inject_codex_unified_session_bucket`），live 也可能还没按开关重写。
     // 这些状态下新会话仍落 "openai" 桶，迁移只会把历史搬进当前 live 看不见的
-    // 桶里。开关与迁移意愿保持不动，待 live 真正统一后（下次切换 / 启动重试）
-    // 再迁。
-    if !codex_config_text_routes_custom(&read_codex_config_text().unwrap_or_default()) {
+    // 桶里。待 live 真正统一后（下次切换 / 启动重试）再迁。
+    if !codex_config_text_routes_custom(&config_text) {
         return Ok(CodexHistoryProviderBucketMigrationOutcome {
             skipped_reason: Some("live_not_unified".to_string()),
             ..Default::default()
         });
+    }
+    match crate::codex_state_db::count_threads_with_model_provider(
+        &codex_dir,
+        &config_text,
+        OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID,
+    ) {
+        Some(0) => {
+            return Ok(CodexHistoryProviderBucketMigrationOutcome {
+                skipped_reason: Some("nothing_to_migrate".to_string()),
+                ..Default::default()
+            });
+        }
+        Some(_) => {}
+        None if crate::settings::is_codex_official_history_unify_migrated_for_dir(
+            &codex_dir_key,
+        ) =>
+        {
+            return Ok(CodexHistoryProviderBucketMigrationOutcome {
+                skipped_reason: Some("already_migrated".to_string()),
+                ..Default::default()
+            });
+        }
+        None => {}
     }
 
     let source_provider_ids: BTreeSet<String> =
@@ -278,6 +299,78 @@ pub fn maybe_migrate_codex_official_history_to_unified_bucket(
     }
 
     Ok(outcome)
+}
+
+/// 一次 Codex 切换让新会话换了组（openai ↔ custom），而统一会话开关关着。
+/// Codex 0.168 起续聊用线程自己记的 provider id（0.167 是直接只读），所以原来那组的
+/// 旧会话不会跟着换到新供应商，前端据此提示开启统一会话历史。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexHistorySplitHint {
+    /// 切换前新会话记的 provider id
+    pub previous_bucket: String,
+    /// 切换后新会话记的 provider id
+    pub current_bucket: String,
+    /// state DB 里记在切换前那组的线程数（这些不会跟着切换）
+    pub locked_threads: usize,
+}
+
+/// live config.toml 下新会话会记的 provider id：顶层 `model_provider`，缺省是内建 "openai"。
+/// 配置读不到或解析失败时为 None。
+pub fn codex_live_history_bucket() -> Option<String> {
+    let text = read_codex_config_text().ok()?;
+    codex_config_text_history_bucket(&text)
+}
+
+fn codex_config_text_history_bucket(config_text: &str) -> Option<String> {
+    let doc = config_text.parse::<DocumentMut>().ok()?;
+    let id = doc
+        .get("model_provider")
+        .and_then(|item| item.as_str())
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID);
+    Some(id.to_string())
+}
+
+/// 切换完成后判断要不要提示：开关关着、新会话从 openai 换到 custom（或反过来），并且
+/// 原来那组确实有线程。只看 CC Switch 自己会写的这两组。
+pub fn codex_history_split_hint(previous_bucket: Option<&str>) -> Option<CodexHistorySplitHint> {
+    if crate::settings::unify_codex_session_history() {
+        return None;
+    }
+    let config_text = read_codex_config_text().ok()?;
+    codex_history_split_hint_for(previous_bucket?, &config_text, |bucket| {
+        crate::codex_state_db::count_threads_with_model_provider(
+            &get_codex_config_dir(),
+            &config_text,
+            bucket,
+        )
+    })
+}
+
+fn codex_history_split_hint_for(
+    previous_bucket: &str,
+    config_text: &str,
+    count_threads: impl FnOnce(&str) -> Option<usize>,
+) -> Option<CodexHistorySplitHint> {
+    let is_managed = |bucket: &str| {
+        bucket == OFFICIAL_OPENAI_CODEX_MODEL_PROVIDER_ID
+            || bucket == CC_SWITCH_CODEX_MODEL_PROVIDER_ID
+    };
+    let current_bucket = codex_config_text_history_bucket(config_text)?;
+    if previous_bucket == current_bucket
+        || !is_managed(previous_bucket)
+        || !is_managed(&current_bucket)
+    {
+        return None;
+    }
+    let locked_threads = count_threads(previous_bucket)?;
+    (locked_threads > 0).then(|| CodexHistorySplitHint {
+        previous_bucket: previous_bucket.to_string(),
+        current_bucket,
+        locked_threads,
+    })
 }
 
 /// live config.toml 是否路由到共享 custom 桶（会话分桶只看这个实态：
@@ -764,11 +857,11 @@ fn migrate_codex_provider_templates_to_custom(
     db: &Database,
     backup_root: &Path,
 ) -> Result<CodexProviderTemplateBucketMigrationOutcome, AppError> {
-    let providers = db.get_all_providers("codex")?;
+    let providers = db.get_all_providers(&AppType::Codex)?;
     let mut migrated_provider_ids = Vec::new();
 
     for (_, provider) in providers {
-        if provider.category.as_deref() == Some("official")
+        if provider.has_official_category()
             || is_official_seed_id(&provider.id)
             || provider.is_codex_oauth()
         {
@@ -798,7 +891,7 @@ fn migrate_codex_provider_templates_to_custom(
         };
         backup_provider_settings_config(&provider.id, &provider.settings_config, backup_root)?;
         obj.insert("config".to_string(), Value::String(migrated_config_text));
-        db.update_provider_settings_config("codex", &provider.id, &settings)?;
+        db.update_provider_settings_config(&AppType::Codex, &provider.id, &settings)?;
         migrated_provider_ids.push(provider.id);
     }
 
@@ -809,11 +902,11 @@ fn migrate_codex_provider_templates_to_custom(
 }
 
 fn collect_source_model_provider_ids(db: &Database) -> Result<BTreeSet<String>, AppError> {
-    let providers = db.get_all_providers("codex")?;
+    let providers = db.get_all_providers(&AppType::Codex)?;
     let mut ids = BTreeSet::new();
 
     for provider in providers.values() {
-        if provider.category.as_deref() == Some("official")
+        if provider.has_official_category()
             || is_official_seed_id(&provider.id)
             || provider.is_codex_oauth()
         {
@@ -857,7 +950,7 @@ fn migration_backup_root(migration_name: &str) -> PathBuf {
         .join(Local::now().format("%Y%m%d_%H%M%S").to_string())
 }
 
-fn is_known_cc_switch_legacy_codex_model_provider_id(provider_id: &str) -> bool {
+pub(crate) fn is_known_cc_switch_legacy_codex_model_provider_id(provider_id: &str) -> bool {
     CC_SWITCH_LEGACY_CODEX_MODEL_PROVIDER_IDS
         .iter()
         .any(|known| known.eq_ignore_ascii_case(provider_id))
@@ -1153,29 +1246,85 @@ fn rewrite_codex_session_file_lines(
 
     let mut rewritten = String::with_capacity(content.len());
     let mut changed = false;
+    // 每处改动都能原地写时的补丁；有一处不行（或是压缩文件）就为 None，整份替换。
+    let mut patches = (!codex_rollout_file::is_compressed(path)).then(Vec::new);
+    let mut offset = 0;
     for segment in content.split_inclusive('\n') {
         let (line, newline) = segment
             .strip_suffix('\n')
             .map(|line| (line, "\n"))
             .unwrap_or((segment, ""));
         if let Some(next_line) = rewrite_line(line) {
+            patches = patches.and_then(|mut patches| {
+                let mut patch = session_meta_provider_patch(line, &next_line)?;
+                patch.offset += offset;
+                patches.push(patch);
+                Some(patches)
+            });
             rewritten.push_str(&next_line);
             changed = true;
         } else {
             rewritten.push_str(line);
         }
         rewritten.push_str(newline);
+        offset += segment.len();
     }
 
     if !changed {
         return Ok(false);
     }
 
-    ensure_codex_session_file_unchanged(path, modified_before, len_before)?;
+    // Codex 打开着的会话一直握着 rollout 的追加句柄，两轮之间闲着时长度和 mtime 都不变。
+    // 整份替换会让它继续写进已脱链的旧文件，之后的对话全部丢失（#10941），所以优先原地改：
+    // 文件还是同一个，正在追加也不受影响。
     backup_codex_jsonl_file(path, codex_dir, backup_root)?;
+    if let Some(patches) = patches {
+        if codex_rollout_file::patch_in_place(path, &patches)? {
+            return Ok(true);
+        }
+    }
+
     ensure_codex_session_file_unchanged(path, modified_before, len_before)?;
     codex_rollout_file::write_rollout(path, rewritten.as_bytes())?;
     Ok(true)
+}
+
+/// 把 `line` 改成与 `next_line` 等价所需的原地补丁：只换 `model_provider` 的值，
+/// 新值较短时在引号后补空格（JSON 允许），长度不变。新值放不下时返回 `None`。
+fn session_meta_provider_patch(
+    line: &str,
+    next_line: &str,
+) -> Option<codex_rollout_file::InPlacePatch> {
+    const KEY: &str = "\"model_provider\"";
+    let provider = |value: &Value| {
+        value
+            .pointer("/payload/model_provider")
+            .map(Value::to_string)
+    };
+    let current = provider(&serde_json::from_str(line).ok()?)?;
+    let next_value: Value = serde_json::from_str(next_line).ok()?;
+    let next = provider(&next_value)?;
+    let padding = current.len().checked_sub(next.len())?;
+    let replacement = format!("{next}{}", " ".repeat(padding));
+
+    line.match_indices(KEY).find_map(|(key_start, _)| {
+        let after_key = line[key_start + KEY.len()..].trim_start();
+        let value = after_key.strip_prefix(':')?.trim_start();
+        if !value.starts_with(&current) {
+            return None;
+        }
+        let offset = line.len() - value.len();
+        let mut patched = line.to_string();
+        patched.replace_range(offset..offset + current.len(), &replacement);
+        // 同名键可能出现在别处：只认改完与目标内容一致的那一处
+        (serde_json::from_str::<Value>(&patched).ok()? == next_value).then(|| {
+            codex_rollout_file::InPlacePatch {
+                offset,
+                current: current.clone(),
+                replacement: replacement.clone(),
+            }
+        })
+    })
 }
 
 fn ensure_codex_session_file_unchanged(
@@ -1360,8 +1509,11 @@ fn backup_codex_state_db(
         .map_err(|e| AppError::Database(format!("创建 Codex state DB 备份失败: {e}")))?;
     let backup = Backup::new(source_conn, &mut backup_conn)
         .map_err(|e| AppError::Database(format!("初始化 Codex state DB 备份失败: {e}")))?;
+    // 一步拷完（rusqlite 不收 -1，用 c_int::MAX 等价）：Codex 的 state DB 是 WAL 库，
+    // 备份只占一个读快照，不挡 Codex 写；原先每步 5 页、歇 25ms，42MB 的库要拷一分半，
+    // 迁入 / 还原都得干等。碰上锁（Busy/Locked）时 run_to_completion 会歇一下再试。
     backup
-        .run_to_completion(5, Duration::from_millis(25), None)
+        .run_to_completion(std::ffi::c_int::MAX, Duration::from_millis(50), None)
         .map_err(|e| AppError::Database(format!("写入 Codex state DB 备份失败: {e}")))?;
     Ok(())
 }
@@ -1439,6 +1591,7 @@ mod tests {
     use super::*;
     use crate::codex_state_db::CODEX_STATE_DB_FILENAME;
     use crate::provider::Provider;
+    use crate::test_support::TestHome;
     use serial_test::serial;
     use std::ffi::OsString;
     use tempfile::tempdir;
@@ -1599,7 +1752,8 @@ base_url = "https://proxy.example/v1"
             ),
         ];
         for provider in providers {
-            db.save_provider("codex", &provider).expect("save provider");
+            db.save_provider(&AppType::Codex, &provider)
+                .expect("save provider");
         }
 
         let mut official = Provider::with_id(
@@ -1609,7 +1763,8 @@ base_url = "https://proxy.example/v1"
             None,
         );
         official.category = Some("official".to_string());
-        db.save_provider("codex", &official).expect("save official");
+        db.save_provider(&AppType::Codex, &official)
+            .expect("save official");
 
         let source_provider_ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert_eq!(
@@ -1713,7 +1868,7 @@ base_url = "https://proxy.example/v1"
         );
 
         let config_provider_id = |provider_id: &str| -> String {
-            db.get_provider_by_id(provider_id, "codex")
+            db.get_provider_by_id(provider_id, &AppType::Codex)
                 .expect("get provider")
                 .expect("provider exists")
                 .settings_config
@@ -2356,6 +2511,7 @@ base_url = "https://proxy.example/v1"
             paths,
             vec![
                 codex_dir.join(CODEX_STATE_DB_FILENAME),
+                codex_dir.join("sqlite").join(CODEX_STATE_DB_FILENAME),
                 sqlite_home.join(CODEX_STATE_DB_FILENAME),
             ]
         );
@@ -2378,6 +2534,7 @@ base_url = "https://proxy.example/v1"
             paths,
             vec![
                 codex_dir.join(CODEX_STATE_DB_FILENAME),
+                codex_dir.join("sqlite").join(CODEX_STATE_DB_FILENAME),
                 config_sqlite_home.join(CODEX_STATE_DB_FILENAME),
             ]
         );
@@ -2403,9 +2560,10 @@ base_url = "https://proxy.example/v1"
         );
         official.category = Some("official".to_string());
 
-        db.save_provider("codex", &third_party)
+        db.save_provider(&AppType::Codex, &third_party)
             .expect("save third-party");
-        db.save_provider("codex", &official).expect("save official");
+        db.save_provider(&AppType::Codex, &official)
+            .expect("save official");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(ids.contains("rightcode"));
@@ -2428,7 +2586,8 @@ base_url = "https://proxy.example/v1"
         );
         provider.category = Some("aggregator".to_string());
 
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(!ids.contains("my-private-relay"));
@@ -2448,7 +2607,8 @@ base_url = "https://proxy.example/v1"
         );
         provider.category = Some("aggregator".to_string());
 
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(!ids.contains("my-private-relay"));
@@ -2476,7 +2636,8 @@ model_provider = "my-private-relay"
         );
         provider.category = Some("aggregator".to_string());
 
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(!ids.contains("my-private-relay"));
@@ -2496,7 +2657,8 @@ model_provider = "my-private-relay"
         );
         provider.category = Some("aggregator".to_string());
 
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(ids.contains("aihubmix"));
@@ -2517,7 +2679,8 @@ model_provider = "my-private-relay"
         );
         provider.category = Some("aggregator".to_string());
 
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(ids.contains("ccswitch"));
@@ -2549,13 +2712,14 @@ model = "gpt-5.4"
             }),
             None,
         );
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let (outcome, backup_dir) = migrate_provider_templates_for_test(&db);
         assert_eq!(outcome.migrated_provider_ids, vec!["legacy".to_string()]);
 
         let saved = db
-            .get_provider_by_id("legacy", "codex")
+            .get_provider_by_id("legacy", &AppType::Codex)
             .expect("get provider")
             .expect("provider exists");
         let config_text = saved
@@ -2622,7 +2786,8 @@ base_url = "https://aihubmix.example/v1"
             }),
             None,
         );
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let (outcome, _backup_dir) = migrate_provider_templates_for_test(&db);
         assert_eq!(
@@ -2631,7 +2796,7 @@ base_url = "https://aihubmix.example/v1"
         );
 
         let saved = db
-            .get_provider_by_id("legacy-ccswitch", "codex")
+            .get_provider_by_id("legacy-ccswitch", &AppType::Codex)
             .expect("get provider")
             .expect("provider exists");
         let config_text = saved
@@ -2678,13 +2843,14 @@ base_url = "http://localhost:8080/v1"
             }),
             None,
         );
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let (outcome, _backup_dir) = migrate_provider_templates_for_test(&db);
         assert!(outcome.migrated_provider_ids.is_empty());
 
         let saved = db
-            .get_provider_by_id("manual", "codex")
+            .get_provider_by_id("manual", &AppType::Codex)
             .expect("get provider")
             .expect("provider exists");
         let config_text = saved
@@ -2727,13 +2893,14 @@ base_url = "https://proxy.example/v1"
             }),
             None,
         );
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let (outcome, _backup_dir) = migrate_provider_templates_for_test(&db);
         assert!(outcome.migrated_provider_ids.is_empty());
 
         let saved = db
-            .get_provider_by_id("custom-openai", "codex")
+            .get_provider_by_id("custom-openai", &AppType::Codex)
             .expect("get provider")
             .expect("provider exists");
         let config_text = saved
@@ -2784,13 +2951,14 @@ model_provider = "aihubmix"
             }),
             None,
         );
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let (outcome, _backup_dir) = migrate_provider_templates_for_test(&db);
         assert_eq!(outcome.migrated_provider_ids, vec!["profiled".to_string()]);
 
         let saved = db
-            .get_provider_by_id("profiled", "codex")
+            .get_provider_by_id("profiled", &AppType::Codex)
             .expect("get provider")
             .expect("provider exists");
         let config_text = saved
@@ -2833,7 +3001,8 @@ model_provider = "aihubmix"
         provider.category = Some("custom".to_string());
         provider.created_at = Some(1);
 
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(!ids.contains("my-private-relay"));
@@ -2854,43 +3023,11 @@ model_provider = "aihubmix"
         );
         provider.category = Some("custom".to_string());
 
-        db.save_provider("codex", &provider).expect("save provider");
+        db.save_provider(&AppType::Codex, &provider)
+            .expect("save provider");
 
         let ids = collect_source_model_provider_ids(&db).expect("collect ids");
         assert!(!ids.contains("my-local-relay"));
-    }
-
-    /// 端到端测试用的隔离 HOME：CC Switch 设置与 `~/.codex` 都落在临时目录。
-    struct IsolatedHome {
-        dir: tempfile::TempDir,
-        original_test_home: Option<OsString>,
-    }
-
-    impl IsolatedHome {
-        fn new() -> Self {
-            let dir = tempdir().expect("tempdir");
-            let original_test_home = std::env::var_os("CC_SWITCH_TEST_HOME");
-            std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-            crate::settings::reload_settings().expect("reload settings for isolated home");
-            Self {
-                dir,
-                original_test_home,
-            }
-        }
-
-        fn codex_dir(&self) -> PathBuf {
-            self.dir.path().join(".codex")
-        }
-    }
-
-    impl Drop for IsolatedHome {
-        fn drop(&mut self) {
-            match &self.original_test_home {
-                Some(value) => std::env::set_var("CC_SWITCH_TEST_HOME", value),
-                None => std::env::remove_var("CC_SWITCH_TEST_HOME"),
-            }
-            let _ = crate::settings::reload_settings();
-        }
     }
 
     fn session_meta_line(id: &str, provider: &str) -> String {
@@ -2931,8 +3068,8 @@ model_provider = "aihubmix"
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let home = IsolatedHome::new();
-        let codex_dir = home.codex_dir();
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
         let session_dir = codex_dir.join("sessions/2026/09/01");
         fs::create_dir_all(&session_dir).expect("create session dir");
         // 休眠 custom 表保持原样：迁移不碰 config.toml。
@@ -3015,8 +3152,8 @@ model_provider = "aihubmix"
         if crate::config::sqlite_unsupported_in_temp_dir() {
             return;
         }
-        let home = IsolatedHome::new();
-        let codex_dir = home.codex_dir();
+        let home = TestHome::new();
+        let codex_dir = home.path().join(".codex");
         fs::create_dir_all(&codex_dir).expect("create codex dir");
         fs::write(
             codex_dir.join("config.toml"),
@@ -3057,5 +3194,287 @@ model_provider = "aihubmix"
             id
         ));
         assert!(!codex_config_selects_provider("not = [valid", id));
+    }
+
+    fn enable_unify_toggle(migrate_existing: bool) {
+        let mut settings = crate::settings::get_settings();
+        settings.unify_codex_session_history = true;
+        settings.unify_codex_migrate_existing = migrate_existing.then_some(true);
+        crate::settings::update_settings(settings).expect("enable unify toggle");
+    }
+
+    const UNIFIED_CONFIG: &str = "model_provider = \"custom\"\n\n[model_providers.custom]\nname = \"OpenAI\"\nrequires_openai_auth = true\nwire_api = \"responses\"\n";
+
+    #[test]
+    #[serial]
+    fn unify_migration_keeps_moving_new_official_sessions_after_opt_in() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = TestHome::new();
+        enable_unify_toggle(true);
+        let codex_dir = home.path().join(".codex");
+        let session_dir = codex_dir.join("sessions/2026/11/08");
+        fs::create_dir_all(&session_dir).expect("create session dir");
+        fs::write(codex_dir.join("config.toml"), UNIFIED_CONFIG).expect("write config");
+        fs::write(
+            session_dir.join("rollout-s1.jsonl"),
+            session_meta_line("s1", "openai"),
+        )
+        .expect("write s1");
+        fs::write(
+            session_dir.join("rollout-s2.jsonl"),
+            session_meta_line("s2", "custom"),
+        )
+        .expect("write s2");
+        let state_db = codex_dir.join(CODEX_STATE_DB_FILENAME);
+        seed_threads(&state_db, &[("s1", "openai"), ("s2", "custom")]);
+
+        let first = maybe_migrate_codex_official_history_to_unified_bucket().expect("first pass");
+        assert_eq!(first.skipped_reason, None);
+        assert_eq!(first.migrated_jsonl_files, 1);
+        assert_eq!(first.migrated_state_rows, 1);
+        assert_eq!(thread_provider(&state_db, "s1"), "custom");
+
+        // 之后又冒出一个 openai 会话（例如开关关过又开、或绕过 CC Switch 用过 Codex）：
+        // 完成标记不再挡住，下一次照样迁。
+        fs::write(
+            session_dir.join("rollout-s3.jsonl"),
+            session_meta_line("s3", "openai"),
+        )
+        .expect("write s3");
+        Connection::open(&state_db)
+            .expect("open state db")
+            .execute(
+                "INSERT INTO threads (id, model_provider) VALUES ('s3', 'openai')",
+                [],
+            )
+            .expect("insert s3");
+        let second = maybe_migrate_codex_official_history_to_unified_bucket().expect("second pass");
+        assert_eq!(second.skipped_reason, None);
+        assert_eq!(second.migrated_state_rows, 1);
+        assert_eq!(thread_provider(&state_db, "s3"), "custom");
+        assert!(fs::read_to_string(session_dir.join("rollout-s3.jsonl"))
+            .expect("read s3")
+            .contains("\"model_provider\":\"custom\""));
+
+        // 再没有 openai 线程：只查一次 state DB 就返回，不扫会话目录。
+        let third = maybe_migrate_codex_official_history_to_unified_bucket().expect("third pass");
+        assert_eq!(third.skipped_reason.as_deref(), Some("nothing_to_migrate"));
+    }
+
+    #[test]
+    #[serial]
+    fn unify_migration_waits_until_live_selects_the_shared_bucket() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = TestHome::new();
+        enable_unify_toggle(true);
+        let codex_dir = home.path().join(".codex");
+        fs::create_dir_all(&codex_dir).expect("create codex dir");
+        fs::write(codex_dir.join("config.toml"), "model = \"gpt-5.5\"\n").expect("write config");
+        let state_db = codex_dir.join(CODEX_STATE_DB_FILENAME);
+        seed_threads(&state_db, &[("s1", "openai")]);
+
+        let outcome = maybe_migrate_codex_official_history_to_unified_bucket().expect("check");
+        assert_eq!(outcome.skipped_reason.as_deref(), Some("live_not_unified"));
+        assert_eq!(thread_provider(&state_db, "s1"), "openai");
+    }
+
+    #[test]
+    #[serial]
+    fn unify_migration_leaves_sessions_alone_without_opt_in() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = TestHome::new();
+        enable_unify_toggle(false);
+        let codex_dir = home.path().join(".codex");
+        fs::create_dir_all(&codex_dir).expect("create codex dir");
+        fs::write(codex_dir.join("config.toml"), UNIFIED_CONFIG).expect("write config");
+        let state_db = codex_dir.join(CODEX_STATE_DB_FILENAME);
+        seed_threads(&state_db, &[("s1", "openai")]);
+
+        let outcome = maybe_migrate_codex_official_history_to_unified_bucket().expect("check");
+        assert_eq!(
+            outcome.skipped_reason.as_deref(),
+            Some("stock_migration_not_requested")
+        );
+        assert_eq!(thread_provider(&state_db, "s1"), "openai");
+    }
+
+    #[test]
+    fn history_bucket_defaults_to_builtin_openai() {
+        assert_eq!(
+            codex_config_text_history_bucket("model = \"gpt-5.5\"\n").as_deref(),
+            Some("openai")
+        );
+        assert_eq!(
+            codex_config_text_history_bucket(UNIFIED_CONFIG).as_deref(),
+            Some("custom")
+        );
+        assert_eq!(codex_config_text_history_bucket("not = [valid"), None);
+    }
+
+    #[test]
+    fn split_hint_only_when_switch_crosses_managed_buckets_with_old_threads() {
+        let custom = UNIFIED_CONFIG;
+        let official = "model = \"gpt-5.5\"\n";
+
+        let hint = codex_history_split_hint_for("openai", custom, |bucket| {
+            assert_eq!(bucket, "openai", "counts the bucket that just got locked");
+            Some(3)
+        });
+        assert_eq!(
+            hint,
+            Some(CodexHistorySplitHint {
+                previous_bucket: "openai".to_string(),
+                current_bucket: "custom".to_string(),
+                locked_threads: 3,
+            })
+        );
+        assert!(codex_history_split_hint_for("custom", official, |_| Some(2)).is_some());
+
+        // 没换组 / 换的不是 CC Switch 管的两组 / 旧组没线程 / 读不到 state DB：都不提示。
+        assert_eq!(
+            codex_history_split_hint_for("custom", custom, |_| Some(9)),
+            None
+        );
+        assert_eq!(
+            codex_history_split_hint_for("cc-switch-official", official, |_| Some(9)),
+            None
+        );
+        assert_eq!(
+            codex_history_split_hint_for("openai", custom, |_| Some(0)),
+            None
+        );
+        assert_eq!(
+            codex_history_split_hint_for("openai", custom, |_| None),
+            None
+        );
+    }
+
+    /// Codex 打开着的会话一直握着追加句柄：迁移和还原都不能换掉文件，否则它之后写的
+    /// 内容会留在已脱链的旧文件里（#10941）。
+    #[test]
+    fn migration_and_restore_keep_appends_from_an_open_codex_writer() {
+        use std::io::Write;
+
+        let dir = tempdir().expect("tempdir");
+        let codex_dir = dir.path().join(".codex");
+        let session_dir = codex_dir.join("sessions/2026/12/23");
+        fs::create_dir_all(&session_dir).expect("create session dir");
+        let path = session_dir.join("rollout-open.jsonl");
+        // 正文里的同名键不能被当成会话归属改掉
+        let original = concat!(
+            "{\"type\":\"session_meta\",\"payload\":{\"git\":{\"model_provider\":\"openai\"},",
+            "\"id\":\"s1\",\"model_provider\":\"openai\"}}\n",
+            "{\"type\":\"event_msg\",\"payload\":{\"text\":\"turn 1\"}}\n"
+        );
+        fs::write(&path, original).expect("write session");
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let mut writer = fs::File::options()
+            .append(true)
+            .open(&path)
+            .expect("open writer");
+        writer
+            .set_times(fs::FileTimes::new().set_modified(old_mtime))
+            .expect("set mtime");
+
+        let ledger = dir.path().join("ledger");
+        let migrated = migrate_codex_jsonl_files(
+            &codex_dir,
+            &source_ids(&["openai"]),
+            &ledger.join("20261223_010101"),
+        )
+        .expect("migrate");
+        assert_eq!(migrated, 1);
+        assert_eq!(
+            fs::metadata(&path)
+                .expect("meta")
+                .modified()
+                .expect("mtime"),
+            old_mtime
+        );
+        writer.write_all(b"turn 2\n").expect("append");
+        let expected = original.replace(
+            "\"id\":\"s1\",\"model_provider\":\"openai\"",
+            "\"id\":\"s1\",\"model_provider\":\"custom\"",
+        );
+        assert_eq!(
+            fs::read_to_string(&path).expect("read migrated"),
+            format!("{expected}turn 2\n")
+        );
+
+        let restored = restore_codex_official_history_inner(
+            &codex_dir,
+            &ledger,
+            &dir.path().join("restore-backup"),
+            "",
+        )
+        .expect("restore");
+        assert_eq!(restored.restored_jsonl_files, 1);
+        writer.write_all(b"turn 3\n").expect("append");
+        assert_eq!(
+            fs::read_to_string(&path).expect("read restored"),
+            format!("{original}turn 2\nturn 3\n")
+        );
+    }
+
+    #[test]
+    fn rewrites_shorter_provider_ids_in_place_and_longer_ones_by_replacing() {
+        let dir = tempdir().expect("tempdir");
+        for (name, source, target, same_len) in [
+            ("shorter", "cc-switch-official", "openai", true),
+            ("longer", "kimi", "custom", false),
+        ] {
+            let path = dir.path().join(format!("{name}.jsonl"));
+            let original = format!(
+                "{{\"type\":\"session_meta\",\"payload\":{{\"id\":\"s1\",\"model_provider\":\"{source}\",\"cwd\":\"/x\"}}}}\n"
+            );
+            fs::write(&path, &original).expect("write session");
+            let sources = HashSet::from([source.to_string()]);
+            assert!(rewrite_codex_session_file_lines(
+                &path,
+                dir.path(),
+                &dir.path().join("backup"),
+                |line| rewrite_codex_session_meta_line(line, &sources, target),
+            )
+            .expect("rewrite"));
+
+            let next = fs::read_to_string(&path).expect("read");
+            assert_eq!(next.len() == original.len(), same_len, "{name}");
+            let meta: Value = serde_json::from_str(next.trim_end()).expect("valid json");
+            assert_eq!(meta["payload"]["model_provider"], target);
+            assert_eq!(meta["payload"]["cwd"], "/x");
+        }
+    }
+
+    /// 不可写的文件不会有 Codex 在追加，仍按整份替换迁移。
+    #[cfg(unix)]
+    #[test]
+    fn rewrites_read_only_session_files_by_replacing() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempdir().expect("tempdir");
+        let path = dir.path().join("readonly.jsonl");
+        fs::write(
+            &path,
+            "{\"type\":\"session_meta\",\"payload\":{\"id\":\"s1\",\"model_provider\":\"openai\"}}\n",
+        )
+        .expect("write session");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).expect("chmod");
+
+        assert!(rewrite_codex_session_file_for_provider_bucket(
+            &path,
+            dir.path(),
+            &HashSet::from(["openai".to_string()]),
+            &dir.path().join("backup"),
+        )
+        .expect("rewrite"));
+        assert!(fs::read_to_string(&path)
+            .expect("read")
+            .contains("\"model_provider\":\"custom\""));
     }
 }
