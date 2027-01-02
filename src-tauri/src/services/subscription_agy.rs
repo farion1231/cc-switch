@@ -532,16 +532,6 @@ fn keychain_quota_failure(read: Result<Option<String>, AppError>) -> Option<Subs
     ))
 }
 
-fn active_unified_session_flag() -> Result<bool, AppError> {
-    if keychain::has_active_unified_session()? {
-        return Ok(true);
-    }
-    if let Some(dir) = crate::agy_config::override_root_dir() {
-        return keychain::has_unified_session_flag_in(&dir);
-    }
-    Ok(false)
-}
-
 /// 当本机处于 Unified Google Session 模式时，旧版 `agy`（< 1.5.28，不支持 `agy login --no-browser`）
 /// 会忽略 `antigravity-unified-session` 与 `gemini:antigravity-unified`，转而读取残留的旧槽位
 /// `gemini:antigravity`，导致把旧账号的额度错记到当前 Unified 账号下。
@@ -648,7 +638,7 @@ pub(crate) async fn get_agy_subscription_quota_with_login(
     let unified_active = if adc_auth {
         Ok(false)
     } else {
-        tokio::task::spawn_blocking(active_unified_session_flag)
+        tokio::task::spawn_blocking(keychain::has_active_unified_session)
             .await
             .map_err(|e| e.to_string())?
     };
@@ -1535,7 +1525,7 @@ wait
 
     #[test]
     #[serial_test::serial]
-    fn active_unified_session_flag_detects_default_home_and_override_dir() {
+    fn native_unified_session_flag_detects_default_home_and_override_dir() {
         struct SettingsRestore(crate::settings::AppSettings);
         impl Drop for SettingsRestore {
             fn drop(&mut self) {
@@ -1543,20 +1533,24 @@ wait
             }
         }
 
-        let _home = crate::test_support::TestHome::new();
+        let home = crate::test_support::TestHome::new();
         let prev = crate::settings::get_settings();
         let _restore = SettingsRestore(prev.clone());
-        assert!(!active_unified_session_flag().unwrap());
+        // 即使测试运行在 WSL，也显式使用系统钥匙串模式的标记路径。
+        let root = home.path().join(".gemini");
+        let login = keychain::AgyLogin::with_keychain(
+            root.join(keychain::STANDALONE_TOKEN_FILENAME),
+            std::sync::Arc::new(keychain::SystemKeychain::agy()),
+        );
+        assert!(!login.has_unified_session_for_quota().unwrap());
 
-        let home_flag = crate::config::get_home_dir()
-            .join(".gemini")
-            .join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
+        let home_flag = root.join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
         std::fs::create_dir_all(home_flag.parent().unwrap()).unwrap();
         std::fs::write(&home_flag, b"").unwrap();
-        assert!(active_unified_session_flag().unwrap());
+        assert!(login.has_unified_session_for_quota().unwrap());
 
         std::fs::remove_file(&home_flag).unwrap();
-        assert!(!active_unified_session_flag().unwrap());
+        assert!(!login.has_unified_session_for_quota().unwrap());
 
         let override_dir = crate::config::get_home_dir().join("custom-agy-root");
         std::fs::create_dir_all(&override_dir).unwrap();
@@ -1568,11 +1562,51 @@ wait
                 .into_owned(),
         );
         crate::settings::update_settings(next).unwrap();
-        assert!(!active_unified_session_flag().unwrap());
+        assert!(!login.has_unified_session_for_quota().unwrap());
 
         let override_flag = override_dir.join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
         std::fs::write(&override_flag, b"").unwrap();
-        assert!(active_unified_session_flag().unwrap());
+        assert!(login.has_unified_session_for_quota().unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn wsl_quota_guard_only_uses_the_active_cli_directory() {
+        let home = crate::test_support::TestHome::new();
+        let root = home.path().join(".gemini");
+        let login =
+            keychain::AgyLogin::wsl_for_test(root.join(keychain::STANDALONE_TOKEN_FILENAME));
+        let flag = "antigravity-oauth-token-unified-session";
+        let cli = root.join("antigravity-cli");
+        std::fs::create_dir_all(&cli).unwrap();
+        std::fs::write(cli.join(flag), b"").unwrap();
+        assert!(login.has_unified_session_for_quota().unwrap());
+
+        let custom = home.path().join("custom root");
+        let custom_cli = custom.join("antigravity-cli");
+        std::fs::create_dir_all(&custom_cli).unwrap();
+        let mut settings = crate::settings::get_settings();
+        settings.agy_config_dir = Some(custom_cli.to_string_lossy().into_owned());
+        crate::settings::update_settings(settings).unwrap();
+        // 默认目录残留的 WSL 标记和两个系统钥匙串标记都不应影响当前 CLI。
+        for dir in [&root, &custom] {
+            std::fs::write(dir.join(keychain::UNIFIED_SESSION_FLAG_FILENAME), b"").unwrap();
+        }
+        assert!(!login.has_unified_session_for_quota().unwrap());
+
+        std::fs::write(custom_cli.join(flag), b"").unwrap();
+        let blocked =
+            ensure_unified_session_cli_support(login.has_unified_session_for_quota(), || async {
+                Ok(false)
+            })
+            .await
+            .unwrap()
+            .expect("old CLI must not query a WSL unified session");
+        assert_eq!(
+            blocked.error.as_deref(),
+            Some(OUTDATED_CLI_UNIFIED_QUOTA_ERROR)
+        );
     }
 
     fn write_mock_agy(

@@ -516,7 +516,11 @@ where
 /// `env -u` 去掉可能残留的 Key，免得 agy 改走 Key 模式。
 /// `proxy_vars` 是要带进终端的全局代理环境变量（见 [`login_proxy_vars`]）。
 #[cfg_attr(windows, allow(dead_code))]
-fn format_unix_login_command(bin: Option<&Path>, proxy_vars: &[(&str, String)]) -> String {
+fn format_unix_login_command(
+    bin: Option<&Path>,
+    gemini_dir: Option<&Path>,
+    proxy_vars: &[(&str, String)],
+) -> String {
     let invocation = match bin {
         Some(path) => {
             let escaped = path.to_string_lossy().replace('\'', "'\\''");
@@ -530,6 +534,10 @@ fn format_unix_login_command(bin: Option<&Path>, proxy_vars: &[(&str, String)]) 
         parts.push(format!("{key}='{escaped}'"));
     }
     parts.push(invocation);
+    if let Some(dir) = gemini_dir {
+        let escaped = dir.to_string_lossy().replace('\'', "'\\''");
+        parts.push(format!("'--gemini_dir={escaped}'"));
+    }
     parts.join(" ")
 }
 
@@ -599,8 +607,10 @@ pub(crate) async fn open_terminal_with_bin(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let command = format_unix_login_command(bin.as_deref(), &proxy_vars);
         tokio::task::spawn_blocking(move || {
+            let gemini_dir = crate::agy_config::override_root_dir();
+            let command =
+                format_unix_login_command(bin.as_deref(), gemini_dir.as_deref(), &proxy_vars);
             if let Some(path) = exit_file.as_deref() {
                 let _ = std::fs::remove_file(path);
             }
@@ -1501,12 +1511,16 @@ mod tests {
     #[test]
     fn login_command_escapes_special_chars() {
         assert_eq!(
-            format_unix_login_command(None, &[]),
+            format_unix_login_command(None, None, &[]),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL agy"
         );
         assert_eq!(
-            format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy")), &[]),
+            format_unix_login_command(Some(Path::new("/Users/o'neil/.local/bin/agy")), None, &[]),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL '/Users/o'\\''neil/.local/bin/agy'"
+        );
+        assert_eq!(
+            format_unix_login_command(None, Some(Path::new("/home/o'neil/custom root")), &[]),
+            "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL agy '--gemini_dir=/home/o'\\''neil/custom root'"
         );
 
         // 全局代理带进登录终端（Go 版 agy 不读系统代理），值按单引号转义
@@ -1515,7 +1529,7 @@ mod tests {
             ("NO_PROXY", "localhost,127.0.0.1".to_string()),
         ];
         assert_eq!(
-            format_unix_login_command(None, &proxy),
+            format_unix_login_command(None, None, &proxy),
             "env -u GEMINI_API_KEY -u GOOGLE_GEMINI_BASE_URL HTTPS_PROXY='socks5://u:p'\\''w@127.0.0.1:1080' NO_PROXY='localhost,127.0.0.1' agy"
         );
     }
