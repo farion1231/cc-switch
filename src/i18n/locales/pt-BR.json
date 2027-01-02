@@ -1511,6 +1511,9 @@
       "readFailed": "Não foi possível ler a configuração de provedores do Pi",
       "stateUnavailableHint": "As alterações de provedores estão desativadas até que o CC Switch possa ler a configuração de provedores do Pi."
     },
+    "login": {
+      "managedHint": "Gerenciado pelo /login do Pi. Para alterar, use /login ou /logout no Pi."
+    },
     "prompts": {
       "globalTab": "Biblioteca",
       "systemTab": "Prompt de sistema",
