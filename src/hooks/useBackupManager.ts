@@ -9,6 +9,8 @@ export function useBackupManager() {
   const {
     data: backups = [],
     isLoading,
+    error,
+    isFetching,
     refetch,
   } = useQuery({
     queryKey: ["db-backups"],
@@ -55,6 +57,9 @@ export function useBackupManager() {
   return {
     backups,
     isLoading,
+    error,
+    isFetching,
+    refetch,
     create: createMutation.mutateAsync,
     isCreating: createMutation.isPending,
     restore: restoreMutation.mutateAsync,
