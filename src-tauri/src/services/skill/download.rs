@@ -78,6 +78,91 @@ impl SkillService {
             })
     }
 
+    pub(super) fn resolve_skill_doc_path(root: &Path, doc_path: &str) -> Option<PathBuf> {
+        let relative = Path::new(doc_path);
+        if relative.file_name()?.to_str()? != "SKILL.md"
+            || doc_path
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+            || doc_path.contains('\\')
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+        {
+            return None;
+        }
+        let manifest = root.join(relative);
+        let source = root.join(relative.parent()?);
+        manifest.is_file().then_some(source)
+    }
+
+    pub(super) fn resolve_update_source(
+        root: &Path,
+        remote_skills: &[DiscoverableSkill],
+        installed: &InstalledSkill,
+    ) -> Option<PathBuf> {
+        // Provisional lock imports are bound to the local manifest hash. When the
+        // remote manifest still matches we resolve through it; otherwise we fall
+        // through to the normal resolution so update detection is not skipped.
+        if Self::provisional_lock_import(installed) {
+            if let Some(hash) = Self::get_ssot_dir()
+                .ok()
+                .and_then(|ssot| Self::installed_manifest_hash(&ssot, installed))
+            {
+                if let Some(skill) =
+                    Self::provisional_import_source(installed, &hash, remote_skills)
+                {
+                    if let Some(path) = skill
+                        .readme_url
+                        .as_deref()
+                        .and_then(|url| Self::skill_install_doc_path(url, &skill.repo_branch))
+                    {
+                        if let Some(source) = Self::resolve_skill_doc_path(root, path) {
+                            return Some(source);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(source) = Self::saved_skill_doc_path(installed)
+            .and_then(|path| Self::resolve_skill_doc_path(root, path))
+        {
+            return Some(source);
+        }
+
+        // An alias stays bound to its original manifest even if it disappears.
+        if Self::skill_alias(installed).is_some() {
+            return None;
+        }
+        let skill = Self::find_remote_skill_for_install(
+            remote_skills,
+            &installed.directory,
+            installed.readme_url.as_deref(),
+        )?;
+        // Prefer the remote manifest's persisted doc path; fall back to
+        // directory-based resolution when the remote skill has no usable
+        // readme_url (e.g. locally scanned fixtures).
+        if let Some(path) = skill
+            .readme_url
+            .as_deref()
+            .and_then(|url| Self::skill_install_doc_path(url, &skill.repo_branch))
+        {
+            if let Some(source) = Self::resolve_skill_doc_path(root, path) {
+                return Some(source);
+            }
+        }
+        Self::resolve_skill_source_dir(root, &skill.directory)
+    }
+
+    pub(super) fn source_skill_name<'a>(root: &Path, source: &'a Path, repo: &'a str) -> &'a str {
+        source
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .unwrap_or(repo)
+    }
+
     /// 将 discoverable skill 的目录信息重新解析为解压目录中的真实源目录。
     ///
     /// **核心原则：返回的目录必定含 `SKILL.md`**（以 SKILL.md 为锚点）。解析顺序：

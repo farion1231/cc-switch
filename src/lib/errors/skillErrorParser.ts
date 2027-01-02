@@ -37,6 +37,8 @@ function getErrorI18nKey(code: string): string {
     DOWNLOAD_FAILED: "skills.error.downloadFailed",
     SKILL_DIR_NOT_FOUND: "skills.error.skillDirNotFound",
     SKILL_DIRECTORY_CONFLICT: "skills.error.directoryConflict",
+    INVALID_SKILL_ALIAS: "skills.error.invalidAlias",
+    SKILL_ALIAS_TAKEN: "skills.error.aliasTaken",
     EMPTY_ARCHIVE: "skills.error.emptyArchive",
     ARCHIVE_INVALID: "skills.error.archiveInvalid",
     INVALID_REPO_REF: "skills.error.invalidRepoRef",
