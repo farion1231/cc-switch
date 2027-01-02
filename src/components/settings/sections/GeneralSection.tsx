@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Monitor, Moon, Sun } from "lucide-react";
 import type { SettingsFormState } from "@/hooks/useSettings";
+import { LANGUAGES, type Language } from "@/i18n/languages";
 import { useTheme } from "@/components/theme-provider";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import {
@@ -11,24 +12,27 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
-import { isLinux } from "@/lib/platform";
+import { isLinux, isMac } from "@/lib/platform";
+import {
+  setDensity,
+  setZoom,
+  useInterfacePrefs,
+  ZOOM_LEVELS,
+  type Density,
+  type ZoomLevel,
+} from "@/lib/interfacePrefs";
 import { TerminalSelect } from "@/components/settings/TerminalSettings";
+import { FeatureToggles } from "@/components/settings/FeatureToggles";
+import {
+  setSkipDesktopRestartConfirm,
+  useSkipDesktopRestartConfirm,
+} from "@/utils/desktopRestartToast";
 import {
   SettingsBlock,
   SettingsCard,
   SettingsRow,
   SettingsSwitchRow,
 } from "@/components/settings/SettingsLayout";
-
-type Language = SettingsFormState["language"];
-
-const LANGUAGES: { value: Language; labelKey: string }[] = [
-  { value: "zh", labelKey: "settings.languageOptionChinese" },
-  { value: "zh-TW", labelKey: "settings.languageOptionTraditionalChinese" },
-  { value: "en", labelKey: "settings.languageOptionEnglish" },
-  { value: "ja", labelKey: "settings.languageOptionJapanese" },
-  { value: "tr", labelKey: "settings.languageOptionTurkish" },
-];
 
 interface GeneralSectionProps {
   settings: SettingsFormState;
@@ -43,6 +47,8 @@ export function GeneralSection({
 }: GeneralSectionProps) {
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
+  const { density, zoom } = useInterfacePrefs();
+  const skipDesktopRestartConfirm = useSkipDesktopRestartConfirm();
 
   return (
     <>
@@ -58,14 +64,14 @@ export function GeneralSection({
                 }
               >
                 <SelectTrigger
-                  className="h-8 w-[160px]"
+                  className="w-[160px]"
                   aria-label={t("settings.language")}
                 >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   {LANGUAGES.map((language) => (
-                    <SelectItem key={language.value} value={language.value}>
+                    <SelectItem key={language.id} value={language.id}>
                       {t(language.labelKey)}
                     </SelectItem>
                   ))}
@@ -128,6 +134,92 @@ export function GeneralSection({
               />
             }
           />
+          <SettingsRow
+            label={t("settings.general.quotaPaceDisplay")}
+            help={{
+              title: t("settings.general.quotaPaceDisplay"),
+              body: t("settings.general.quotaPaceDisplayHelp"),
+            }}
+            control={
+              <Select
+                value={settings.quotaPaceDisplay ?? "all"}
+                onValueChange={(value) =>
+                  void onAutoSave({
+                    quotaPaceDisplay: value as NonNullable<
+                      SettingsFormState["quotaPaceDisplay"]
+                    >,
+                  })
+                }
+              >
+                <SelectTrigger
+                  className="w-[160px]"
+                  aria-label={t("settings.general.quotaPaceDisplay")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    {t("settings.general.quotaPaceDisplayAll")}
+                  </SelectItem>
+                  <SelectItem value="tray">
+                    {t("settings.general.quotaPaceDisplayTray")}
+                  </SelectItem>
+                  <SelectItem value="main">
+                    {t("settings.general.quotaPaceDisplayMain")}
+                  </SelectItem>
+                  <SelectItem value="off">
+                    {t("settings.general.quotaPaceDisplayOff")}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+            }
+          />
+          <SettingsRow
+            label={t("settings.general.density")}
+            help={{
+              title: t("settings.general.density"),
+              body: t("settings.general.densityHelp"),
+            }}
+            control={
+              <SegmentedControl<Density>
+                size="sm"
+                aria-label={t("settings.general.density")}
+                value={density}
+                onValueChange={setDensity}
+                items={[
+                  {
+                    value: "compact",
+                    label: t("settings.general.densityCompact"),
+                  },
+                  {
+                    value: "comfortable",
+                    label: t("settings.general.densityComfortable"),
+                  },
+                ]}
+              />
+            }
+          />
+          <SettingsRow
+            label={t("settings.general.zoom")}
+            help={{
+              title: t("settings.general.zoom"),
+              body: t("settings.general.zoomHelp", {
+                shortcut: isMac() ? "⌘" : "Ctrl",
+              }),
+            }}
+            control={
+              <SegmentedControl<`${ZoomLevel}`>
+                size="sm"
+                aria-label={t("settings.general.zoom")}
+                value={`${zoom}`}
+                onValueChange={(value) => setZoom(Number(value) as ZoomLevel)}
+                items={ZOOM_LEVELS.map((level) => ({
+                  value: `${level}` as const,
+                  label: `${Math.round(level * 100)}%`,
+                }))}
+              />
+            }
+          />
         </SettingsCard>
       </SettingsBlock>
 
@@ -166,6 +258,8 @@ export function GeneralSection({
           />
         </SettingsCard>
       </SettingsBlock>
+
+      <FeatureToggles />
 
       <SettingsBlock title={t("settings.general.updates")}>
         <SettingsCard>
@@ -214,6 +308,17 @@ export function GeneralSection({
             checked={settings.minimizeToTrayOnClose}
             onCheckedChange={(value) =>
               void onAutoSave({ minimizeToTrayOnClose: value })
+            }
+          />
+          <SettingsSwitchRow
+            label={t("settings.confirmDesktopRestart")}
+            help={{
+              title: t("settings.confirmDesktopRestart"),
+              body: t("settings.general.confirmDesktopRestartHelp"),
+            }}
+            checked={!skipDesktopRestartConfirm}
+            onCheckedChange={(checked) =>
+              setSkipDesktopRestartConfirm(!checked)
             }
           />
           {/* Linux（AppIndicator）只能出原生菜单，没得选 */}

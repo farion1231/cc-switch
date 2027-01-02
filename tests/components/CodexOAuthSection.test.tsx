@@ -1,14 +1,20 @@
 import { useState } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
 import { AuthCenterPanel } from "@/components/settings/AuthCenterPanel";
+import { createTestQueryClient } from "../utils/testQueryClient";
 
 const mocks = vi.hoisted(() => ({
   useCodexOauth: vi.fn(),
   renderAccountQuota: vi.fn(),
   accountUsers: vi.fn(),
+}));
+
+vi.mock("@/lib/query/accountPlans", () => ({
+  useAccountQuotaPlans: () => ({}),
 }));
 
 vi.mock("@/components/providers/forms/hooks/useManagedAccountUsers", () => ({
@@ -38,12 +44,29 @@ vi.mock("@/components/providers/forms/XaiOAuthSection", () => ({
   XaiOAuthSection: () => <div />,
 }));
 
+vi.mock("@/components/providers/forms/AgyOAuthSection", () => ({
+  AgyOAuthSection: () => <div />,
+}));
+
 vi.mock("@/components/providers/KimiAccountLogin", () => ({
   KimiAccountLogin: () => <div />,
 }));
+vi.mock("@/components/providers/forms/CodebuddyAccountSection", () => ({
+  CodebuddyAccountSection: () => <div />,
+}));
 
+vi.mock("@/components/settings/auth/WorkBuddyAccountSection", () => ({
+  WorkBuddyAccountSection: () => <div />,
+}));
+
+vi.mock("@/components/settings/auth/AutoQuotaToggle", () => ({
+  AutoQuotaToggle: () => null,
+}));
 vi.mock("@/components/providers/DshAccount", () => ({
   DshAccountLogin: () => <div />,
+}));
+vi.mock("@/components/providers/forms/StepcodeAccountSection", () => ({
+  StepcodeAccountSection: () => <div />,
 }));
 
 describe("CodexOAuthSection", () => {
@@ -119,6 +142,43 @@ describe("CodexOAuthSection", () => {
     }
   });
 
+  it("shows the workspace name after an email shared by several accounts", async () => {
+    const auth = mocks.useCodexOauth();
+    mocks.useCodexOauth.mockReturnValue({
+      ...auth,
+      accounts: [
+        { ...auth.accounts[0], workspace_name: "Acme" },
+        { ...auth.accounts[1], login: "user@example.com" },
+      ],
+    });
+
+    const { unmount } = render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <CodexOAuthSection />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("user@example.com · Acme")).toBeInTheDocument();
+    expect(screen.getByText("user@example.com")).toBeInTheDocument();
+    unmount();
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <CodexOAuthSection
+          mode="select"
+          selectedAccountId="account-1"
+          onAccountSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await userEvent.click(screen.getByRole("combobox"));
+    expect(
+      screen.getByRole("option", { name: "user@example.com · Acme" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "user@example.com" }),
+    ).toBeInTheDocument();
+  });
+
   it("does not render account quota by default", () => {
     render(<CodexOAuthSection />);
 
@@ -127,7 +187,11 @@ describe("CodexOAuthSection", () => {
   });
 
   it("renders account quota in Auth Center", () => {
-    render(<AuthCenterPanel />);
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <AuthCenterPanel />
+      </QueryClientProvider>,
+    );
 
     expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-1");
     expect(mocks.renderAccountQuota).toHaveBeenCalledWith("account-2");

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   piProviderPresets,
+  withoutPiKeyPrefix,
   type PiApiFormat,
   type PiPresetModel,
   type PiProviderPreset,
@@ -13,7 +14,11 @@ export const KIMI_PROVIDER_TYPES = [
   "anthropic",
   "google-genai",
   "vertexai",
+  "bedrock",
 ] as const;
+// 这两种可以用本机的云账号凭据登录，地址由区域决定：Key 和接口地址都可以不填。
+export const isKimiCloudType = (type: (typeof KIMI_PROVIDER_TYPES)[number]) =>
+  type === "vertexai" || type === "bedrock";
 export const KIMI_CAPABILITIES = [
   "image_in",
   "thinking",
@@ -34,6 +39,8 @@ export const kimiConfigSchema = z
         base_url: z.string().optional(),
         api_key: z.string().optional(),
         api_key_env: z.string().optional(),
+        // `[provider_registries.<id>]` the provider was generated from (Kimi Code 2.11+)
+        registry: z.string().optional(),
         env: z.record(z.string(), z.string()).optional(),
         custom_headers: z.record(z.string(), z.string()).optional(),
         oauth: z
@@ -48,7 +55,8 @@ export const kimiConfigSchema = z
         .object({
           provider: z.string().optional(),
           model: z.string(),
-          max_context_size: z.number().int().positive(),
+          // Kimi Code 必填。手写的配置里可能漏掉，要能打开表单补上，由表单拦保存。
+          max_context_size: z.number().int().positive().optional(),
           capabilities: kimiCapabilitiesSchema.optional(),
           overrides: z
             .object({ capabilities: kimiCapabilitiesSchema.optional() })
@@ -151,6 +159,9 @@ function toKimiModel(model: PiPresetModel, type: KimiProviderType): KimiModel {
 export const kimiProviderPresets: KimiProviderPreset[] =
   piProviderPresets.flatMap((preset) => {
     const { settingsConfig: source, ...identity } = preset;
+    // Kimi 自带的只有 `managed:kimi-code`，自定义键撞不上它；
+    // 模型别名随之变成 `kimi/<模型>`。
+    const providerKey = withoutPiKeyPrefix(preset.providerKey);
     let type = KIMI_API_FORMATS[source.api];
     if (!type || source.compat || !source.models.length) return [];
     let baseUrl = source.baseUrl;
@@ -162,6 +173,7 @@ export const kimiProviderPresets: KimiProviderPreset[] =
     return [
       {
         ...identity,
+        providerKey,
         settingsConfig: {
           provider: {
             type,
@@ -174,7 +186,7 @@ export const kimiProviderPresets: KimiProviderPreset[] =
           },
           models: Object.fromEntries(
             source.models.map((model) => [
-              `${preset.providerKey}/${model.id}`,
+              `${providerKey}/${model.id}`,
               toKimiModel(model, type),
             ]),
           ),

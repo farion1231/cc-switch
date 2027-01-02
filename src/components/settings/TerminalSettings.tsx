@@ -16,6 +16,7 @@ const MACOS_TERMINALS = [
   { value: "kitty", labelKey: "settings.terminal.options.macos.kitty" },
   { value: "ghostty", labelKey: "settings.terminal.options.macos.ghostty" },
   { value: "otty", labelKey: "settings.terminal.options.macos.otty" },
+  { value: "oxideterm", labelKey: "settings.terminal.options.macos.oxideterm" },
   { value: "wezterm", labelKey: "settings.terminal.options.macos.wezterm" },
   { value: "kaku", labelKey: "settings.terminal.options.macos.kaku" },
   { value: "warp", labelKey: "settings.terminal.options.macos.warp" },
@@ -43,6 +44,14 @@ const LINUX_TERMINALS = [
   { value: "alacritty", labelKey: "settings.terminal.options.linux.alacritty" },
   { value: "kitty", labelKey: "settings.terminal.options.linux.kitty" },
   { value: "ghostty", labelKey: "settings.terminal.options.linux.ghostty" },
+  { value: "ptyxis", labelKey: "settings.terminal.options.linux.ptyxis" },
+  { value: "kgx", labelKey: "settings.terminal.options.linux.gnomeConsole" },
+  {
+    value: "terminator",
+    labelKey: "settings.terminal.options.linux.terminator",
+  },
+  { value: "wezterm", labelKey: "settings.terminal.options.linux.wezterm" },
+  { value: "foot", labelKey: "settings.terminal.options.linux.foot" },
 ] as const;
 
 // Get terminals for the current platform

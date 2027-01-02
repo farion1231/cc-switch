@@ -34,7 +34,7 @@ export function GptContextWindowHint({
     <p className={cn("text-xs leading-relaxed text-warning-text", className)}>
       {t("providerForm.gptContextWindowHint", {
         defaultValue:
-          "中转站的 GPT 多来自 ChatGPT 订阅，窗口只有 272K。窗口写大了不会提前压缩，等上游拒收时这一轮会失败；确认这家支持更大窗口再这样填。",
+          "中转站的 GPT 窗口多为 272K。填大了不会提前压缩，超出时这一轮会失败；确认这家支持再填。",
       })}
     </p>
   );

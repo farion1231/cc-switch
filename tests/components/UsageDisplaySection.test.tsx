@@ -6,8 +6,10 @@ import { UsageDisplaySection } from "@/components/usage/UsageDisplaySection";
 import type { FetchedExchangeRates, UsageDisplaySettings } from "@/types";
 
 const fetchExchangeRatesMock = vi.hoisted(() => vi.fn());
+const openExternalMock = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 
 vi.mock("@/lib/api", () => ({
+  settingsApi: { openExternal: openExternalMock },
   usageApi: { fetchExchangeRates: fetchExchangeRatesMock },
 }));
 
@@ -33,6 +35,7 @@ describe("UsageDisplaySection", () => {
     // 默认让取汇率的请求一直挂着：不相干的用例不需要异步保存
     fetchExchangeRatesMock.mockReset();
     fetchExchangeRatesMock.mockReturnValue(new Promise(() => {}));
+    openExternalMock.mockReset().mockResolvedValue(undefined);
   });
 
   it("offers every display currency and hides the rate while showing USD", async () => {
@@ -52,6 +55,8 @@ describe("UsageDisplaySection", () => {
       "JPY",
       "TWD",
       "TRY",
+      "KRW",
+      "THB",
     ]);
     await user.keyboard("{Escape}");
 
@@ -59,6 +64,36 @@ describe("UsageDisplaySection", () => {
     expect(onChange).toHaveBeenCalledWith({ currency: "JPY" });
     // 预置汇率：用户没填过时从这里起步
     expect(screen.getByRole("textbox")).toHaveValue("158");
+  });
+
+  it("selects won and saves its rate without losing other currency rates", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <UsageDisplaySection
+        value={{ currency: "USD", exchangeRates: { CNY: 7 } }}
+        onChange={onChange}
+      />,
+    );
+    await pickCurrency(user, "KRW");
+    expect(onChange).toHaveBeenCalledWith({
+      currency: "KRW",
+      exchangeRates: { CNY: 7 },
+    });
+    rerender(
+      <UsageDisplaySection
+        value={{ currency: "KRW", exchangeRates: { CNY: 7 } }}
+        onChange={onChange}
+      />,
+    );
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("1325");
+    await user.clear(input);
+    await user.type(input, "1400{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith({
+      currency: "KRW",
+      exchangeRates: { CNY: 7, KRW: 1400 },
+    });
   });
 
   it("rejects a bad rate and keeps the rates of other currencies", async () => {
@@ -370,5 +405,30 @@ describe("UsageDisplaySection", () => {
       trendChartType: "area",
     });
     expect(trigger).toHaveTextContent("usage.display.trendChartTypes.area");
+  });
+
+  it("opens the exchange rate provider attribution link via settingsApi.openExternal", async () => {
+    const user = userEvent.setup();
+    render(
+      <UsageDisplaySection
+        value={{
+          currency: "CNY",
+          rateSource: "auto",
+          rateProvider: "er-api",
+          rateFetchedAt: Date.now(),
+        }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const link = screen.getByRole("link", {
+      name: "usage.display.rateAttribution",
+    });
+    expect(link).not.toHaveAttribute("target");
+    await user.click(link);
+
+    expect(openExternalMock).toHaveBeenCalledWith(
+      expect.stringMatching(/^https?:\/\//),
+    );
   });
 });

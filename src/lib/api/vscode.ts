@@ -16,11 +16,12 @@ export const vscodeApi = {
 
   async testApiEndpoints(
     urls: string[],
-    options?: { timeoutSecs?: number },
+    options?: { timeoutSecs?: number; proxyUrl?: string },
   ): Promise<EndpointLatencyResult[]> {
     return await invoke("test_api_endpoints", {
       urls,
       timeoutSecs: options?.timeoutSecs,
+      proxyUrl: options?.proxyUrl,
     });
   },
 
@@ -56,39 +57,5 @@ export const vscodeApi = {
       providerId: providerId,
       url,
     });
-  },
-
-  async updateEndpointLastUsed(
-    appId: AppId,
-    providerId: string,
-    url: string,
-  ): Promise<void> {
-    await invoke("update_endpoint_last_used", {
-      app: appId,
-      providerId: providerId,
-      url,
-    });
-  },
-
-  async exportConfigToFile(filePath: string) {
-    return await invoke("export_config_to_file", {
-      filePath,
-    });
-  },
-
-  async importConfigFromFile(filePath: string) {
-    return await invoke("import_config_from_file", {
-      filePath,
-    });
-  },
-
-  async saveFileDialog(defaultName: string): Promise<string | null> {
-    return await invoke("save_file_dialog", {
-      defaultName,
-    });
-  },
-
-  async openFileDialog(): Promise<string | null> {
-    return await invoke("open_file_dialog");
   },
 };

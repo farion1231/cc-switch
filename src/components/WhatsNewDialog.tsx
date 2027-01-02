@@ -13,8 +13,12 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useNewLayoutNoticePending } from "@/components/shell/NewLayoutDialog";
+import { AnnualReportEntryButton } from "@/components/usage/annual-report/AnnualReportEntryButton";
+import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReportModal";
+import { isFeatureEnabled } from "@/config/features";
 import { settingsApi } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query";
+import { isTourPending, tourReplacesWhatsNew } from "@/lib/onboardingTour";
 import {
   WHATS_NEW_ENTRIES,
   changelogUrl,
@@ -27,6 +31,12 @@ import {
 
 /** 默认展开的版本数，更早的折叠起来，跳了很多版本也不会撑满弹窗 */
 const EXPANDED_VERSIONS = 3;
+
+/**
+ * 年度报告随这一版发布。升级后弹出的摘要里列到这一版时，顶部放一个直达入口；
+ * 之后的版本再升级就不出现了。限时功能，删年度报告时连同这里一起删。
+ */
+const ANNUAL_REPORT_VERSION = "4.0.67";
 
 interface WhatsNewDialogProps {
   open: boolean;
@@ -49,6 +59,13 @@ export function WhatsNewDialog({
   const { t, i18n } = useTranslation();
   const language = resolveWhatsNewLanguage(i18n.language);
   const [showAll, setShowAll] = useState(false);
+  const { data: settings } = useSettingsQuery();
+  const [annualReportOpen, setAnnualReportOpen] = useState(false);
+  // 只在升级后弹出的摘要里放；关于页的「近期更新」旁边本来就有入口
+  const annualReportEntry =
+    !!updatedTo &&
+    isFeatureEnabled(settings, "usage") &&
+    entries.some((entry) => entry.version === ANNUAL_REPORT_VERSION);
 
   const visible = showAll ? entries : entries.slice(0, EXPANDED_VERSIONS);
   const hiddenCount = entries.length - visible.length;
@@ -95,7 +112,18 @@ export function WhatsNewDialog({
             </DialogDescription>
           )}
         </DialogHeader>
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-6 py-4">
+        {/* flex-auto 而不是 flex-1：DialogContent 是 h-fit，WebKit（macOS / Linux）算高度时把
+            flex-basis: 0% 的正文按 0 计，弹窗只剩标题和按钮那么高，日志被截成一行 */}
+        <div className="min-h-0 flex-auto space-y-5 overflow-y-auto px-6 py-4">
+          {annualReportEntry && (
+            <AnnualReportEntryButton
+              className="w-full"
+              onClick={() => {
+                onClose();
+                setAnnualReportOpen(true);
+              }}
+            />
+          )}
           {visible.map((entry) => (
             <section key={entry.version}>
               <div className="flex items-center justify-between gap-3">
@@ -146,6 +174,10 @@ export function WhatsNewDialog({
           <Button onClick={onClose}>{t("whatsNew.confirm")}</Button>
         </DialogFooter>
       </DialogContent>
+      {/* 放在 DialogContent 外面：摘要关掉后年度报告还要留着 */}
+      {annualReportOpen && (
+        <AnnualReportModal open onOpenChange={setAnnualReportOpen} />
+      )}
     </Dialog>
   );
 }
@@ -153,7 +185,8 @@ export function WhatsNewDialog({
 /**
  * 启动时的更新摘要：当前版本比 settings.json 里记的 whatsNewSeenVersion 新，
  * 就把这之间有内容的版本弹给用户看，关掉后记下当前版本。
- * 排在欢迎弹窗和「界面改版了」后面，那两个确认时会顺手记下当前版本，不会接着弹。
+ * 排在首次运行教程和「界面改版了」后面，那两个确认时会顺手记下当前版本，不会接着弹；
+ * 这次启动弹过首次运行教程的话，整个会话都不弹。
  */
 export function WhatsNewNotice() {
   const queryClient = useQueryClient();
@@ -166,11 +199,23 @@ export function WhatsNewNotice() {
   });
   const [closed, setClosed] = useState(false);
   const stampedRef = useRef(false);
+  // 这次启动弹的教程代替了更新摘要（新装、从 3.x 升上来）：整个会话都不弹摘要，
+  // 教程确认后只静默记下当前版本。教程确认时本来就会记下版本，这里兜住它读不到版本、
+  // 没记上的情况。4.x 老用户不在此列，教程结束后照常弹摘要。
+  const [firstRunSession, setFirstRunSession] = useState(false);
+  if (
+    !firstRunSession &&
+    settings != null &&
+    isTourPending(settings) &&
+    tourReplacesWhatsNew(settings)
+  ) {
+    setFirstRunSession(true);
+  }
 
   const seen = settings?.whatsNewSeenVersion;
   const due =
     settings != null &&
-    settings.firstRunNoticeConfirmed === true &&
+    !isTourPending(settings) &&
     newLayoutPending === false &&
     !!currentVersion &&
     isNewerThanSeen(currentVersion, seen);
@@ -188,7 +233,7 @@ export function WhatsNewNotice() {
     entries: WhatsNewEntry[];
     since?: string;
   } | null>(null);
-  if (shown === null && entries.length > 0) {
+  if (shown === null && entries.length > 0 && !firstRunSession) {
     setShown({ entries, since: seen });
   }
 
@@ -210,12 +255,13 @@ export function WhatsNewNotice() {
     }
   }, [settings, currentVersion, queryClient]);
 
-  // 区间里没有可显示的内容：静默记下当前版本，下次升级才有准确的起点
+  // 区间里没有可显示的内容、或者是首次运行：静默记下当前版本，下次升级才有准确的起点
+  const silent = entries.length === 0 || firstRunSession;
   useEffect(() => {
-    if (!due || entries.length > 0 || stampedRef.current) return;
+    if (!due || !silent || stampedRef.current) return;
     stampedRef.current = true;
     void acknowledge();
-  }, [due, entries.length, acknowledge]);
+  }, [due, silent, acknowledge]);
 
   if (!shown) return null;
 

@@ -12,9 +12,12 @@
  * - 不含国产模型官方直连（cn_official）与纯开源模型托管站
  *   （SiliconFlow / ModelScope / Novita / Nvidia / AtlasCloud）：
  *   这些上游没有 Grok 模型，无法在 Grok CLI 中使用。
- * - OpenCode Go 上游自 2026-08 起已提供 grok-4.5，但暂仍不收录：
- *   订阅制网关是否纳入 Grok 预设属产品决策，收录前需单独评估。
- * - 只收聚合站与第三方中转站，默认模型统一为 grok-4.5；
+ * - OpenCode Go 上游自 2026-08 起已提供 grok 系模型（2026-11 时已含
+ *   grok-4.7），但暂仍不收录：订阅制网关是否纳入 Grok 预设属产品决策，
+ *   收录前需单独评估。
+ * - 只收聚合站与第三方中转站，默认模型统一为 grok-4.7（xAI 2026-11 起
+ *   的旗舰，context 最高 500k；Grok CLI 自身默认按 256k 处理，模板经
+ *   GROK_BUILD_DEFAULT_CONTEXT_WINDOW 显式钉 500k）；
  *   OpenRouter 系命名空间的路由站用 "x-ai/grok-4.7"。
  *
  * config 字段沿用 Codex 风格 TOML 作为载体：Grok 表单只从中提取
@@ -83,11 +86,12 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     auth: grokAuth(),
-    config: grokPresetConfig("PackyCode", "https://www.packyapi.ai/v1"),
+    config: grokPresetConfig("PackyCode", "https://www.packyapi.net/v1"),
     endpointCandidates: [
+      "https://www.packyapi.net/v1",
       "https://www.packyapi.ai/v1",
       "https://cf.api.fan/v1",
       "https://slb-v1.api.fan/v1",
@@ -100,11 +104,11 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     auth: grokAuth(),
-    config: grokPresetConfig("APINebula", "https://apinebula.ai/v1"),
-    endpointCandidates: ["https://apinebula.ai/v1"],
+    config: grokPresetConfig("APINebula", "https://apinebula.cc/v1"),
+    endpointCandidates: ["https://apinebula.cc/v1", "https://apinebula.ai/v1"],
     apiFormat: "openai_responses",
     category: "third_party",
     isPartner: true,
@@ -113,15 +117,14 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     auth: grokAuth(),
-    config: grokPresetConfig(
-      "AICodeMirror",
-      "https://api.aicodemirror.ai/api/codex/backend-api/codex",
-    ),
+    config: grokPresetConfig("AICodeMirror", "https://api.aicodemirror.net/v1"),
     endpointCandidates: [
-      "https://api.aicodemirror.ai/api/codex/backend-api/codex",
+      "https://api.aicodemirror.net/v1",
+      "https://api.claudecode.net.cn/v1",
+      "https://api.aicodemirror.ai/v1",
     ],
     isPartner: true,
     partnerPromotionKey: "aicodemirror",
@@ -139,6 +142,24 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "patewayai",
     icon: "pateway",
+  },
+  {
+    name: "Modelflare",
+    websiteUrl: "https://modelflare.dev",
+    apiKeyUrl:
+      "https://modelflare.dev/sign-up?utm_medium=referral&utm_source=ccswitch",
+    auth: grokAuth(),
+    // 官方 Grok Build 文档（docs.modelflare.dev/guides/clients/grok-build，
+    // 2026-10-15 核对）：Responses + /v1、grok-4.5
+    config: grokPresetConfig("Modelflare", "https://modelflare.dev/v1"),
+    endpointCandidates: [
+      "https://modelflare.dev/v1",
+      "https://origin.modelflare.dev/v1",
+    ],
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelflare",
+    icon: "modelflare",
   },
   {
     name: "hao.ai",
@@ -171,15 +192,60 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     auth: grokAuth(),
-    config: grokPresetConfig("RunAPI", "https://runapi.host/v1"),
-    endpointCandidates: ["https://runapi.host/v1", "https://runapi.co/v1"],
+    config: grokPresetConfig("RunAPI", "https://runapi.site/v1"),
+    endpointCandidates: [
+      "https://runapi.site/v1",
+      "https://runapi.host/v1",
+      "https://runapi.co/v1",
+    ],
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "runapi",
     icon: "runapi",
+  },
+  {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    auth: grokAuth(),
+    // Grok-1 分组的 grok-4.7 标了 Responses（layso.ai/api/pricing，2026-12-26）
+    config: grokPresetConfig("LAYSO AI", "https://api.layso.ai/v1", "grok-4.7"),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    auth: grokAuth(),
+    // grok-4.7 的模型页声明支持 Responses（modelgo.ai/models/grok-4.7，2026-12-16）
+    config: grokPresetConfig(
+      "ModelGo",
+      "https://api.modelgo.ai/v1",
+      "grok-4.7",
+    ),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
+    auth: grokAuth(),
+    // grok-4.7 在模型市场里（wahoai.com/market，2026-12-28），未用真 Key 验证
+    config: grokPresetConfig("WahoAI", "https://www.wahoai.com/v1", "grok-4.7"),
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
   },
   {
     name: "OpenModel",
@@ -203,20 +269,7 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
       "grok-4.7",
     ),
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
-  },
-  {
-    name: "DIT.ai",
-    websiteUrl: "https://dit.ai",
-    apiKeyUrl: "https://dit.ai?utm_source=ccswitch",
-    auth: grokAuth(),
-    config: grokPresetConfig("DIT.ai", "https://api.dit.ai/v1", "grok-4.7"),
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dit",
-    icon: "dit",
   },
   {
     name: "BuyToken",
@@ -235,27 +288,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     icon: "buytoken",
   },
   {
-    name: "V-API",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup?aff=URNP",
-    auth: grokAuth(),
-    // grok-4.7 支持 /v1/responses，只在 gf 分组（gpt.ge/models/grok-4.7，2026-10-23）
-    config: grokPresetConfig("V-API", "https://api.gpt.ge/v1", "grok-4.7"),
-    category: "aggregator",
-    // 备用线路取自 gpt.ge/api/status 的 api_list（2026-10-23）
-    endpointCandidates: [
-      "https://api.gpt.ge/v1",
-      "https://api.vveai.com/v1",
-      "https://run.v3.cm/v1",
-      "https://api1.v3.cm/v1",
-      "https://api2.v3.cm/v1",
-      "https://us.gpt.ge/v1",
-    ],
-    isPartner: true,
-    partnerPromotionKey: "vapi",
-    icon: "vapi",
-  },
-  {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
     websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
@@ -270,6 +302,36 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "shengsuanyun",
     icon: "shengsuanyun",
+  },
+  {
+    name: "SudoCode.chat",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.chat",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
+    auth: grokAuth(),
+    config: grokPresetConfig("SudoCode.chat", "https://api.sudocode.chat/v1"),
+    endpointCandidates: [
+      "https://api.sudocode.chat/v1",
+      "https://api.sudorelay.com/v1",
+    ],
+    apiFormat: "openai_responses",
+    category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "sudocode",
+    icon: "sudocode",
+  },
+  {
+    name: "SudoCode.us",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.us",
+    apiKeyUrl: "https://sudocode.us",
+    auth: grokAuth(),
+    config: grokPresetConfig("SudoCode.us", "https://sudocode.us/v1"),
+    endpointCandidates: ["https://sudocode.us/v1", "https://sudocode.run/v1"],
+    apiFormat: "openai_responses",
+    category: "third_party",
+    isPartner: true,
+    icon: "sudocode-us",
   },
   {
     name: "AIGoCode",
@@ -320,11 +382,11 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     auth: grokAuth(),
-    config: grokPresetConfig("88API", "https://api.88api.ai/v1"),
-    endpointCandidates: ["https://api.88api.ai/v1", "https://88api.ai/v1"],
+    config: grokPresetConfig("88API", "https://api.88api.net/v1"),
+    endpointCandidates: ["https://api.88api.net/v1", "https://88api.net/v1"],
     apiFormat: "openai_responses",
     category: "aggregator",
     isPartner: true,
@@ -336,12 +398,8 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     websiteUrl: "https://apikey.fan",
     apiKeyUrl: "https://apikey.fan/register?aff=CCSwitch",
     auth: grokAuth(),
-    config: grokPresetConfig("APIKEY.FUN", "https://api.apikey.fan/v1"),
-    endpointCandidates: [
-      "https://api.apikey.fan/v1",
-      "https://api.apikey.fun/v1",
-      "https://slb.apikey.fun/v1",
-    ],
+    config: grokPresetConfig("APIKEY.FUN", "https://ai.api.tm/v1"),
+    endpointCandidates: ["https://ai.api.tm/v1", "https://slb.api.tm/v1"],
     apiFormat: "openai_responses",
     category: "third_party",
     isPartner: true,
@@ -350,11 +408,13 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes",
-    apiKeyUrl: "https://9527.codes/register?aff=e5zI",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     auth: grokAuth(),
-    config: grokPresetConfig("9527CODE", "https://9527.codes/v1"),
+    config: grokPresetConfig("9527CODE", "https://9527code.fun/v1"),
     endpointCandidates: [
+      "https://9527code.fun/v1",
+      "https://9527code.fit/v1",
       "https://9527.codes/v1",
       "https://api.9527.codes/v1",
       "https://cdn.9527.codes/v1",
@@ -376,15 +436,12 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
   },
   {
     name: "TeamoRouter",
-    websiteUrl: "https://teamorouter.cn",
+    websiteUrl: "https://teamorouter.com",
     apiKeyUrl:
-      "https://teamorouter.cn/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
+      "https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
     auth: grokAuth(),
-    config: grokPresetConfig("TeamoRouter", "https://api.teamorouter.cn/v1"),
-    endpointCandidates: [
-      "https://api.teamorouter.cn/v1",
-      "https://api.teamorouter.com/v1",
-    ],
+    config: grokPresetConfig("TeamoRouter", "https://api.teamorouter.com/v1"),
+    endpointCandidates: ["https://api.teamorouter.com/v1"],
     category: "aggregator",
     isPartner: true,
     partnerPromotionKey: "teamorouter",
@@ -458,8 +515,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     config: grokPresetConfig("CCSub", "https://www.ccsub.net/v1"),
     endpointCandidates: ["https://www.ccsub.net/v1"],
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ccsub",
     icon: "ccsub",
   },
   {
@@ -514,8 +569,6 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     auth: grokAuth(),
     config: grokPresetConfig("RightCode", "https://www.rightapi.ai/codex/v1"),
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
   },
@@ -556,58 +609,7 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     config: grokPresetConfig("DMXAPI", "https://www.dmxapi.cn/v1"),
     endpointCandidates: ["https://www.dmxapi.cn/v1"],
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     icon: "dmxapi",
-  },
-  {
-    name: "SudoCode.chat",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
-    auth: grokAuth(),
-    config: grokPresetConfig("SudoCode.chat", "https://api.sudocode.chat/v1"),
-    endpointCandidates: [
-      "https://api.sudocode.chat/v1",
-      "https://api.sudorelay.com/v1",
-    ],
-    apiFormat: "openai_responses",
-    category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "sudocode",
-    icon: "sudocode",
-  },
-  {
-    name: "SudoCode.us",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.us",
-    apiKeyUrl: "https://sudocode.us",
-    auth: grokAuth(),
-    config: grokPresetConfig("SudoCode.us", "https://sudocode.us/v1"),
-    endpointCandidates: ["https://sudocode.us/v1", "https://sudocode.run/v1"],
-    apiFormat: "openai_responses",
-    category: "third_party",
-    isPartner: true,
-    icon: "sudocode-us",
-  },
-  {
-    name: "Modelflare",
-    websiteUrl: "https://modelflare.dev",
-    apiKeyUrl:
-      "https://modelflare.dev/sign-up?utm_medium=referral&utm_source=ccswitch",
-    auth: grokAuth(),
-    // 官方 Grok Build 文档（docs.modelflare.dev/guides/clients/grok-build，
-    // 2026-10-15 核对）：Responses + /v1、grok-4.5
-    config: grokPresetConfig("Modelflare", "https://modelflare.dev/v1"),
-    endpointCandidates: [
-      "https://modelflare.dev/v1",
-      "https://origin.modelflare.dev/v1",
-    ],
-    category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "modelflare",
-    icon: "modelflare",
   },
   {
     name: "AllTokens",
@@ -639,6 +641,28 @@ export const grokBuildProviderPresets: GrokBuildProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "alltokens_si",
     icon: "alltokens-si",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    auth: grokAuth(),
+    // default / Grok 分组都有 grok-4.7（deeprouter.top/api/pricing，2026-12-25）
+    config: grokPresetConfig(
+      "DeepRouter",
+      "https://deeprouter.top/v1",
+      "grok-4.7",
+    ),
+    endpointCandidates: [
+      "https://deeprouter.top/v1",
+      "https://www.deeprouter.top/v1",
+      "https://us.deeprouter.top/v1",
+      "https://www.henapi.top/v1",
+    ],
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {

@@ -2,7 +2,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import {
   extractCodexBaseUrl,
   setCodexBaseUrl as setCodexBaseUrlInConfig,
-} from "@/utils/providerConfigUtils";
+} from "@/utils/codexConfigUtils";
 import type { ProviderCategory } from "@/types";
 import type { AppId } from "@/lib/api";
 
@@ -21,9 +21,19 @@ interface UseBaseUrlStateProps {
   getSettingsConfig?: () => string;
 }
 
+/** 读 settingsConfig 里 env 下的地址；解析不了时为空 */
+function readEnvUrl(settingsConfig: string, key: string): string {
+  try {
+    const envUrl: unknown = JSON.parse(settingsConfig || "{}")?.env?.[key];
+    return typeof envUrl === "string" ? envUrl.trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 /**
  * 管理 Base URL 状态
- * 支持 Claude (JSON) 和 Codex (TOML) 两种格式
+ * 支持 Claude / Claude Desktop / Gemini (JSON) 和 Codex (TOML)
  */
 export function useBaseUrlState({
   appType,
@@ -34,9 +44,19 @@ export function useBaseUrlState({
   onCodexConfigChange,
   getSettingsConfig,
 }: UseBaseUrlStateProps) {
-  const [baseUrl, setBaseUrl] = useState("");
+  // 初始值和下面的同步 effect 读法一致，打开编辑页时不用等 effect 回填、多渲染一轮
+  const [geminiBaseUrl, setGeminiBaseUrl] = useState(() =>
+    appType === "gemini" && category !== "official"
+      ? readEnvUrl(settingsConfig, "GOOGLE_GEMINI_BASE_URL")
+      : "",
+  );
+  const [baseUrl, setBaseUrl] = useState(() =>
+    (appType === "claude" || appType === "claude-desktop") &&
+    category !== "official"
+      ? readEnvUrl(settingsConfig, "ANTHROPIC_BASE_URL")
+      : geminiBaseUrl,
+  );
   const [codexBaseUrl, setCodexBaseUrl] = useState("");
-  const [geminiBaseUrl, setGeminiBaseUrl] = useState("");
   const isUpdatingRef = useRef(false);
 
   // 事件处理里一律走这里取配置：有 getter 用 getter（当前值），否则退回快照。
@@ -76,7 +96,7 @@ export function useBaseUrlState({
     setCodexBaseUrl((prev) => (prev === extracted ? prev : extracted));
   }, [appType, category, codexConfig]);
 
-  // 从Claude配置同步到 state（Gemini）
+  // 从 Gemini 配置同步到 state
   useEffect(() => {
     if (appType !== "gemini") return;
     // 只有 official 类别不显示 Base URL 输入框，其他类别都需要回填

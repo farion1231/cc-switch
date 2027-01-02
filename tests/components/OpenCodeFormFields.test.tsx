@@ -383,6 +383,30 @@ describe("OpenCodeFormFields", () => {
     );
   });
 
+  it.each([
+    ["@ai-sdk/anthropic", "anthropic-messages"],
+    ["anthropic-messages", "anthropic-messages"],
+    ["@ai-sdk/google", "google-generative-ai"],
+    ["@ai-sdk/openai-compatible", undefined],
+  ])(
+    "fetches models with the auth header %s's client would send",
+    async (npm, apiFormat) => {
+      vi.mocked(fetchModelsForConfig).mockResolvedValue([]);
+      renderOpenCodeForm({ npm });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "providerForm.fetchModels" }),
+      );
+
+      await waitFor(() =>
+        expect(fetchModelsForConfig).toHaveBeenCalledTimes(1),
+      );
+      expect(vi.mocked(fetchModelsForConfig).mock.calls[0][5]?.apiFormat).toBe(
+        apiFormat,
+      );
+    },
+  );
+
   it("passes a User-Agent provider header as the model fetch user agent", async () => {
     vi.mocked(fetchModelsForConfig).mockResolvedValue([]);
     renderOpenCodeForm({
@@ -651,11 +675,12 @@ describe("OpenCodeFormFields", () => {
         "No extra SDK options configured",
       ),
     ).toBeVisible();
+    // 这个名字的按钮只有标题旁的「?」，没有折叠开关。
     expect(
-      within(section as HTMLElement).queryByRole("button", {
+      within(section as HTMLElement).getByRole("button", {
         name: /Extra SDK Options/,
       }),
-    ).not.toBeInTheDocument();
+    ).toHaveAccessibleDescription(/timeout or setCacheKey/);
 
     fireEvent.click(
       within(section as HTMLElement).getByRole("button", { name: "Add" }),
@@ -692,8 +717,12 @@ describe("OpenCodeFormFields", () => {
 
     expandFirstModel();
 
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(1048576);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(131072);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("1048576");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("131072");
   });
 
   it("keeps model name composition local until the IME commits", () => {
@@ -812,9 +841,12 @@ describe("OpenCodeFormFields", () => {
     renderOpenCodeForm({ onModelsChange });
 
     expandFirstModel();
-    fireEvent.change(screen.getByLabelText("pi.form.contextWindow"), {
-      target: { value: "2000000" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "2000000" },
+      },
+    );
 
     expect(onModelsChange).toHaveBeenCalledWith({
       "kimi-k2": {
@@ -829,9 +861,12 @@ describe("OpenCodeFormFields", () => {
     const { rerender, props } = renderOpenCodeForm({ onModelsChange });
 
     expandFirstModel();
-    fireEvent.change(screen.getByLabelText("pi.form.contextWindow"), {
-      target: { value: "" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      {
+        target: { value: "" },
+      },
+    );
 
     const withoutContext = {
       "kimi-k2": {
@@ -846,9 +881,12 @@ describe("OpenCodeFormFields", () => {
         <OpenCodeFormFields {...props} models={withoutContext} />
       </FormShell>,
     );
-    fireEvent.change(screen.getByLabelText("pi.form.maxTokens"), {
-      target: { value: "" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+      {
+        target: { value: "" },
+      },
+    );
 
     expect(onModelsChange).toHaveBeenLastCalledWith({
       "kimi-k2": {
@@ -938,5 +976,76 @@ describe("OpenCodeFormFields", () => {
     expect(onModelsChange).toHaveBeenLastCalledWith({
       "mimo-v2.6-pro": { ...model, reasoning: false, reasoningEfforts: false },
     });
+  });
+
+  it("exposes DeepSeek Harness reasoningEfforts with unknown keys in extra fields instead of hiding them", () => {
+    const onModelsChange = vi.fn();
+    const malformed = {
+      name: "Doubao",
+      reasoningEfforts: { false: null, low: "low", max: "max" },
+    };
+    renderOpenCodeForm({
+      modelDialect: "dsh",
+      onModelsChange,
+      models: { doubao: malformed },
+    });
+
+    expandFirstModel();
+    expect(
+      screen.queryByRole("button", { name: "pi.form.thinkingLevelsLabel" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("reasoningEfforts")).toBeInTheDocument();
+
+    // 重新打开思考开关时用默认合法档位覆盖异常对象
+    fireEvent.click(screen.getByLabelText("pi.form.reasoning"));
+    expect(onModelsChange).toHaveBeenLastCalledWith({
+      doubao: {
+        ...malformed,
+        reasoning: true,
+        reasoningEfforts: {
+          off: null,
+          low: "low",
+          medium: "medium",
+          high: "high",
+        },
+      },
+    });
+  });
+
+  // 自定义 DSH 模型也要能填兼容性（百炼兼容模式不认 developer 角色，#9330）
+  it("offers DeepSeek Harness compatibility for models that have none yet", () => {
+    const onModelsChange = vi.fn();
+    const model = { name: "DeepSeek V4.1 Flash", reasoning: true };
+    renderOpenCodeForm({
+      modelDialect: "dsh",
+      onModelsChange,
+      models: { "deepseek-v4.1-flash": model },
+    });
+
+    expandFirstModel();
+    expect(
+      screen.getByText("pi.form.noCompatibilityOptions"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "pi.form.addCompatibilityOption" }),
+    );
+    fireEvent.change(screen.getByPlaceholderText("supportsDeveloperRole"), {
+      target: { value: "supportsDeveloperRole" },
+    });
+    const value = screen.getByPlaceholderText("false");
+    fireEvent.change(value, { target: { value: "false" } });
+    fireEvent.keyDown(value, { key: "Enter" });
+    expect(onModelsChange).toHaveBeenLastCalledWith({
+      "deepseek-v4.1-flash": {
+        ...model,
+        compat: { supportsDeveloperRole: false },
+      },
+    });
+  });
+
+  it("keeps compatibility out of OpenCode models", () => {
+    renderOpenCodeForm();
+    expandFirstModel();
+    expect(screen.queryByText("pi.form.compatibility")).not.toBeInTheDocument();
   });
 });

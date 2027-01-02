@@ -14,6 +14,7 @@
 //! redirects; responses are `{code: 0, data: {biz_code, biz_data}}`.
 
 use crate::error::AppError;
+use crate::sync_utils::MutexExt;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -70,6 +71,12 @@ pub struct DshAccountStatus {
     pub top_up_url: Option<String>,
     /// Profile or balance query failure; the login itself is kept.
     pub error: Option<String>,
+    /// Profile and balance were asked for (`status(true)`); false means only the
+    /// local login record was read.
+    pub queried: bool,
+    /// SHA-256 of the stored token. `issuer` is only the platform origin, so this
+    /// is what tells two logins apart when carrying a ↻ balance across a local refresh.
+    pub grant_fingerprint: Option<String>,
 }
 
 enum PlatformError {
@@ -186,8 +193,16 @@ fn validated_origin(issuer: &str) -> Result<&'static str, String> {
     }
 }
 
-/// The shared login plus, when signed in, the account profile and balance.
-pub async fn status() -> Result<DshAccountStatus, String> {
+fn grant_fingerprint(token: &str) -> String {
+    Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// The shared login plus, when signed in and `remote` is true, the account profile
+/// and balance. With `remote` false nothing is sent to Platform (manual-only quota).
+pub async fn status(remote: bool) -> Result<DshAccountStatus, String> {
     let Some((token, issuer)) = crate::dsh_config::account_grant().map_err(|e| e.to_string())?
     else {
         return Ok(DshAccountStatus::default());
@@ -198,8 +213,13 @@ pub async fn status() -> Result<DshAccountStatus, String> {
         usage_url: Some(format!("{origin}/usage")),
         top_up_url: Some(format!("{origin}/top_up")),
         issuer: Some(issuer),
+        queried: remote,
+        grant_fingerprint: Some(grant_fingerprint(&token)),
         ..Default::default()
     };
+    if !remote {
+        return Ok(status);
+    }
     let client = crate::proxy::http_client::no_redirect()?;
     let (profile, balance) = tokio::join!(
         platform_request(
@@ -459,7 +479,7 @@ pub async fn start_login() -> Result<DshLoginStart, String> {
         let _ = sender.send(outcome);
     });
 
-    let previous = PENDING.lock().unwrap().replace(PendingLogin {
+    let previous = PENDING.lock_recover().replace(PendingLogin {
         flow_id: pkce.state.clone(),
         result: receiver,
         task: task.abort_handle(),
@@ -632,7 +652,7 @@ const PAGE_FAILED: &str = "<!doctype html><meta charset=utf-8><title>CC Switch</
 
 /// `Ok(false)` while waiting for the browser; `Ok(true)` once the login is stored.
 pub fn poll_login(flow_id: &str) -> Result<bool, String> {
-    let mut pending = PENDING.lock().unwrap();
+    let mut pending = PENDING.lock_recover();
     let Some(login) = pending.as_mut().filter(|login| login.flow_id == flow_id) else {
         return Err(login_error(
             "dsh.account.error_flow_ended",
@@ -660,7 +680,7 @@ pub fn poll_login(flow_id: &str) -> Result<bool, String> {
 /// Stop waiting and withdraw the attempt at Platform (best effort, like DSH's `auth_cancel`).
 pub fn cancel_login(flow_id: &str) {
     let login = {
-        let mut pending = PENDING.lock().unwrap();
+        let mut pending = PENDING.lock_recover();
         if pending
             .as_ref()
             .is_none_or(|login| login.flow_id != flow_id)
@@ -716,7 +736,7 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let issuer = format!("http://{}", listener.local_addr().unwrap());
         crate::dsh_config::store_account_grant("test-token", &issuer).unwrap();
-        assert!(status().await.unwrap_err().contains("issuer"));
+        assert!(status(true).await.unwrap_err().contains("issuer"));
         sign_out().await.unwrap();
         assert!(crate::dsh_config::account_grant().unwrap().is_none());
         assert!(
@@ -728,6 +748,39 @@ mod tests {
             Some(value) => std::env::set_var("DSH_HOME", value),
             None => std::env::remove_var("DSH_HOME"),
         }
+    }
+
+    /// Manual-only quota: reading the login must not reach Platform. A fake token sent
+    /// there would come back expired (401) or as a request error.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn local_status_reads_the_login_without_contacting_platform() {
+        let home = tempfile::tempdir().unwrap();
+        let previous = std::env::var_os("DSH_HOME");
+        std::env::set_var("DSH_HOME", home.path());
+        crate::dsh_config::store_account_grant("test-token", PLATFORM_ORIGIN).unwrap();
+
+        let status = status(false).await.unwrap();
+
+        match previous {
+            Some(value) => std::env::set_var("DSH_HOME", value),
+            None => std::env::remove_var("DSH_HOME"),
+        }
+        assert!(status.signed_in);
+        assert!(!status.queried);
+        assert!(!status.expired, "Platform was contacted");
+        assert_eq!(status.error, None, "Platform was contacted");
+        assert_eq!(status.profile, None);
+        assert_eq!(
+            status.grant_fingerprint.as_deref(),
+            Some(grant_fingerprint("test-token").as_str())
+        );
+    }
+
+    #[test]
+    fn grant_fingerprint_changes_with_the_token() {
+        assert_eq!(grant_fingerprint("a").len(), 64);
+        assert_ne!(grant_fingerprint("a"), grant_fingerprint("b"));
     }
 
     #[test]
@@ -801,6 +854,24 @@ mod tests {
             assert!(response.starts_with("HTTP/1.1"), "{response}");
         }
         assert_eq!(waiter.await.unwrap(), "ok");
+    }
+
+    #[test]
+    fn sign_in_polling_and_cancel_still_answer_after_a_panic_while_the_pending_login_was_held() {
+        if !crate::sync_utils::in_isolated_process(
+            "services::dsh_account::tests::sign_in_polling_and_cancel_still_answer_after_a_panic_while_the_pending_login_was_held",
+        ) {
+            return;
+        }
+        assert!(std::panic::catch_unwind(|| {
+            let _pending = PENDING.lock().unwrap();
+            panic!("interrupted while holding the pending sign-in");
+        })
+        .is_err());
+        assert!(poll_login("no-such-flow")
+            .unwrap_err()
+            .contains("This DeepSeek sign-in has ended"));
+        cancel_login("no-such-flow");
     }
 
     #[test]

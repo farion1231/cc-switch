@@ -48,6 +48,7 @@ import { sessionMenuItemClass } from "../SessionItem";
 import {
   buildCdResumeCommand,
   canDeleteSession,
+  nativeDeleteHintKey,
   formatClock,
   formatShortDateTime,
   isSessionAppId,
@@ -112,6 +113,8 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
   const isCodex = session.providerId === "codex";
   const command = session.resumeCommand;
   const deletable = canDeleteSession(session);
+  // 只能在原软件里删的会话：说明去哪里删（与列表项的提示同一来源）
+  const deleteHintKey = nativeDeleteHintKey(session);
 
   const launchLabel = launchTerminal
     ? t("sessionManager.resumeIn", {
@@ -224,7 +227,7 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
               <p className="-mx-1 -mb-1 mt-1 border-t border-border px-3.5 pb-2.5 pt-2 text-caption text-fg-2">
                 {t("sessionManager.codexResumeNote", {
                   defaultValue:
-                    "切换过供应商后，旧会话可能无法继续：Codex 按供应商分开保存历史。",
+                    "Codex 会话按它记下的供应商续聊；那个供应商的配置被删掉后就续不上了。",
                 })}
               </p>
             )}
@@ -350,21 +353,11 @@ export const SessionReaderHeader = memo(function SessionReaderHeader({
         >
           {t("sessionManager.deleteEllipsis", { defaultValue: "删除…" })}
         </DropdownMenuItem>
-        {!deletable &&
-          ["mcode", "kimi", "dsh"].includes(session.providerId) && (
-            <p className="px-2.5 pb-1.5 text-caption text-fg-2">
-              {t(
-                session.providerId === "dsh"
-                  ? "dsh.deleteSessionHint"
-                  : session.providerId === "kimi"
-                    ? "kimi.deleteSessionHint"
-                    : "sessionManager.mcodeDeleteHint",
-                {
-                  defaultValue: "请在 MiniMax Code 中删除",
-                },
-              )}
-            </p>
-          )}
+        {!deletable && deleteHintKey && (
+          <p className="px-2.5 pb-1.5 text-caption text-fg-2">
+            {t(deleteHintKey)}
+          </p>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -501,15 +494,11 @@ export interface SessionReaderToolbarProps {
   onCloseFind: () => void;
   onFindQueryChange: (query: string) => void;
   onStepFind: (delta: number) => void;
+  /** 当前视图有没有可导出的内容 */
+  canExportMarkdown: boolean;
   /** 导出为 Markdown 文件（和查找、显示选项放在同一行） */
   onExportMarkdown: () => void;
 }
-
-const Sep = () => (
-  <span aria-hidden="true" className="text-fg-3">
-    ·
-  </span>
-);
 
 /**
  * 这个会话的总 Token 和 API 价花费，口径同用量统计（会话日志导入的用量）。
@@ -529,27 +518,23 @@ function SessionUsageSummary({ session }: { session: SessionMeta }) {
   const cost = parseFiniteNumber(data.totalCost);
   const tokens = (value: number) => formatTokensCompact(value, locale);
   return (
-    <>
-      <Sep />
-      <span
-        className="shrink-0 whitespace-nowrap"
-        title={rt("usage.detail", {
-          requests: fmtInt(data.totalRequests, locale),
-          input: tokens(data.totalInputTokens),
-          output: tokens(data.totalOutputTokens),
-          cacheWrite: tokens(data.totalCacheCreationTokens),
-          cacheRead: tokens(data.totalCacheReadTokens),
-        })}
-      >
+    <span
+      className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1"
+      title={rt("usage.detail", {
+        requests: fmtInt(data.totalRequests, locale),
+        input: tokens(data.totalInputTokens),
+        output: tokens(data.totalOutputTokens),
+        cacheWrite: tokens(data.totalCacheCreationTokens),
+        cacheRead: tokens(data.totalCacheReadTokens),
+      })}
+    >
+      <span className="whitespace-nowrap">
         {rt("usage.tokens", { tokens: tokens(data.realTotalTokens) })}
-        {cost !== null && (
-          <>
-            {" · "}
-            {money(cost, 2)}
-          </>
-        )}
       </span>
-    </>
+      {cost !== null && (
+        <span className="whitespace-nowrap">{money(cost, 2)}</span>
+      )}
+    </span>
   );
 }
 
@@ -576,6 +561,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   onCloseFind,
   onFindQueryChange,
   onStepFind,
+  canExportMarkdown,
   onExportMarkdown,
 }: SessionReaderToolbarProps) {
   const { t } = useTranslation();
@@ -587,75 +573,18 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
   const toolCount = turnIndex.reduce((sum, item) => sum + item.stepCount, 0);
 
   return (
-    <div className="flex shrink-0 flex-col border-b border-border py-1.5 pe-4 ps-6">
-      <div className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1">
-        {/* 各段整体换行，不再整行截断：路径标签留最小宽度，避免被挤到只剩图标、压住日期 */}
-        <div className="flex min-w-0 flex-1 basis-72 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption tabular-nums text-fg-2">
+    <div className="flex shrink-0 flex-col gap-1.5 border-b border-border py-2 pe-4 ps-6">
+      <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1 basis-72">
           {session.projectDir ? (
-            <PathChip
-              path={session.projectDir}
-              className="min-w-[120px] max-w-[45%] shrink"
-            />
+            <PathChip path={session.projectDir} className="max-w-full" />
           ) : (
-            <span>
+            <span className="text-caption text-fg-2">
               {t("sessionManager.unknownDirectory", {
                 defaultValue: "未知目录",
               })}
             </span>
           )}
-          {range && (
-            <>
-              <Sep />
-              <span className="shrink-0 whitespace-nowrap">
-                {range}
-                {duration && <span className="text-fg-3"> ({duration})</span>}
-              </span>
-            </>
-          )}
-          {!failed && progress && (
-            <>
-              <Sep />
-              <span role="status" className="shrink-0">
-                {progress.total !== null
-                  ? rt("loadingProgress", {
-                      loaded: progress.loaded,
-                      total: progress.total,
-                    })
-                  : t("sessionManager.loadingMessages", {
-                      defaultValue: "加载会话内容中...",
-                    })}
-              </span>
-            </>
-          )}
-          {!failed && !progress && messageCount > 0 && (
-            <>
-              <Sep />
-              <span
-                className="shrink-0 whitespace-nowrap"
-                title={rt("turnsCount", {
-                  turns: turnIndex.length,
-                  messages: messageCount,
-                })}
-              >
-                {rt("questionsCount", { count: turnIndex.length })}
-                {toolCount > 0 && (
-                  <>
-                    {" · "}
-                    {rt("toolsCount", { count: toolCount })}
-                  </>
-                )}
-              </span>
-            </>
-          )}
-          {model && (
-            <>
-              <Sep />
-              <span className="min-w-0 truncate font-mono text-fg-3">
-                {model}
-              </span>
-            </>
-          )}
-          <SessionUsageSummary session={session} />
         </div>
 
         {!failed && (
@@ -730,7 +659,7 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
               <button
                 type="button"
                 aria-label={rt("exportMarkdown")}
-                disabled={turnIndex.length === 0}
+                disabled={!canExportMarkdown}
                 onClick={onExportMarkdown}
                 className={cn(readerIconButton, "h-8 w-8")}
               >
@@ -795,6 +724,8 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
                 })}
                 autoComplete="off"
                 spellCheck={false}
+                autoCorrect="off"
+                autoCapitalize="off"
                 className={cn(fieldClass, "h-7 pe-2 ps-7 text-caption")}
               />
             </div>
@@ -838,6 +769,51 @@ export const SessionReaderToolbar = memo(function SessionReaderToolbar({
             </button>
           </div>
         )}
+      </div>
+
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-caption tabular-nums text-fg-2">
+        {range && (
+          <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">
+            <span className="[overflow-wrap:anywhere]">{range}</span>
+            {duration && (
+              <span className="whitespace-nowrap">({duration})</span>
+            )}
+          </span>
+        )}
+        {!failed && progress && (
+          <span role="status">
+            {progress.total !== null
+              ? rt("loadingProgress", {
+                  loaded: progress.loaded,
+                  total: progress.total,
+                })
+              : t("sessionManager.loadingMessages", {
+                  defaultValue: "加载会话内容中...",
+                })}
+          </span>
+        )}
+        {!failed && !progress && messageCount > 0 && (
+          <span
+            className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1"
+            title={rt("turnsCount", {
+              turns: turnIndex.length,
+              messages: messageCount,
+            })}
+          >
+            <span className="whitespace-nowrap">
+              {rt("questionsCount", { count: turnIndex.length })}
+            </span>
+            {toolCount > 0 && (
+              <span className="whitespace-nowrap">
+                {rt("toolsCount", { count: toolCount })}
+              </span>
+            )}
+          </span>
+        )}
+        {model && (
+          <span className="min-w-0 [overflow-wrap:anywhere]">{model}</span>
+        )}
+        <SessionUsageSummary session={session} />
       </div>
 
       {noResumeReason && (

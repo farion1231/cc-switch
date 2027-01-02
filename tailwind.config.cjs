@@ -178,16 +178,45 @@ module.exports = {
         panel: "10px",
         dialog: "14px",
       },
+      // 字号、控件高度随界面密度变（src/index.css 的 --fs-* / --h-*，<html data-density>）
       fontSize: {
         // v7 字体角色（AUTHORING.md「颜色与字体」）
-        badge: ["11px", { lineHeight: "16px", fontWeight: "500" }],
-        caption: ["12px", { lineHeight: "18px" }],
-        body: ["13px", { lineHeight: "20px" }],
-        strong: ["14px", { lineHeight: "20px", fontWeight: "500" }],
-        section: ["15px", { lineHeight: "22px", fontWeight: "600" }],
-        title: ["16px", { lineHeight: "24px", fontWeight: "600" }],
-        page: ["18px", { lineHeight: "26px", fontWeight: "600" }],
+        badge: [
+          "var(--fs-badge)",
+          { lineHeight: "var(--lh-badge)", fontWeight: "500" },
+        ],
+        caption: ["var(--fs-caption)", { lineHeight: "var(--lh-caption)" }],
+        body: ["var(--fs-body)", { lineHeight: "var(--lh-body)" }],
+        strong: [
+          "var(--fs-strong)",
+          { lineHeight: "var(--lh-strong)", fontWeight: "500" },
+        ],
+        section: [
+          "var(--fs-section)",
+          { lineHeight: "var(--lh-section)", fontWeight: "600" },
+        ],
+        title: [
+          "var(--fs-title)",
+          { lineHeight: "var(--lh-title)", fontWeight: "600" },
+        ],
+        page: [
+          "var(--fs-page)",
+          { lineHeight: "var(--lh-page)", fontWeight: "600" },
+        ],
         metric: ["24px", { lineHeight: "32px", fontWeight: "600" }],
+        // 还没迁到字体角色的 text-xs 跟着辅助字放大，免得舒适密度下它比正文小两档
+        xs: ["var(--fs-xs)", { lineHeight: "var(--lh-xs)" }],
+      },
+      spacing: {
+        // 按钮：control = regular，control-sm = compact
+        control: "var(--h-control)",
+        "control-sm": "var(--h-control-sm)",
+        "nav-row": "var(--h-nav-row)",
+        "card-y": "var(--card-py)",
+        "rail-item": "var(--w-sidebar-rail-item)",
+      },
+      minHeight: {
+        card: "var(--h-card)",
       },
       fontFamily: {
         // 使用与之前版本保持一致的系统字体栈
@@ -218,13 +247,6 @@ module.exports = {
         ],
       },
       animation: {
-        "fade-in": "fadeIn 0.5s ease-out",
-        "slide-up": "slideUp 0.5s ease-out",
-        "slide-down": "slideDown 0.3s ease-out",
-        "slide-in-right": "slideInRight 0.3s ease-out",
-        "pulse-slow": "pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite",
-        "accordion-down": "accordion-down 0.2s ease-out",
-        "accordion-up": "accordion-up 0.2s ease-out",
         "row-flash": "rowFlash 4s ease-in-out forwards",
         "row-fade": "rowFade 3s ease-out forwards",
       },
@@ -240,60 +262,6 @@ module.exports = {
         rowFade: {
           "0%, 60%": { opacity: "1" },
           "100%": { opacity: "0" },
-        },
-        fadeIn: {
-          "0%": {
-            opacity: "0",
-          },
-          "100%": {
-            opacity: "1",
-          },
-        },
-        slideUp: {
-          "0%": {
-            transform: "translateY(20px)",
-            opacity: "0",
-          },
-          "100%": {
-            transform: "translateY(0)",
-            opacity: "1",
-          },
-        },
-        slideDown: {
-          "0%": {
-            transform: "translateY(-100%)",
-            opacity: "0",
-          },
-          "100%": {
-            transform: "translateY(0)",
-            opacity: "1",
-          },
-        },
-        slideInRight: {
-          "0%": {
-            transform: "translateX(100%)",
-            opacity: "0",
-          },
-          "100%": {
-            transform: "translateX(0)",
-            opacity: "1",
-          },
-        },
-        "accordion-down": {
-          from: {
-            height: "0",
-          },
-          to: {
-            height: "var(--radix-accordion-content-height)",
-          },
-        },
-        "accordion-up": {
-          from: {
-            height: "var(--radix-accordion-content-height)",
-          },
-          to: {
-            height: "0",
-          },
         },
       },
     },

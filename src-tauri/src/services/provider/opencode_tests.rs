@@ -5,16 +5,16 @@ use crate::opencode_config;
 use crate::provider::Provider;
 use crate::settings::{get_settings, update_settings, AppSettings};
 use crate::store::AppState;
+use crate::test_support::EnvVars;
 use serde_json::json;
 use serial_test::serial;
-use std::ffi::OsString;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 struct Fixture {
     previous_settings: AppSettings,
-    previous_env: Vec<(&'static str, Option<OsString>)>,
+    _env: EnvVars,
     config_path: PathBuf,
     state: AppState,
     _dir: tempfile::TempDir,
@@ -23,12 +23,9 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let previous_env = ["CC_SWITCH_TEST_HOME", "OPENCODE_DB"]
-            .into_iter()
-            .map(|key| (key, std::env::var_os(key)))
-            .collect();
-        std::env::set_var("CC_SWITCH_TEST_HOME", dir.path());
-        std::env::set_var("OPENCODE_DB", dir.path().join("opencode.db"));
+        let env = EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("OPENCODE_DB", dir.path().join("opencode.db"));
         let previous_settings = get_settings();
         let config_dir = dir.path().join("opencode");
         fs::create_dir_all(&config_dir).unwrap();
@@ -39,7 +36,7 @@ impl Fixture {
         .unwrap();
         Self {
             previous_settings,
-            previous_env,
+            _env: env,
             config_path: config_dir.join("opencode.json"),
             state: AppState::new(Arc::new(Database::memory().unwrap())),
             _dir: dir,
@@ -49,7 +46,7 @@ impl Fixture {
     fn imported(&self) -> Provider {
         self.state
             .db
-            .get_provider_by_id("opencode-go", "opencode")
+            .get_provider_by_id("opencode-go", &AppType::OpenCode)
             .unwrap()
             .unwrap()
     }
@@ -59,12 +56,6 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         // Restore the cached settings while writes still target the temporary home.
         update_settings(self.previous_settings.clone()).unwrap();
-        for (key, value) in &self.previous_env {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
-            }
-        }
     }
 }
 
@@ -137,6 +128,201 @@ fn opencode_builtin_partial_model_override_can_omit_display_name() {
 
 #[test]
 #[serial]
+fn opencode_failed_update_keeps_previous_provider() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    import_opencode_providers_from_live(&fixture.state).unwrap();
+    let before = fixture.imported();
+    let live_before = fs::read(&fixture.config_path).unwrap();
+
+    let mut edited = before.clone();
+    edited.name = "Failed edit".into();
+    edited.settings_config = json!({"models": []});
+    let error =
+        ProviderService::update(&fixture.state, AppType::OpenCode, None, edited).unwrap_err();
+
+    assert!(error.to_string().contains("invalid config structure"));
+    assert_eq!(fs::read(&fixture.config_path).unwrap(), live_before);
+    let restored = fixture.imported();
+    assert_eq!(restored.name, before.name);
+    assert_eq!(restored.settings_config, before.settings_config);
+}
+
+/// 并发交错回归：A 读到旧快照、存进无效配置后，B 的有效更新先完成落库并写进 live；
+/// A 的 live 写入此刻才失败。回滚必须放弃——当前行已不是 A 刚写入的行，恢复旧快照会
+/// 覆盖 B 已成功的编辑（OpenCode 没有切换锁，后端允许这种交错）。
+#[test]
+#[serial]
+fn opencode_failed_update_skips_rollback_when_row_changed_concurrently() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    import_opencode_providers_from_live(&fixture.state).unwrap();
+    let snapshot = fixture.imported();
+
+    // A：读到旧快照后，先把无效配置写进行（live 写入将在校验阶段失败）。
+    let mut invalid = snapshot.clone();
+    invalid.name = "A edit".into();
+    invalid.settings_config = json!({"models": []});
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &invalid)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    // B：并发更新先完成，有效配置已落库并写进 live。
+    let mut valid_b = snapshot.clone();
+    valid_b.name = "B edit".into();
+    valid_b.settings_config = json!({
+        "npm": "@ai-sdk/openai-compatible",
+        "models": {"glm-5": {"name": "GLM 5"}},
+    });
+    let b_settings = valid_b.settings_config.clone();
+    ProviderService::update(&fixture.state, AppType::OpenCode, None, valid_b).unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        Some(&snapshot),
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(!rolled_back);
+    let current = fixture.imported();
+    assert_eq!(current.name, "B edit");
+    assert_eq!(current.settings_config, b_settings);
+}
+
+/// 没有并发写入时，失败回滚仍恢复旧快照（原有语义不回退）。
+#[test]
+#[serial]
+fn opencode_failed_update_still_restores_row_without_concurrent_write() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    import_opencode_providers_from_live(&fixture.state).unwrap();
+    let snapshot = fixture.imported();
+
+    let mut invalid = snapshot.clone();
+    invalid.name = "A edit".into();
+    invalid.settings_config = json!({"models": []});
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &invalid)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        Some(&snapshot),
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(rolled_back);
+    let restored = fixture.imported();
+    assert_eq!(restored.name, snapshot.name);
+    assert_eq!(restored.settings_config, snapshot.settings_config);
+}
+
+/// 并发交错回归：本次是新建托管行（existing 为 None），回滚是删行；删前该行已被并发
+/// 写入改成别人的内容时，不能误删。
+#[test]
+#[serial]
+fn opencode_failed_create_skips_delete_when_row_changed_concurrently() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+
+    // A：新建行（live 写入即将失败），行此前不存在。
+    let created = Provider::with_id(
+        "opencode-go".into(),
+        "opencode-go".into(),
+        json!({"models": []}),
+        None,
+    );
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &created)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    // B：并发把这行改成了自己的内容。
+    let mut concurrent = created.clone();
+    concurrent.name = "B wins".into();
+    concurrent.settings_config =
+        json!({"npm": "@ai-sdk/openai-compatible", "models": {"glm-5": {}}});
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &concurrent)
+        .unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        None,
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(!rolled_back);
+    let current = fixture.imported();
+    assert_eq!(current.name, "B wins");
+}
+
+/// 没有并发写入时，新建托管行失败仍删掉自己刚建的行（原有语义不回退）。
+#[test]
+#[serial]
+fn opencode_failed_create_still_deletes_own_row() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
+    let created = Provider::with_id(
+        "opencode-go".into(),
+        "opencode-go".into(),
+        json!({"models": []}),
+        None,
+    );
+    fixture
+        .state
+        .db
+        .save_provider(&AppType::OpenCode, &created)
+        .unwrap();
+    let written = fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap();
+
+    let rolled_back = ProviderService::rollback_failed_update_row(
+        &fixture.state,
+        written.as_ref(),
+        None,
+        "opencode-go",
+    )
+    .unwrap();
+    assert!(rolled_back);
+    assert!(fixture
+        .state
+        .db
+        .get_provider_by_id("opencode-go", &AppType::OpenCode)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+#[serial]
 fn opencode_builtin_incomplete_copies_cannot_be_added_to_live() {
     let fixture = Fixture::new();
     fs::write(&fixture.config_path, KEY_ONLY_CONFIG).unwrap();
@@ -161,7 +347,7 @@ fn opencode_builtin_incomplete_copies_cannot_be_added_to_live() {
         let saved = fixture
             .state
             .db
-            .get_provider_by_id(&id, "opencode")
+            .get_provider_by_id(&id, &AppType::OpenCode)
             .unwrap()
             .unwrap();
         assert_eq!(saved.meta.unwrap().live_config_managed, Some(false));
@@ -198,7 +384,7 @@ fn additive_add_rolls_back_row_when_live_config_cannot_be_parsed() {
     assert!(fixture
         .state
         .db
-        .get_provider_by_id("custom-new", "opencode")
+        .get_provider_by_id("custom-new", &AppType::OpenCode)
         .unwrap()
         .is_none());
     assert_eq!(fs::read_to_string(&fixture.config_path).unwrap(), broken);
@@ -244,7 +430,7 @@ fn opencode_builtin_credential_only_import_does_not_create_config() {
     assert!(fixture
         .state
         .db
-        .get_all_providers("opencode")
+        .get_all_providers(&AppType::OpenCode)
         .unwrap()
         .is_empty());
     assert_eq!(fs::read(&db_path).unwrap(), original_db);
@@ -327,7 +513,7 @@ fn opencode_jsonc_provider_and_mcp_workflows_preserve_comments() {
             json!({"type":"http","url":"https://example.com/mcp"}),
         ),
     ] {
-        crate::mcp::sync_single_server_to_opencode(&config, id, &spec).unwrap();
+        crate::mcp::sync_single_server_to_opencode(id, &spec).unwrap();
     }
     let servers = opencode_config::get_mcp_servers().unwrap();
     assert_eq!(servers["existing"]["command"], json!(["npx", "updated"]));

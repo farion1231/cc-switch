@@ -1,13 +1,10 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useSettings } from "@/hooks/useSettings";
-import {
-  useCcSwitchSkillsDir,
-  useInstalledSkills,
-  useResyncSkillsToApps,
-} from "@/hooks/useSkills";
+import { useCcSwitchSkillsDir, useInstalledSkills } from "@/hooks/useSkills";
 import { DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -15,19 +12,17 @@ import {
   V7ConfirmDialog,
   V7Dialog,
 } from "@/components/mcp/formBits";
-import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { shortenHomePath } from "@/components/sessions/utils";
-import { skillsApi, type SkillAppSyncOutcome } from "@/lib/api/skills";
-import type { AppId } from "@/lib/api/types";
-import type { SkillStorageLocation, SkillSyncMethod } from "@/types";
+import { skillsApi } from "@/lib/api/skills";
+import type { Settings, SkillStorageLocation, SkillSyncMethod } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { isWindows } from "@/lib/platform";
+import { useSkillsResync } from "./useSkillsResync";
 
 interface SkillsStorageSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
-
-const appName = (app: string) => APP_DISPLAY_NAME[app as AppId] ?? app;
 
 const DEFAULT_CC_SWITCH_DIR = "~/.cc-switch/skills";
 const UNIFIED_DIR = "~/.agents/skills";
@@ -37,12 +32,15 @@ const SYNC_METHODS: {
   id: SkillSyncMethod;
   labelKey: string;
   descKey?: string;
+  /** 说明只跟 Windows 有关，别的系统不显示 */
+  windowsOnly?: boolean;
 }[] = [
   { id: "auto", labelKey: "skills.storageSheet.syncAuto" },
   {
     id: "symlink",
     labelKey: "skills.storageSheet.syncSymlink",
     descKey: "skills.storageSheet.syncSymlinkDesc",
+    windowsOnly: true,
   },
   {
     id: "copy",
@@ -61,10 +59,14 @@ export function SkillsStorageSheet({
   onOpenChange,
 }: SkillsStorageSheetProps) {
   const { t } = useTranslation();
-  const { settings, updateSettings, autoSaveSettings } = useSettings();
+  const queryClient = useQueryClient();
+  const { settings, updateSettings, autoSaveSettings } = useSettings({
+    loadDirectories: false,
+    loadMetadata: false,
+  });
   const { data: installedSkills } = useInstalledSkills();
   const { data: ccSwitchDirRaw } = useCcSwitchSkillsDir(open);
-  const resyncMutation = useResyncSkillsToApps();
+  const { resync, isPending: resyncPending } = useSkillsResync();
 
   const location: SkillStorageLocation =
     settings?.skillStorageLocation ?? "cc_switch";
@@ -111,12 +113,20 @@ export function SkillsStorageSheet({
           { closeButton: true },
         );
       }
+      // migrateStorage has already persisted this setting. Refresh the cached
+      // baseline before a later full autosave can merge another field.
+      queryClient.setQueryData<Settings>(["settings"], (current) =>
+        current ? { ...current, skillStorageLocation: target } : current,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
       updateSettings({ skillStorageLocation: target });
     } catch (error) {
       toast.error(t("common.error"), {
         description: extractErrorMessage(error) || String(error),
       });
     } finally {
+      // 换了目录（或只搬了一部分），「文件已不在」的判断要重查
+      void queryClient.invalidateQueries({ queryKey: ["skills", "installed"] });
       setIsMigrating(false);
     }
   };
@@ -145,45 +155,6 @@ export function SkillsStorageSheet({
     if (method === syncMethod) return;
     updateSettings({ skillSyncMethod: method });
     void autoSaveSettings({ skillSyncMethod: method }).catch(() => undefined);
-  };
-
-  const reportResync = (outcomes: SkillAppSyncOutcome[]) => {
-    const failed = outcomes.filter((outcome) => !outcome.ok);
-    if (failed.length === 0) {
-      toast.success(t("skills.storageSheet.resyncDone"), { closeButton: true });
-      return;
-    }
-    const details = failed.flatMap((outcome) =>
-      outcome.error
-        ? [`${appName(outcome.app)}: ${outcome.error}`]
-        : outcome.failedSkills.map(
-            (skill) =>
-              `${appName(outcome.app)} · ${t(
-                "skills.storageSheet.resyncSkillItem",
-                { directory: skill.directory, error: skill.error },
-              )}`,
-          ),
-    );
-    toast.warning(
-      t("skills.storageSheet.resyncPartial", {
-        count: failed.length,
-        apps: failed
-          .map((outcome) => appName(outcome.app))
-          .join(t("mcpPage.listSeparator")),
-      }),
-      { description: details.join("\n"), closeButton: true },
-    );
-  };
-
-  const handleResync = async () => {
-    if (resyncMutation.isPending) return;
-    try {
-      reportResync(await resyncMutation.mutateAsync());
-    } catch (error) {
-      toast.error(t("common.error"), {
-        description: extractErrorMessage(error) || String(error),
-      });
-    }
   };
 
   return (
@@ -262,20 +233,13 @@ export function SkillsStorageSheet({
                   {t("skills.storageSheet.unifiedWarning")}
                 </p>
               </div>
-              <div className="flex items-center justify-between gap-3 pt-0.5">
-                <p
-                  id="skills-storage-move-hint"
-                  className="m-0 min-w-0 text-caption text-fg-2"
-                >
-                  {t("skills.storageSheet.moveHint", { count: installedCount })}
-                </p>
+              <div className="flex justify-end pt-0.5">
                 <Button
                   type="button"
                   variant="neutral"
                   size="regular"
                   className="shrink-0"
                   disabled={isMigrating || locationUnchanged}
-                  aria-describedby="skills-storage-move-hint"
                   onClick={handleMove}
                 >
                   {isMigrating && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -304,7 +268,7 @@ export function SkillsStorageSheet({
                   />
                   <span>
                     {t(option.labelKey)}
-                    {option.descKey && (
+                    {option.descKey && (!option.windowsOnly || isWindows()) && (
                       <span className="ml-2 text-caption text-fg-2">
                         {t(option.descKey)}
                       </span>
@@ -321,15 +285,15 @@ export function SkillsStorageSheet({
                   variant="neutral"
                   size="compact"
                   className="shrink-0"
-                  disabled={resyncMutation.isPending}
-                  onClick={() => void handleResync()}
+                  disabled={resyncPending}
+                  onClick={() => void resync()}
                 >
-                  {resyncMutation.isPending ? (
+                  {resyncPending ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} />
                   )}
-                  {resyncMutation.isPending
+                  {resyncPending
                     ? t("skills.storageSheet.resyncing")
                     : t("skills.storageSheet.resync")}
                 </Button>

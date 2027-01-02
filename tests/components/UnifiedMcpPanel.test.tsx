@@ -7,11 +7,20 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { http, HttpResponse } from "msw";
 import UnifiedMcpPanel from "@/components/mcp/UnifiedMcpPanel";
 import { settingsApi } from "@/lib/api";
 import type { McpApps, McpServer, McpServerSpec } from "@/types";
+import { server } from "../msw/server";
+import { waitForOverlayTransition } from "../utils/overlayTransition";
 
 const mocks = vi.hoisted(() => ({
+  discovery: {
+    servers: [] as { id: string; apps: string[] }[],
+    failedApps: [] as string[],
+  },
+  discoveryError: false,
+  scan: vi.fn(),
   serversMap: {} as Record<string, McpServer>,
   isLoading: false,
   isError: false,
@@ -45,6 +54,12 @@ vi.mock("@/hooks/useMcp", () => ({
     isError: mocks.isError,
     error: mocks.isError ? new Error("database is locked") : null,
     refetch: mocks.refetch,
+  }),
+  useMcpDiscovery: () => ({
+    data: mocks.discovery,
+    isError: mocks.discoveryError,
+    isFetching: false,
+    refetch: mocks.scan,
   }),
   useToggleMcpApp: () => ({ mutateAsync: mocks.toggle, isPending: false }),
   useBulkToggleMcpApp: () => ({
@@ -145,6 +160,9 @@ const rowNames = () =>
 
 describe("UnifiedMcpPanel", () => {
   beforeEach(() => {
+    mocks.discovery = { servers: [], failedApps: [] };
+    mocks.discoveryError = false;
+    mocks.scan.mockReset().mockResolvedValue({ data: mocks.discovery });
     mocks.serversMap = {};
     mocks.isLoading = false;
     mocks.isError = false;
@@ -207,6 +225,25 @@ describe("UnifiedMcpPanel", () => {
     expect(screen.getByText("mcpPage.noMatch")).toBeInTheDocument();
   });
 
+  it("lists unreadable servers apart from the table", async () => {
+    server.use(
+      http.post("http://tauri.local/get_unreadable_mcp_servers", () =>
+        HttpResponse.json([
+          {
+            id: "broken",
+            name: "Broken",
+            error: "MCP 服务器 broken 的 server_config 无法解析",
+          },
+        ]),
+      ),
+    );
+    renderPanel();
+    expect(
+      await screen.findByText("「Broken」的数据无法读取"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("mcpPage.emptyTitle")).toBeInTheDocument();
+  });
+
   it("shows the empty state, not a search miss, when there are no servers", () => {
     renderPanel();
     expect(screen.getByText("mcpPage.emptyTitle")).toBeInTheDocument();
@@ -218,8 +255,10 @@ describe("UnifiedMcpPanel", () => {
       alpha: makeServer("alpha", { apps: { claude: true } }),
       beta: makeServer("beta", { apps: { codex: true } }),
       pending: makeServer("pending", { apps: { claude: true } }),
+      oauth: makeServer("oauth", { apps: { claude: true } }),
       disabled: makeServer("disabled"),
     };
+    mocks.connectivity.states.oauth = "authRequired";
     renderPanel();
     expect(
       screen.getByRole("img", { name: "mcpPage.connection.connected" }),
@@ -227,6 +266,9 @@ describe("UnifiedMcpPanel", () => {
     expect(
       screen.getByRole("img", { name: "mcpPage.connection.disconnected" }),
     ).toHaveClass("bg-danger", "rounded-full");
+    expect(
+      screen.getByRole("img", { name: "mcpPage.connection.authRequired" }),
+    ).toHaveClass("bg-warning", "rounded-full");
     expect(
       screen.getByRole("img", { name: "mcpPage.connection.unchecked" }),
     ).toHaveClass("bg-fg-3");
@@ -335,6 +377,42 @@ describe("UnifiedMcpPanel", () => {
     await user.hover(cell);
     expect(columns[1]).toHaveAttribute("data-highlighted");
     expect(screen.queryByTestId("matrix-column-name")).not.toBeInTheDocument();
+  });
+
+  it("warns when Antigravity will ignore a server's auth fields", async () => {
+    mocks.visibleApps = ["codex", "agy"];
+    const helper = {
+      type: "http" as const,
+      url: "https://example.test/mcp",
+      http_headers_helper: "/path/to/helper.py",
+    };
+    mocks.serversMap = {
+      remote: makeServer("remote", { server: helper }),
+      plain: makeServer("plain"),
+    };
+    renderPanel();
+    // 每行依次是 Codex、Antigravity
+    const cells = screen.getAllByRole("button", {
+      name: "appMatrix.cell.off",
+    });
+    expect(cells).toHaveLength(4);
+
+    await userEvent.click(cells[0]);
+    await waitFor(() => expect(mocks.toggle).toHaveBeenCalledTimes(1));
+    await userEvent.click(cells[3]);
+    await waitFor(() => expect(mocks.toggle).toHaveBeenCalledTimes(2));
+    expect(mocks.toastWarning).not.toHaveBeenCalled();
+
+    await userEvent.click(cells[1]);
+    await waitFor(() => expect(mocks.toastWarning).toHaveBeenCalledTimes(1));
+    expect(mocks.toggle).toHaveBeenLastCalledWith({
+      serverId: "remote",
+      app: "agy",
+      enabled: true,
+    });
+    expect(mocks.toastWarning.mock.calls[0][0]).toBe(
+      "mcpPage.toast.authIgnored",
+    );
   });
 
   it("bulk-enables only the rows left by the search and offers undo", async () => {
@@ -641,6 +719,7 @@ describe("UnifiedMcpPanel", () => {
     );
 
     // 再来一次全部成功：通知条消失
+    await waitForOverlayTransition();
     await userEvent.click(
       screen.getByRole("button", { name: "mcpPage.moreActions" }),
     );
@@ -725,5 +804,105 @@ describe("UnifiedMcpPanel", () => {
     expect(onBlocked).toHaveBeenLastCalledWith(false);
     await userEvent.click(screen.getByRole("button", { name: "mcpPage.add" }));
     expect(onBlocked).toHaveBeenLastCalledWith(false);
+  });
+});
+
+describe("MCP local discovery", () => {
+  const unmanaged = [
+    { id: "alpha-local", apps: ["claude", "codex"] },
+    { id: "beta-local", apps: ["gemini"] },
+  ];
+
+  beforeEach(() => {
+    mocks.serversMap = { managed: makeServer("managed") };
+    mocks.isLoading = false;
+    mocks.isError = false;
+    mocks.discoveryError = false;
+    mocks.discovery = { servers: unmanaged, failedApps: [] };
+    mocks.scan.mockReset().mockResolvedValue({ data: mocks.discovery });
+    mocks.importServers.mockReset().mockResolvedValue(1);
+    mocks.refetch.mockReset().mockResolvedValue({ data: mocks.serversMap });
+  });
+
+  it("discovers local MCPs and imports only the ones ticked in the dialog", async () => {
+    renderPanel();
+    expect(screen.getByText("mcpPage.discovery.available")).toBeInTheDocument();
+    expect(rowNames()).toEqual(["managed"]);
+    expect(
+      screen.queryByRole("button", { name: /expand|group/i }),
+    ).not.toBeInTheDocument();
+    expect(mocks.importServers).not.toHaveBeenCalled();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.discovery.review" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("alpha-local")).toBeInTheDocument();
+    expect(within(dialog).getByText("beta-local")).toBeInTheDocument();
+    expect(mocks.importServers).not.toHaveBeenCalled();
+
+    await userEvent.click(within(dialog).getByLabelText(/beta-local/));
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "mcpPage.discovery.submit" }),
+    );
+    await waitFor(() =>
+      expect(mocks.importServers).toHaveBeenCalledWith(["alpha-local"]),
+    );
+    await waitFor(() => expect(mocks.refetch).toHaveBeenCalled());
+  });
+
+  it("hides the notice after Ignore until the unmanaged list changes", async () => {
+    const view = renderPanel();
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.discovery.ignore" }),
+    );
+    expect(
+      screen.queryByText("mcpPage.discovery.available"),
+    ).not.toBeInTheDocument();
+
+    mocks.discovery = {
+      servers: [...unmanaged, { id: "gamma-local", apps: ["claude"] }],
+      failedApps: [],
+    };
+    view.rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <UnifiedMcpPanel />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText("mcpPage.discovery.available")).toBeInTheDocument();
+  });
+
+  it("shows partial source failures while keeping local discovery available", () => {
+    mocks.discovery = { servers: unmanaged, failedApps: ["codex"] };
+    renderPanel();
+    expect(screen.getByText("mcpPage.discovery.available")).toBeInTheDocument();
+    expect(screen.getByText("mcpPage.discovery.partial")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "mcpPage.discovery.retry" }),
+    ).toBeEnabled();
+  });
+
+  it("allows retrying a discovery failure without importing", async () => {
+    mocks.discovery = { servers: [], failedApps: [] };
+    mocks.discoveryError = true;
+    renderPanel();
+    expect(screen.getByText("mcpPage.discovery.failed")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.discovery.retry" }),
+    );
+    expect(mocks.scan).toHaveBeenCalledTimes(1);
+    expect(mocks.importServers).not.toHaveBeenCalled();
+  });
+
+  it("does not add discovery notices when everything is already managed", () => {
+    mocks.discovery = { servers: [], failedApps: [] };
+    renderPanel();
+    expect(
+      screen.queryByText("mcpPage.discovery.available"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("mcpPage.discovery.partial"),
+    ).not.toBeInTheDocument();
+    expect(rowNames()).toEqual(["managed"]);
   });
 });

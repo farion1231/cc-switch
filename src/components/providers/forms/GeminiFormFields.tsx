@@ -34,6 +34,8 @@ interface GeminiFormFieldsProps {
 
   // Base URL
   shouldShowSpeedTest: boolean;
+  endpointRequired?: boolean;
+  endpointError?: string;
   baseUrl: string;
   onBaseUrlChange: (url: string) => void;
   isEndpointModalOpen: boolean;
@@ -49,6 +51,9 @@ interface GeminiFormFieldsProps {
 
   // Speed Test Endpoints
   speedTestEndpoints: EndpointCandidate[];
+
+  /** 供应商级代理，获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 export function GeminiFormFields({
@@ -63,6 +68,8 @@ export function GeminiFormFields({
   isPartner,
   partnerPromotionKey,
   shouldShowSpeedTest,
+  endpointRequired = appId !== "agy",
+  endpointError,
   baseUrl,
   onBaseUrlChange,
   isEndpointModalOpen,
@@ -74,6 +81,7 @@ export function GeminiFormFields({
   model,
   onModelChange,
   speedTestEndpoints,
+  proxyUrl,
 }: GeminiFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -81,7 +89,8 @@ export function GeminiFormFields({
   const [isFetchingModels, setIsFetchingModels] = useState(false);
 
   const handleFetchModels = useCallback(() => {
-    // agy 两种模式都只认它自己清单里的显示名，接口的模型 ID 对不上，所以一律问本机 agy。
+    // agy 官方卡的模型是它自己清单里的显示名，接口的模型 ID 对不上，所以问本机 agy。
+    // 第三方卡不走这里：网关只认模型 ID，在 AgyGatewayFields 里直接问接口。
     const agy = appId === "agy";
     const modelBaseUrl = baseUrl.trim();
     if (!agy && (!modelBaseUrl || !apiKey)) {
@@ -94,7 +103,19 @@ export function GeminiFormFields({
     setIsFetchingModels(true);
     (agy
       ? getAgyModels({ apiKey, baseUrl: modelBaseUrl })
-      : fetchModelsForConfig(modelBaseUrl, apiKey, false)
+      : // Gemini CLI 只说 Gemini 原生协议（v1beta + x-goog-api-key），能被它用的
+        // 网关也必然认这一套；按默认的 Bearer + /v1/models 取，官方 401、网关回 0 条（#8546）。
+        fetchModelsForConfig(
+          modelBaseUrl,
+          apiKey,
+          false,
+          undefined,
+          undefined,
+          {
+            apiFormat: "google-generative-ai",
+            proxyUrl,
+          },
+        )
     )
       .then((models) => {
         setFetchedModels(models);
@@ -111,7 +132,7 @@ export function GeminiFormFields({
         showFetchModelsError(err, t);
       })
       .finally(() => setIsFetchingModels(false));
-  }, [appId, baseUrl, apiKey, t]);
+  }, [appId, baseUrl, apiKey, proxyUrl, t]);
 
   // 检测是否为 Google 官方（使用 OAuth）
   const isGoogleOfficial =
@@ -131,10 +152,13 @@ export function GeminiFormFields({
                 })}
               </p>
               <p className="text-sm text-fg-1">
-                {t("provider.form.gemini.oauthHint", {
-                  defaultValue:
-                    "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
-                })}
+                {/* Gemini CLI 已对个人账号停服；agy 的官方登录不受影响，仍用原说明 */}
+                {appId === "gemini"
+                  ? t("provider.form.gemini.oauthHintGeminiCli")
+                  : t("provider.form.gemini.oauthHint", {
+                      defaultValue:
+                        "Google 官方使用 OAuth 个人认证，无需填写 API Key。首次使用时会自动打开浏览器进行登录。",
+                    })}
               </p>
             </div>
           </div>
@@ -159,7 +183,8 @@ export function GeminiFormFields({
       {shouldShowSpeedTest && (
         <EndpointField
           id="baseUrl"
-          required={appId !== "agy"}
+          required={endpointRequired}
+          error={endpointError}
           label={t("providerForm.apiEndpoint", { defaultValue: "API 端点" })}
           value={baseUrl}
           onChange={onBaseUrlChange}
@@ -167,7 +192,9 @@ export function GeminiFormFields({
             defaultValue: "https://your-api-endpoint.com/",
           })}
           help={
-            appId === "agy" ? t("provider.form.agy.endpointHelp") : undefined
+            appId === "agy" && !endpointRequired
+              ? t("provider.form.agy.endpointHelp")
+              : undefined
           }
           onManageClick={() => onEndpointModalToggle(true)}
         />
@@ -235,6 +262,7 @@ export function GeminiFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
     </>

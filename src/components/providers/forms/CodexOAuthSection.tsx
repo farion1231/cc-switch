@@ -21,6 +21,8 @@ import {
 import { useManagedAccountUsers } from "./hooks/useManagedAccountUsers";
 import CodexOauthAccountQuota from "@/components/CodexOauthAccountQuota";
 import { cn } from "@/lib/utils";
+import { useAccountQuotaPlans } from "@/lib/query/accountPlans";
+import { managedAccountName } from "@/lib/managedAccountName";
 import {
   ManagedAccountsGroup,
   type GroupAccountRow,
@@ -193,7 +195,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     !selectedAccountId && (requireExplicitSelection || !allowUnboundSelection);
   const accountSelectLabel = isAccountSelectionPlaceholder
     ? accountChoicePlaceholder
-    : selectedAccount?.login ||
+    : (selectedAccount && managedAccountName(selectedAccount)) ||
       (selectedAccountId
         ? isStatusError
           ? t("codex.accountStatusUnavailable", "无法读取账号信息")
@@ -233,7 +235,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
                 isAccountSelectionPlaceholder &&
                   "font-normal tracking-normal text-fg-2",
               )}
-              title={selectedAccount?.login}
+              title={selectedAccount && managedAccountName(selectedAccount)}
             >
               <SelectValue>{accountSelectLabel}</SelectValue>
             </span>
@@ -260,9 +262,9 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
                       <span aria-hidden className="h-4 w-4 shrink-0" />
                       <span
                         className="min-w-0 truncate text-sm font-medium leading-5"
-                        title={account.login}
+                        title={managedAccountName(account)}
                       >
-                        {account.login}
+                        {managedAccountName(account)}
                       </span>
                       {account.reauth_required && (
                         <span className="ml-1 inline-flex shrink-0 items-center gap-1 text-xs text-warning-text">
@@ -347,6 +349,12 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     </div>
   );
 
+  // 授权中心第二行的套餐（额度查到才有）
+  const plans = useAccountQuotaPlans(
+    "codex_oauth",
+    accounts.map((account) => account.id),
+  );
+
   if (mode === "select") {
     return (
       <div className={`space-y-4 ${className || ""}`}>
@@ -393,7 +401,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
               <p className="text-xs text-fg-2">
                 {t("codexOauth.fastModeDescription", {
                   defaultValue:
-                    'Send service_tier="priority" for lower latency. Turn it off if the ChatGPT Codex backend rejects the parameter.',
+                    "Lower latency, but it uses up your ChatGPT quota faster.",
                 })}
               </p>
             </div>
@@ -415,7 +423,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     const needsReauth = !!account.reauth_required;
     return {
       id: account.id,
-      login: account.login,
+      login: managedAccountName(account),
       details: needsReauth
         ? [
             withMonoToken(
@@ -426,9 +434,15 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
               "id_token",
             ),
           ]
-        : date
-          ? [t("authCenter.signedInOn", { defaultValue: "{{date}}登录", date })]
-          : [],
+        : [
+            plans[account.id],
+            date
+              ? t("authCenter.signedInOn", {
+                  defaultValue: "{{date}}登录",
+                  date,
+                })
+              : null,
+          ].filter(Boolean),
       isDefault: defaultAccountId === account.id,
       needsReauth,
       users: accountUsers([account.id]),
@@ -436,7 +450,7 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
         showAccountQuota && !needsReauth ? (
           <CodexOauthAccountQuota
             accountId={account.id}
-            login={account.login}
+            login={managedAccountName(account)}
           />
         ) : undefined,
     };
@@ -523,5 +537,3 @@ export const CodexOAuthSection: React.FC<CodexOAuthSectionProps> = ({
     </ManagedAccountsGroup>
   );
 };
-
-export default CodexOAuthSection;

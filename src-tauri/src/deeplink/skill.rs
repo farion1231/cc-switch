@@ -19,6 +19,7 @@ pub fn import_skill_from_deeplink(
             request.resource
         )));
     }
+    crate::scope::Feature::Skills.require()?;
 
     // Parse repo
     let repo_str = request
@@ -49,6 +50,7 @@ pub fn import_skill_from_deeplink(
 
     // Create SkillRepo
     let repo = SkillRepo {
+        host: crate::services::skill::GITHUB_HOST.to_string(),
         owner: owner.clone(),
         name: name.clone(),
         branch,

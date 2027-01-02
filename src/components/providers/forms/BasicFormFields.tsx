@@ -14,8 +14,10 @@ import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import { IconPicker } from "@/components/IconPicker";
 import { getIconMetadata } from "@/icons/extracted/metadata";
-import type { UseFormReturn } from "react-hook-form";
+import { useWatch, type UseFormReturn } from "react-hook-form";
 import type { ProviderFormData } from "@/lib/schemas/provider";
+import { NAME_FIELD } from "./helpers/formIssues";
+import { FieldError, fieldErrorProps } from "./shared/FieldError";
 
 /**
  * 必填标签：红色「*」画在伪元素里（不进标签文字），输入框另带 aria-required 给读屏。
@@ -27,18 +29,24 @@ interface BasicFormFieldsProps {
   form: UseFormReturn<ProviderFormData>;
   /** Slot to render content between icon and name fields */
   beforeNameSlot?: ReactNode;
+  /** 名称框下面的红字 */
+  nameError?: string;
 }
 
 export function BasicFormFields({
   form,
   beforeNameSlot,
+  nameError,
 }: BasicFormFieldsProps) {
   const { t } = useTranslation();
   const [iconDialogOpen, setIconDialogOpen] = useState(false);
 
-  const currentIcon = form.watch("icon");
-  const currentIconColor = form.watch("iconColor");
-  const providerName = form.watch("name") || "Provider";
+  // useWatch 只让这里重渲染；form.watch 会让整张表单（ProviderForm）跟着每次按键重渲染
+  const [currentIcon, currentIconColor, watchedName] = useWatch({
+    control: form.control,
+    name: ["icon", "iconColor", "name"],
+  });
+  const providerName = watchedName || "Provider";
   const effectiveIconColor =
     currentIconColor ||
     (currentIcon ? getIconMetadata(currentIcon)?.defaultColor : undefined);
@@ -89,7 +97,7 @@ export function BasicFormFields({
           value={currentIcon}
           onValueChange={handleIconSelect}
           color={effectiveIconColor}
-          defaultName={form.watch("name") ?? ""}
+          defaultName={watchedName ?? ""}
         />
       </FullScreenPanel>
     </>
@@ -122,9 +130,11 @@ export function BasicFormFields({
                     disabled={field.disabled}
                     placeholder={t("provider.namePlaceholder")}
                     aria-required="true"
+                    {...fieldErrorProps(NAME_FIELD, nameError)}
                   />
                 </FormControl>
               </div>
+              <FieldError field={NAME_FIELD} message={nameError} />
               <FormMessage />
             </FormItem>
           )}

@@ -214,7 +214,8 @@ export function useTemplateValues({
       );
       setTemplateValues(initialValues);
     } else {
-      setTemplateValues({});
+      // 已经是空的就保留原对象，免得挂载时多渲染一轮
+      setTemplateValues((prev) => (Object.keys(prev).length === 0 ? prev : {}));
     }
   }, [selectedPreset]);
 
@@ -260,39 +261,24 @@ export function useTemplateValues({
     [selectedPreset, getSettingsConfig, settingsConfig, onConfigChange],
   );
 
-  // 验证所有模板值是否已填写
-  const validateTemplateValues = useCallback((): {
-    isValid: boolean;
-    missingField?: { key: string; label: string };
-  } => {
-    if (templateValueEntries.length === 0) {
-      return { isValid: true };
-    }
-
-    for (const [key, config] of templateValueEntries) {
+  /** 还没填的模板参数的名称 */
+  const missingTemplateLabels = templateValueEntries
+    .filter(([key, config]) => {
       const entry = templateValues[key];
-      const resolvedValue = (
+      return !(
         entry?.editorValue ??
         entry?.defaultValue ??
         config.defaultValue ??
         ""
       ).trim();
-      if (!resolvedValue) {
-        return {
-          isValid: false,
-          missingField: { key, label: config.label },
-        };
-      }
-    }
-
-    return { isValid: true };
-  }, [templateValueEntries, templateValues]);
+    })
+    .map(([, config]) => config.label);
 
   return {
     templateValues,
     templateValueEntries,
     selectedPreset,
     handleTemplateValueChange,
-    validateTemplateValues,
+    missingTemplateLabels,
   };
 }

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  CheckCircle2,
   Download,
   ExternalLink,
   Github,
   Globe,
+  GraduationCap,
   Info,
   Loader2,
   RefreshCw,
@@ -15,16 +17,24 @@ import { Button } from "@/components/ui/button";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { getVersion } from "@tauri-apps/api/app";
-import { settingsApi } from "@/lib/api";
+import { providersApi, settingsApi } from "@/lib/api";
 import { useUpdate } from "@/contexts/UpdateContext";
 import { Badge } from "@/components/ui/badge";
 import { WhatsNewDialog } from "@/components/WhatsNewDialog";
+import { AnnualReportEntryButton } from "@/components/usage/annual-report/AnnualReportEntryButton";
+import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReportModal";
+import { startOnboardingTour } from "@/lib/onboardingTour";
 import { WHATS_NEW_ENTRIES, entriesUpTo } from "@/lib/whatsNew";
 import ccswitchLogo from "@/assets/icons/logo.svg";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { Switch } from "@/components/ui/switch";
+import { SettingsRow } from "./SettingsLayout";
 
 interface AboutSectionProps {
   isPortable: boolean;
+  autoUpdateEnabled?: boolean;
+  usageEnabled?: boolean;
+  onAutoSave?: (updates: { autoUpdateEnabled: boolean }) => Promise<boolean>;
 }
 
 // 应用自身版本（getVersion，本地毫秒级、无网络）也缓存一份，纯为重挂时免去 loading 闪烁。
@@ -45,7 +55,12 @@ function readStarPromptDismissed(): boolean {
  * 设置 → 关于：版本、便携模式、检查更新 / 安装并重启、项目链接。
  * 命令行应用的安装与升级在侧栏「应用」页。
  */
-export function AboutSection({ isPortable }: AboutSectionProps) {
+export function AboutSection({
+  isPortable,
+  autoUpdateEnabled = false,
+  usageEnabled = true,
+  onAutoSave,
+}: AboutSectionProps) {
   const { t } = useTranslation();
   // 惰性初始化自模块缓存：重挂时首帧即渲染上次的值，避免 loading 闪烁；首次挂载缓存
   // 为空则回退到原始初值（null / loading）。
@@ -55,6 +70,13 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
   );
   const [isDownloading, setIsDownloading] = useState(false);
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [annualReportOpen, setAnnualReportOpen] = useState(false);
+
+  useEffect(() => {
+    if (!usageEnabled && annualReportOpen) {
+      setAnnualReportOpen(false);
+    }
+  }, [annualReportOpen, usageEnabled]);
   const [starPromptDismissed, setStarPromptDismissed] = useState(
     readStarPromptDismissed,
   );
@@ -63,8 +85,32 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
     [version],
   );
 
-  const { hasUpdate, updateInfo, checkUpdate, resetDismiss, isChecking } =
-    useUpdate();
+  const {
+    hasUpdate,
+    updateInfo,
+    checkUpdate,
+    resetDismiss,
+    isChecking,
+    autoUpdateSupported,
+    autoUpdateDownloading,
+    readyUpdate,
+    refreshAutoUpdate,
+    startAutoDownload,
+  } = useUpdate();
+
+  const handleAutoUpdateChange = useCallback(
+    async (enabled: boolean) => {
+      if (!onAutoSave) return;
+      const saved = await onAutoSave({ autoUpdateEnabled: enabled });
+      if (!saved) return;
+      // 关掉即视为不要已下好的包（后端不再报），打开就马上在后台下一次
+      await refreshAutoUpdate();
+      // 托盘里的「重启并更新」跟着开关出现 / 消失
+      providersApi.updateTrayMenu().catch(console.error);
+      if (enabled) void startAutoDownload();
+    },
+    [onAutoSave, refreshAutoUpdate, startAutoDownload],
+  );
 
   useEffect(() => {
     let active = true;
@@ -227,12 +273,17 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           variant={hasUpdate ? "solid" : "neutral"}
           size="regular"
           onClick={handleCheckUpdate}
-          disabled={isChecking || isDownloading}
+          disabled={isChecking || isDownloading || autoUpdateDownloading}
         >
           {isDownloading ? (
             <>
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               {t("settings.updating")}
+            </>
+          ) : autoUpdateDownloading ? (
+            <>
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              {t("autoUpdate.downloadingInline")}
             </>
           ) : hasUpdate ? (
             <>
@@ -268,7 +319,47 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
           {isPortable && (
             <p className="text-fg-2">{t("settings.portableUpdateHint")}</p>
           )}
+          {/* 开关开着时说明后台下载到哪一步了，不然看上去和没开一样 */}
+          {autoUpdateEnabled && autoUpdateSupported && !isPortable && (
+            <>
+              {readyUpdate?.version === updateInfo.availableVersion ? (
+                <p className="flex items-center gap-1.5 text-fg-2">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success-text" />
+                  {t("autoUpdate.downloadedInline")}
+                </p>
+              ) : autoUpdateDownloading ? (
+                <p className="flex items-center gap-1.5 text-fg-2">
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                  {t("autoUpdate.downloadingInline")}
+                </p>
+              ) : null}
+            </>
+          )}
         </div>
+      )}
+
+      {onAutoSave && (
+        // 关于页的其它行是 px-5，这里用 SettingsRow 对齐（SettingsSwitchRow 固定 px-4）
+        <SettingsRow
+          className="px-5 py-4"
+          label={t("autoUpdate.toggle")}
+          help={{
+            title: t("autoUpdate.toggle"),
+            body: t("autoUpdate.toggleHelp"),
+          }}
+          // 灰掉的开关要写明为什么用不了
+          description={
+            autoUpdateSupported ? undefined : t("autoUpdate.unsupported")
+          }
+          control={
+            <Switch
+              checked={autoUpdateEnabled && autoUpdateSupported}
+              disabled={!autoUpdateSupported}
+              onCheckedChange={(value) => void handleAutoUpdateChange(value)}
+              aria-label={t("autoUpdate.toggle")}
+            />
+          }
+        />
       )}
 
       <div className="flex flex-wrap items-center gap-2 px-5 py-4">
@@ -311,6 +402,18 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
             <Sparkles className="h-3.5 w-3.5" />
             {t("whatsNew.recentTitle")}
           </Button>
+        )}
+        <Button
+          type="button"
+          variant="neutral"
+          size="compact"
+          onClick={startOnboardingTour}
+        >
+          <GraduationCap className="h-3.5 w-3.5" />
+          {t("tutorial.open")}
+        </Button>
+        {usageEnabled && (
+          <AnnualReportEntryButton onClick={() => setAnnualReportOpen(true)} />
         )}
       </div>
 
@@ -356,6 +459,12 @@ export function AboutSection({ isPortable }: AboutSectionProps) {
         onClose={() => setWhatsNewOpen(false)}
         entries={recentEntries}
       />
+      {usageEnabled && annualReportOpen && (
+        <AnnualReportModal
+          open={annualReportOpen}
+          onOpenChange={setAnnualReportOpen}
+        />
+      )}
     </div>
   );
 }

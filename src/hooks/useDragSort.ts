@@ -12,35 +12,84 @@ import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import type { Provider } from "@/types";
 import { providersApi, type AppId } from "@/lib/api";
-import { isProxyAppId } from "@/config/appConfig";
+import { appHas } from "@/config/appSpecs";
+import { getLocaleFromLanguage } from "@/components/usage/format";
+
+/**
+ * 供应商卡片的显示顺序：有 sortIndex 的按它排在前面，其余按创建时间、再按名称。
+ * 列表和复制供应商（决定副本插在哪）共用这一份规则。
+ */
+function sortProvidersForDisplay(
+  providers: Record<string, Provider>,
+  language: string,
+): Provider[] {
+  const locale = getLocaleFromLanguage(language);
+  return Object.values(providers).sort((a, b) => {
+    if (a.sortIndex !== undefined && b.sortIndex !== undefined) {
+      return a.sortIndex - b.sortIndex;
+    }
+    if (a.sortIndex !== undefined) return -1;
+    if (b.sortIndex !== undefined) return 1;
+
+    const timeA = a.createdAt ?? 0;
+    const timeB = b.createdAt ?? 0;
+    if (timeA && timeB && timeA !== timeB) {
+      return timeA - timeB;
+    }
+
+    return a.name.localeCompare(b.name, locale);
+  });
+}
+
+/**
+ * 复制供应商时副本的 sortIndex，以及为此要挪动的其他卡片。副本插在原卡后面。原卡
+ * 还没有 sortIndex 时（从没拖过），先按当前显示顺序给整个列表补上序号，否则副本没有
+ * 序号、会按创建时间落到列表末尾（#4234）。
+ */
+export function planDuplicateSortOrder(
+  provider: Provider,
+  providers: Record<string, Provider>,
+  language: string,
+): {
+  newSortIndex: number | undefined;
+  updates: { id: string; sortIndex: number }[];
+} {
+  if (provider.sortIndex !== undefined) {
+    const newSortIndex = provider.sortIndex + 1;
+    return {
+      newSortIndex,
+      updates: Object.values(providers)
+        .filter(
+          (p) =>
+            p.sortIndex !== undefined &&
+            p.sortIndex >= newSortIndex &&
+            p.id !== provider.id,
+        )
+        .map((p) => ({ id: p.id, sortIndex: p.sortIndex! + 1 })),
+    };
+  }
+  const ordered = sortProvidersForDisplay(providers, language);
+  const position = ordered.findIndex((p) => p.id === provider.id);
+  if (position === -1) {
+    return { newSortIndex: undefined, updates: [] };
+  }
+  return {
+    newSortIndex: position + 1,
+    updates: ordered.map((p, index) => ({
+      id: p.id,
+      sortIndex: index <= position ? index : index + 1,
+    })),
+  };
+}
 
 export function useDragSort(providers: Record<string, Provider>, appId: AppId) {
   const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
 
-  const sortedProviders = useMemo(() => {
-    const locale =
-      i18n.language === "zh"
-        ? "zh-CN"
-        : i18n.language === "zh-TW"
-          ? "zh-TW"
-          : "en-US";
-    return Object.values(providers).sort((a, b) => {
-      if (a.sortIndex !== undefined && b.sortIndex !== undefined) {
-        return a.sortIndex - b.sortIndex;
-      }
-      if (a.sortIndex !== undefined) return -1;
-      if (b.sortIndex !== undefined) return 1;
-
-      const timeA = a.createdAt ?? 0;
-      const timeB = b.createdAt ?? 0;
-      if (timeA && timeB && timeA !== timeB) {
-        return timeA - timeB;
-      }
-
-      return a.name.localeCompare(b.name, locale);
-    });
-  }, [providers, i18n.language]);
+  const sortedProviders = useMemo(
+    () => sortProvidersForDisplay(providers, i18n.language ?? ""),
+    [providers, i18n.language],
+  );
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -82,7 +131,7 @@ export function useDragSort(providers: Record<string, Provider>, appId: AppId) {
         });
 
         // Routing apps derive failover order from sort_index.
-        if (isProxyAppId(appId)) {
+        if (appHas(appId, "localProxy")) {
           await queryClient.invalidateQueries({
             queryKey: ["failoverQueue", appId],
           });

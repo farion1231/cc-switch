@@ -5,6 +5,7 @@ import type {
   ProviderMeta,
   UniversalProvider,
   UniversalProvidersMap,
+  UnreadableEntry,
 } from "@/types";
 import type { AppId } from "./types";
 import type { RouteSwitchResult } from "@/types/proxy";
@@ -19,9 +20,26 @@ export interface ProviderSwitchEvent {
   providerId: string;
 }
 
+/**
+ * Codex 切换让新会话换了组（openai ↔ custom），统一会话历史又关着：
+ * 新版 Codex 只能继续当前组的会话，切换前那组从此只读。
+ */
+export interface CodexHistorySplitHint {
+  /** 切换前新会话记的 provider id（"openai" 或 "custom"） */
+  previousBucket: string;
+  currentBucket: string;
+  /** 记在切换前那组、现在只能查看的会话数 */
+  lockedThreads: number;
+}
+
 export interface SwitchResult {
   warnings: string[];
   route?: RouteSwitchResult;
+  codexHistorySplit?: CodexHistorySplitHint;
+}
+
+export interface ProviderMutationResult {
+  clientConfigChanged: boolean;
 }
 
 export interface OpenTerminalOptions {
@@ -30,6 +48,8 @@ export interface OpenTerminalOptions {
   skipPermissions?: boolean;
   /** 追加在生成的参数后面，后端按空白拆分、引号括起的算一个 */
   extraArgs?: string;
+  /** Linux 上本次启动使用 agy 当前登录。 */
+  agyUseCurrentLogin?: boolean;
 }
 
 export interface ClaudeDesktopStatus {
@@ -78,6 +98,12 @@ export interface ClaudeDesktopDefaultRoute {
   supports1m: boolean;
 }
 
+/** WorkBuddy models.json 里的一个模型 id 及归属（CC Switch 供应商 id；null 是用户自己加的）。 */
+export interface WorkBuddyModelOwner {
+  id: string;
+  owner: string | null;
+}
+
 export const providersApi = {
   async getAll(appId: AppId): Promise<Record<string, Provider>> {
     return await invoke("get_providers", { app: appId });
@@ -92,7 +118,7 @@ export const providersApi = {
     appId: AppId,
     addToLive?: boolean,
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     return await invoke("add_provider", {
       provider,
       app: appId,
@@ -106,7 +132,7 @@ export const providersApi = {
     appId: AppId,
     originalId?: string,
     editorSave?: ProviderEditorSave,
-  ): Promise<boolean> {
+  ): Promise<ProviderMutationResult> {
     return await invoke("update_provider", {
       provider,
       app: appId,
@@ -135,11 +161,16 @@ export const providersApi = {
     });
   },
 
-  async delete(id: string, appId: AppId): Promise<boolean> {
+  async delete(id: string, appId: AppId): Promise<ProviderMutationResult> {
     return await invoke("delete_provider", { id, app: appId });
   },
 
-  /** Kimi「添加」：写进 config.toml 但不改默认模型（「切换」才改） */
+  /** 库里读不出来的供应商：不在 getAll 里，只能删除 */
+  async getUnreadable(appId: AppId): Promise<UnreadableEntry[]> {
+    return await invoke("get_unreadable_providers", { app: appId });
+  },
+
+  /** 将供应商写入对应应用的 live 配置而不改默认模型（kimi、copilot、qoder：「添加」走这里，「切换」走 switch） */
   async addToLiveConfig(id: string, appId: AppId): Promise<boolean> {
     return await invoke("add_provider_to_live_config", { id, app: appId });
   },
@@ -156,6 +187,11 @@ export const providersApi = {
     return await invoke("switch_provider", { id, app: appId });
   },
 
+  /** 把正在用的 Grok Build 卡再同步一次到桌面端，返回有没有同步上 */
+  async retryGrokDesktopSync(): Promise<boolean> {
+    return await invoke("retry_grok_desktop_sync");
+  },
+
   async importDefault(appId: AppId): Promise<boolean> {
     return await invoke("import_default_config", { app: appId });
   },
@@ -166,10 +202,6 @@ export const providersApi = {
 
   async ensureClaudeDesktopOfficialProvider(): Promise<boolean> {
     return await invoke("ensure_claude_desktop_official_provider");
-  },
-
-  async ensureCodexOfficialProvider(): Promise<boolean> {
-    return await invoke("ensure_codex_official_provider");
   },
 
   async ensureGrokBuildOfficialProvider(): Promise<boolean> {
@@ -204,6 +236,15 @@ export const providersApi = {
     });
   },
 
+  async onOfficialCardsUpdated(
+    handler: (event: { appType: AppId }) => void,
+  ): Promise<UnlistenFn> {
+    return await listen("official-account-cards-updated", (event) => {
+      const payload = event.payload as { appType: AppId };
+      handler(payload);
+    });
+  },
+
   /**
    * 打开指定提供商的终端
    * 任何提供商都可以打开终端，不受是否为当前激活提供商的限制
@@ -214,13 +255,15 @@ export const providersApi = {
     appId: AppId,
     options?: OpenTerminalOptions,
   ): Promise<boolean> {
-    const { cwd, skipPermissions, extraArgs } = options ?? {};
+    const { cwd, skipPermissions, extraArgs, agyUseCurrentLogin } =
+      options ?? {};
     return await invoke("open_provider_terminal", {
       providerId,
       app: appId,
       cwd,
       skipPermissions,
       extraArgs,
+      agyUseCurrentLogin,
     });
   },
 
@@ -238,6 +281,20 @@ export const providersApi = {
    */
   async getOpenCodeLiveProviderIds(): Promise<string[]> {
     return await invoke("get_opencode_live_provider_ids");
+  },
+
+  /**
+   * 从 ZCode live 配置导入供应商到数据库
+   */
+  async importZCodeFromLive(): Promise<number> {
+    return await invoke("import_zcode_providers_from_live");
+  },
+
+  /**
+   * 获取 ZCode live 配置中的供应商 ID 列表
+   */
+  async getZCodeLiveProviderIds(): Promise<string[]> {
+    return await invoke("get_zcode_live_provider_ids");
   },
 
   /** OpenCode 顶层 model（`<provider>/<model>`），没写时为 null */
@@ -280,6 +337,14 @@ export const providersApi = {
   async importHermesFromLive(): Promise<number> {
     return await invoke("import_hermes_providers_from_live");
   },
+
+  /**
+   * WorkBuddy models.json 里已有的模型 id 及归属。WorkBuddy 里一个模型 id 只能属于一张卡
+   * （id 既是唯一键又是发给上游的模型名），表单据此跳过或标出被占用的 id。
+   */
+  async getWorkBuddyModelOwners(): Promise<WorkBuddyModelOwner[]> {
+    return await invoke("workbuddy_model_owners");
+  },
 };
 
 // ============================================================================
@@ -292,13 +357,6 @@ export const universalProvidersApi = {
    */
   async getAll(): Promise<UniversalProvidersMap> {
     return await invoke("get_universal_providers");
-  },
-
-  /**
-   * 获取单个统一供应商
-   */
-  async get(id: string): Promise<UniversalProvider | null> {
-    return await invoke("get_universal_provider", { id });
   },
 
   /**

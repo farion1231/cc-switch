@@ -1,8 +1,9 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 use serde_json::Value;
 
 use crate::hermes_config::get_hermes_dir;
@@ -12,7 +13,8 @@ use crate::session_manager::{SessionMessage, SessionMeta};
 use super::blocks::{assign_turn_ids, openai_tool_calls, thinking_block, tool_result_block};
 use super::utils::for_each_jsonl_value;
 use super::utils::{
-    extract_text, parse_timestamp_to_ms, read_head_tail_lines, truncate_summary, TITLE_MAX_CHARS,
+    extract_text, parse_timestamp_to_ms, read_head_tail_lines, truncate_summary, ScanStatus,
+    TITLE_MAX_CHARS,
 };
 
 const PROVIDER_ID: &str = "hermes";
@@ -28,8 +30,12 @@ fn get_hermes_sessions_dir() -> PathBuf {
 /// Scan sessions from both SQLite database and JSONL transcript files,
 /// with SQLite taking precedence on ID conflicts.
 pub fn scan_sessions() -> Vec<SessionMeta> {
-    let sqlite_sessions = scan_sessions_sqlite();
-    let jsonl_sessions = scan_sessions_jsonl();
+    scan_sessions_with_status(&mut ScanStatus::default())
+}
+
+pub(crate) fn scan_sessions_with_status(status: &mut ScanStatus) -> Vec<SessionMeta> {
+    let sqlite_sessions = scan_sessions_sqlite_at_with_status(&get_hermes_db_path(), status);
+    let jsonl_sessions = scan_sessions_jsonl(status);
 
     if sqlite_sessions.is_empty() {
         return jsonl_sessions;
@@ -62,19 +68,24 @@ const SQLITE_SCAN_LIMIT: usize = 500;
 /// prefix followed by JSON (`SessionDB._encode_content`).
 const CONTENT_JSON_PREFIX: &str = "\u{0}json:";
 
-fn scan_sessions_sqlite() -> Vec<SessionMeta> {
-    scan_sessions_sqlite_at(&get_hermes_db_path())
+#[cfg(test)]
+fn scan_sessions_sqlite_at(db_path: &Path) -> Vec<SessionMeta> {
+    scan_sessions_sqlite_at_with_status(db_path, &mut ScanStatus::default())
 }
 
-fn scan_sessions_sqlite_at(db_path: &Path) -> Vec<SessionMeta> {
+fn scan_sessions_sqlite_at_with_status(
+    db_path: &Path,
+    status: &mut ScanStatus,
+) -> Vec<SessionMeta> {
     #[cfg(windows)]
     if crate::session_manager::hermes_wsl::is_wsl(db_path) {
         return scan_sessions_wsl(db_path).unwrap_or_else(|error| {
             log::warn!("Failed to scan Hermes WSL database: {error}");
+            status.incomplete = true;
             Vec::new()
         });
     }
-    if !db_path.exists() {
+    if status.metadata(db_path).is_none() {
         return Vec::new();
     }
 
@@ -83,16 +94,19 @@ fn scan_sessions_sqlite_at(db_path: &Path) -> Vec<SessionMeta> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     ) {
         Ok(c) => c,
-        Err(_) => return Vec::new(),
+        Err(error) => {
+            status.record::<(), _>(Err(error));
+            return Vec::new();
+        }
     };
 
     // Check if sessions table exists
-    let has_sessions: bool = conn
-        .query_row(
+    let has_sessions: bool = status
+        .record(conn.query_row(
             "SELECT COUNT(*) > 0 FROM sqlite_master WHERE type='table' AND name='sessions'",
             [],
             |row| row.get(0),
-        )
+        ))
         .unwrap_or(false);
 
     if !has_sessions {
@@ -100,25 +114,35 @@ fn scan_sessions_sqlite_at(db_path: &Path) -> Vec<SessionMeta> {
     }
 
     // Query sessions — use flexible column access via pragma
-    let columns = get_table_columns(&conn, "sessions");
+    let columns = get_table_columns_with_status(&conn, "sessions", status);
+    if columns.is_empty() {
+        status.incomplete = true;
+        return Vec::new();
+    }
 
     let query = format!("SELECT * FROM sessions ORDER BY rowid DESC LIMIT {SQLITE_SCAN_LIMIT}");
     let mut stmt = match conn.prepare(&query) {
         Ok(s) => s,
-        Err(_) => return Vec::new(),
+        Err(error) => {
+            status.record::<(), _>(Err(error));
+            return Vec::new();
+        }
     };
 
     let mut sessions = Vec::new();
     let rows = match stmt.query_map([], |row| Ok(row_to_json(row, &columns))) {
         Ok(r) => r,
-        Err(_) => return Vec::new(),
+        Err(error) => {
+            status.record::<(), _>(Err(error));
+            return Vec::new();
+        }
     };
 
     let db_source = format!("sqlite:{}", db_path.display());
     let first_user_messages = first_user_messages(&conn);
     let last_messages = last_messages(&conn);
 
-    for row_result in rows.flatten() {
+    for row_result in rows.filter_map(|row| status.record(row)) {
         if let Some(mut meta) = sqlite_row_to_session_meta(&row_result, &db_source) {
             let first = first_user_messages.get(&meta.session_id);
             if meta.title.is_none() {
@@ -300,19 +324,33 @@ fn sqlite_row_to_session_meta(row: &Value, db_source: &str) -> Option<SessionMet
 
 /// Get column names for a table.
 fn get_table_columns(conn: &Connection, table: &str) -> Vec<String> {
+    get_table_columns_with_status(conn, table, &mut ScanStatus::default())
+}
+
+fn get_table_columns_with_status(
+    conn: &Connection,
+    table: &str,
+    status: &mut ScanStatus,
+) -> Vec<String> {
     let query = format!("PRAGMA table_info({table})");
     let mut stmt = match conn.prepare(&query) {
         Ok(s) => s,
-        Err(_) => return Vec::new(),
+        Err(error) => {
+            status.record::<(), _>(Err(error));
+            return Vec::new();
+        }
     };
     let rows = match stmt.query_map([], |row| {
         let name: String = row.get(1)?;
         Ok(name)
     }) {
         Ok(r) => r,
-        Err(_) => return Vec::new(),
+        Err(error) => {
+            status.record::<(), _>(Err(error));
+            return Vec::new();
+        }
     };
-    rows.flatten().collect()
+    rows.filter_map(|row| status.record(row)).collect()
 }
 
 /// Convert a SQLite row to a JSON Value using known column names.
@@ -584,8 +622,19 @@ fn timestamp_secs_to_ms(secs: f64) -> Option<i64> {
     (secs.is_finite() && secs > 0.0).then(|| (secs * 1000.0).round() as i64)
 }
 
+/// `hermes sessions delete` 要起 Python、打开数据库，偶尔还要等网关放锁。
+const DELETE_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Delete a session from the Hermes SQLite database.
 pub fn delete_session_sqlite(session_id: &str, source: &str) -> Result<bool, String> {
+    delete_session_sqlite_with(session_id, source, delete_session_with_cli)
+}
+
+fn delete_session_sqlite_with(
+    session_id: &str,
+    source: &str,
+    delete_with_cli: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<bool, String> {
     let (db_path, ref_session_id) = parse_sqlite_source(source)
         .ok_or_else(|| format!("Invalid SQLite source reference: {source}"))?;
     let db_path = db_path
@@ -604,24 +653,61 @@ pub fn delete_session_sqlite(session_id: &str, source: &str) -> Result<bool, Str
         return Err("SQLite path does not match expected Hermes database".to_string());
     }
 
-    let conn =
-        Connection::open(&db_path).map_err(|e| format!("Failed to open Hermes database: {e}"))?;
+    match delete_session_rows(&db_path, session_id) {
+        // 新版 Hermes 不许直接删跑过网关的会话（外键 RESTRICT + 触发器）：还有运行记录和
+        // 没跑完的任务要一起处理，只有 Hermes 自己知道怎么收尾，这里不去清它的内部表。
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+            delete_with_cli(session_id).map(|()| true)
+        }
+        result => result.map_err(|e| format!("Failed to delete Hermes session: {e}")),
+    }
+}
 
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| format!("Failed to begin transaction: {e}"))?;
-
+/// 出错时整个事务回滚，连接随函数返回关闭。
+fn delete_session_rows(db_path: &Path, session_id: &str) -> rusqlite::Result<bool> {
+    let conn = Connection::open(db_path)?;
+    let tx = conn.unchecked_transaction()?;
     // Delete messages first (child records)
     let _ = tx.execute("DELETE FROM messages WHERE session_id = ?1", [session_id]);
-
-    let deleted = tx
-        .execute("DELETE FROM sessions WHERE id = ?1", [session_id])
-        .map_err(|e| format!("Failed to delete Hermes session: {e}"))?;
-
-    tx.commit()
-        .map_err(|e| format!("Failed to commit session deletion: {e}"))?;
-
+    let deleted = tx.execute("DELETE FROM sessions WHERE id = ?1", [session_id])?;
+    tx.commit()?;
     Ok(deleted > 0)
+}
+
+fn delete_session_with_cli(session_id: &str) -> Result<(), String> {
+    let failed = |reason: &str| {
+        format!(
+            "Hermes keeps gateway records for this session, so only Hermes can delete it. \
+             `hermes sessions delete {session_id}` failed: {reason}"
+        )
+    };
+    // 以 `-` 开头会被当成选项
+    if session_id.starts_with('-') {
+        return Err(failed("unsupported session ID"));
+    }
+    let hermes_dir = get_hermes_dir();
+    let output = crate::commands::run_detected_tool_command_with_timeout(
+        "hermes",
+        &["sessions", "delete", session_id, "--yes"],
+        Some(DELETE_COMMAND_TIMEOUT),
+        // 会话来自 CC Switch 设置的目录，命令行也必须用同一个
+        &[("HERMES_HOME", hermes_dir.to_string_lossy().into_owned())],
+        &hermes_dir,
+    )
+    .map_err(|error| failed(&error))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    // 拒绝的原因（还有任务在跑等）Hermes 打在 stdout
+    let text = [&output.stdout, &output.stderr]
+        .map(|bytes| crate::commands::decode_command_output(bytes))
+        .join("\n");
+    let reason = text.trim();
+    Err(failed(if reason.is_empty() {
+        "no output"
+    } else {
+        reason
+    }))
 }
 
 pub(crate) fn parse_sqlite_source(source: &str) -> Option<(PathBuf, String)> {
@@ -637,25 +723,18 @@ pub(crate) fn parse_sqlite_source(source: &str) -> Option<(PathBuf, String)> {
 
 // ── JSONL scanning ──────────────────────────────────────────────────
 
-fn scan_sessions_jsonl() -> Vec<SessionMeta> {
+fn scan_sessions_jsonl(status: &mut ScanStatus) -> Vec<SessionMeta> {
     let sessions_dir = get_hermes_sessions_dir();
-    if !sessions_dir.exists() {
-        return Vec::new();
-    }
-
-    let entries = match std::fs::read_dir(&sessions_dir) {
-        Ok(e) => e,
-        Err(_) => return Vec::new(),
-    };
+    let entries = status.entries(&sessions_dir);
 
     let mut sessions = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
         let path = entry.path();
         let ext = path.extension().and_then(|e| e.to_str());
         if ext != Some("jsonl") && ext != Some("json") {
             continue;
         }
-        if let Some(meta) = parse_jsonl_session(&path) {
+        if let Some(meta) = parse_jsonl_session_with_status(&path, status) {
             sessions.push(meta);
         }
     }
@@ -678,9 +757,14 @@ fn jsonl_message(value: &Value) -> Option<(&str, String)> {
     Some((role, text))
 }
 
+#[cfg(test)]
 fn parse_jsonl_session(path: &Path) -> Option<SessionMeta> {
+    parse_jsonl_session_with_status(path, &mut ScanStatus::default())
+}
+
+fn parse_jsonl_session_with_status(path: &Path, status: &mut ScanStatus) -> Option<SessionMeta> {
     // Read head (metadata + first user message) and tail (last timestamp + last message)
-    let (head, tail) = read_head_tail_lines(path, 30, 10).ok()?;
+    let (head, tail) = status.record(read_head_tail_lines(path, 30, 10))?;
 
     let mut first_user_msg: Option<String> = None;
     let mut first_ts: Option<i64> = None;
@@ -1024,6 +1108,76 @@ mod tests {
         )
         .expect("create schema");
         (path, conn)
+    }
+
+    /// 跑过网关的会话有外键 RESTRICT 挡着（Hermes v1.1.2 的 `session_admissions`）：直接删
+    /// 要整个回滚、一条消息也不能少，改由 Hermes 自己删；没有记录的照旧直接删。
+    #[test]
+    #[serial_test::serial]
+    fn sessions_with_gateway_records_are_deleted_by_hermes_itself() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", home.path());
+        let hermes_dir = get_hermes_dir();
+        std::fs::create_dir_all(&hermes_dir).unwrap();
+        let (path, conn) = hermes_db(&hermes_dir);
+        conn.execute_batch(
+            "CREATE TABLE session_admissions (
+                 target_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT);
+             INSERT INTO sessions (id, started_at) VALUES ('plain', 1), ('gateway', 1);
+             INSERT INTO messages (session_id, role, content, timestamp)
+                 VALUES ('plain', 'user', 'a', 1), ('gateway', 'user', 'b', 1);
+             INSERT INTO session_admissions VALUES ('gateway');",
+        )
+        .unwrap();
+        let source = |id: &str| format!("sqlite:{}#{id}", path.display());
+        let messages = |id: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE session_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+
+        let deleted = delete_session_sqlite_with("plain", &source("plain"), |_| {
+            panic!("no gateway records: no need for the CLI")
+        });
+        assert_eq!(deleted, Ok(true));
+        assert_eq!(messages("plain"), 0);
+
+        let refused = delete_session_sqlite_with("gateway", &source("gateway"), |id| {
+            Err(format!("{id} is busy"))
+        });
+        assert_eq!(refused, Err("gateway is busy".to_string()));
+        assert_eq!(messages("gateway"), 1, "a refused delete loses nothing");
+
+        let deleted = delete_session_sqlite_with("gateway", &source("gateway"), |_| Ok(()));
+        assert_eq!(deleted, Ok(true));
+    }
+
+    #[test]
+    fn sqlite_scan_distinguishes_failure_missing_and_empty_database() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("state.db");
+        let mut missing = ScanStatus::default();
+        assert!(scan_sessions_sqlite_at_with_status(&path, &mut missing).is_empty());
+        assert!(!missing.incomplete);
+        std::fs::write(&path, "not a SQLite database").unwrap();
+        let mut failed = ScanStatus::default();
+        assert!(scan_sessions_sqlite_at_with_status(&path, &mut failed).is_empty());
+        assert!(failed.incomplete);
+        std::fs::remove_file(&path).unwrap();
+        let (_, conn) = hermes_db(dir.path());
+        drop(conn);
+        let mut recovered = ScanStatus::default();
+        assert!(scan_sessions_sqlite_at_with_status(&path, &mut recovered).is_empty());
+        assert!(!recovered.incomplete);
     }
 
     fn insert_message(conn: &Connection, session: &str, role: &str, content: &str, ts: f64) {

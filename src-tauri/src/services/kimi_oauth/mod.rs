@@ -269,7 +269,7 @@ fn new_account(
 /// in CC Switch's language, so separate accounts sit next to it in the model
 /// picker as `Kimi 订阅 <nickname>`. Kimi only ships Chinese and English.
 fn subscription_label() -> String {
-    if crate::tray::tray_language().starts_with("zh") {
+    if matches!(crate::tray::tray_language().as_str(), "zh" | "zh-TW") {
         "Kimi 订阅".into()
     } else {
         "Kimi Subscription".into()
@@ -644,10 +644,14 @@ impl KimiOAuthManager {
         }
     }
 
-    pub async fn status(&self) -> Result<KimiOAuthStatus, String> {
+    /// `identify` asks Kimi for the nickname of accounts whose token changed; with it
+    /// false nothing is sent to Kimi (manual-only quota).
+    pub async fn status(&self, identify: bool) -> Result<KimiOAuthStatus, String> {
         let home = kimi_config::data_dir();
         let store = self.store();
-        account::identify_accounts(&home, &store).await;
+        if identify {
+            account::identify_accounts(&home, &store).await;
+        }
         accounts_status(&home, &store)
     }
 

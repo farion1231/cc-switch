@@ -49,11 +49,29 @@ const MINIMAX_M31_VARIANTS = {
   max: { reasoningEffort: "max" },
 };
 
+// DeepSeek-Flash accepts reasoning_effort none (unlike M4 / M3.1-Flash).
+const MINIMAX_DEEPSEEK_FLASH_VARIANTS = {
+  none: { reasoningEffort: "none" },
+  low: { reasoningEffort: "low" },
+  medium: { reasoningEffort: "medium" },
+  high: { reasoningEffort: "high" },
+  xhigh: { reasoningEffort: "xhigh" },
+  max: { reasoningEffort: "max" },
+};
+
 export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
   string,
   PresetModelVariant[]
 > = {
   "@ai-sdk/openai-compatible": [
+    {
+      id: "MiniMax-M4",
+      name: "MiniMax M4",
+      contextLimit: 1000000,
+      outputLimit: 131072,
+      modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_M31_VARIANTS,
+    },
     {
       id: "MiniMax-M3.1-Flash",
       name: "MiniMax M3.1 Flash",
@@ -63,11 +81,12 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
       variants: MINIMAX_M31_VARIANTS,
     },
     {
-      id: "MiniMax-M3",
-      name: "MiniMax M3",
+      id: "DeepSeek-Flash",
+      name: "DeepSeek Flash",
       contextLimit: 1000000,
-      outputLimit: 131072,
+      outputLimit: 393216,
       modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_DEEPSEEK_FLASH_VARIANTS,
     },
     {
       id: "glm-5.1",
@@ -328,7 +347,372 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
   ],
 };
 
+// Model lists that several presets share, each named after the first preset
+// that uses it. Every call builds fresh objects, so presets never share state.
+const kimiModels = (): OpenCodeProviderConfig["models"] => ({
+  // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
+  // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
+  "kimi-k3.1-pro": { name: "Kimi K3.1 Pro", reasoning: true },
+  "kimi-k3.2-flash": {
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+  "kimi-k3": { name: "Kimi K3", reasoning: true },
+});
+
+const kimiForCodingModels = (): OpenCodeProviderConfig["models"] => ({
+  // 套餐里的 ID 没有 kimi- 前缀；不标 video：Anthropic 接口能否收视频未核实
+  "k3.2-flash": {
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "kimi-for-coding": { name: "Kimi For Coding", reasoning: true },
+});
+
+const apiNebulaModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+  "gpt-6-astra": {
+    name: "GPT-6 Astra",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const aiCodeMirrorModels = (): OpenCodeProviderConfig["models"] => ({
+  "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
+  "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
+});
+
+const stringAiModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+  "gpt-6-astra": { name: "GPT-6 Astra", reasoning: true },
+});
+
+const fennoAiModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+});
+
+const apioneModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const runApiModels = (): OpenCodeProviderConfig["models"] => ({
+  "claude-sonnet-5-5": {
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-haiku-5-5": {
+    name: "Claude Haiku 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-opus-5-5": {
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-fable-5-1": {
+    name: "Claude Fable 5.1",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const openModelModels = (): OpenCodeProviderConfig["models"] => ({
+  "claude-fable-5-1": {
+    name: "Claude Fable 5.1",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-opus-5-5": {
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-sonnet-5-5": {
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-haiku-5-5": {
+    name: "Claude Haiku 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const grooRouteProModels = (): OpenCodeProviderConfig["models"] => ({
+  "claude-opus-5-5": {
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-sonnet-5-5": {
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const api88Models = (): OpenCodeProviderConfig["models"] => ({
+  "claude-opus-5-5": {
+    name: "Claude Opus 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-sonnet-5-5": {
+    name: "Claude Sonnet 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-haiku-5-5": {
+    name: "Claude Haiku 5.5",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-fable-5-1": {
+    name: "Claude Fable 5.1",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const apikeyFunModels = (): OpenCodeProviderConfig["models"] => ({
+  "claude-fable-5-1": {
+    name: "Claude Fable 5.1",
+    reasoning: true,
+    limit: { context: 1000000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
+  "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
+  "claude-haiku-5-5": { name: "Claude Haiku 5.5", reasoning: true },
+});
+
+const volcengineAgentPlanModels = (): OpenCodeProviderConfig["models"] => ({
+  "ark-code-latest": {
+    name: "Ark Code Latest",
+  },
+});
+
+const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "gpt-6-sol": {
+    name: "GPT-6 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "gpt-6-astra": {
+    name: "GPT-6 Astra",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const laysoModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "gpt-6.3-astra": {
+    name: "GPT-6.3 Astra",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "deepseek-v4.1-flash": {
+    name: "DeepSeek V4.1 Flash",
+    reasoning: true,
+    limit: { context: 1000000, output: 384000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const modelflareModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "gpt-6-astra": {
+    name: "GPT-6 Astra",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const zhipuGlmModels = (): OpenCodeProviderConfig["models"] => ({
+  "glm-5.4": {
+    name: "GLM-5.4",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "glm-5.3": { name: "GLM-5.3", reasoning: true },
+  "glm-5.3-flash": {
+    name: "GLM-5.3-Flash",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const tencentTokenPlanEnterpriseLiteModels =
+  (): OpenCodeProviderConfig["models"] => ({
+    auto: { name: "Auto" },
+  });
+
+const qwen4MaxModels = (): OpenCodeProviderConfig["models"] => ({
+  "qwen4-max": {
+    name: "Qwen4 Max",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+});
+
+const qwenAiPlatformModels = (): OpenCodeProviderConfig["models"] => ({
+  "qwen3.8-max": {
+    name: "Qwen3.8 Max",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+  "qwen3.8-flash": {
+    name: "Qwen3.8 Flash",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+});
+
+const qwenCloudModels = (): OpenCodeProviderConfig["models"] => ({
+  "qwen3.8-max": {
+    name: "Qwen3.8 Max",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+  "qwen3.8-flash": {
+    name: "Qwen3.8 Flash",
+    reasoning: true,
+    limit: { context: 983616, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
+  "qwen3.7-max": { name: "Qwen3.7 Max", reasoning: true },
+});
+
+const stepFunModels = (): OpenCodeProviderConfig["models"] => ({
+  "step-5": {
+    name: "Step 5",
+    reasoning: true,
+    limit: { context: 1000000, output: 64000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "step-3.5-flash-2603": { name: "Step 3.5 Flash 2603", reasoning: true },
+  "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
+  "step-3.7-flash": {
+    name: "Step 3.7 Flash",
+    reasoning: true,
+    limit: { context: 256000, output: 256000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const streamLakeModels = (): OpenCodeProviderConfig["models"] => ({
+  "kat-coder-pro-v2.5": {
+    name: "KAT-Coder Pro V2.5",
+    limit: { context: 256000, output: 80000 },
+  },
+});
+
+const miniMaxPaygModels = (): OpenCodeProviderConfig["models"] => ({
+  "MiniMax-M4": {
+    name: "MiniMax M4",
+    reasoning: true,
+    limit: { context: 1000000, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_M31_VARIANTS,
+  },
+  "MiniMax-M3.1-Flash": {
+    name: "MiniMax M3.1 Flash",
+    reasoning: true,
+    limit: { context: 1000000, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_M31_VARIANTS,
+  },
+});
+
+const miniMaxPlanModels = (): OpenCodeProviderConfig["models"] => ({
+  ...miniMaxPaygModels(),
+  "DeepSeek-Flash": {
+    name: "DeepSeek Flash",
+    reasoning: true,
+    limit: { context: 1000000, output: 393216 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_DEEPSEEK_FLASH_VARIANTS,
+  },
+});
+
 export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
+  {
+    name: "TokenPlus",
+    websiteUrl: "https://www.tokenplus.cn/",
+    apiKeyUrl: "https://www.tokenplus.cn/workspace",
+    category: "aggregator",
+    partnerPromotionKey: "tokenplus",
+    icon: "tokenplus",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "TokenPlus",
+      options: { baseURL: "https://api.tokenplus.cn/v1", apiKey: "" },
+      models: {
+        "deepseek/deepseek-v4.1-flash-1017": {
+          name: "DeepSeek V4.1 Flash 1017",
+          reasoning: true,
+        },
+        "z-ai/glm-5.3-flash": { name: "GLM 5.3 Flash", reasoning: true },
+        "moonshot-ai/kimi-k3.1-pro": { name: "Kimi K3.1 Pro", reasoning: true },
+        "minimax/m3.1-flash": { name: "MiniMax M3.1 Flash", reasoning: true },
+      },
+    },
+  },
   // ===== 赞助商预设：文件顺序与 README 赞助商表对齐（仅维护约定；应用内一律按显示名排序，不置顶）=====
   {
     name: "Kimi",
@@ -347,27 +731,11 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "kimi-k2.7-code": { name: "Kimi K2.7 Code", reasoning: true },
-        "kimi-k3": { name: "Kimi K3", reasoning: true },
-        "kimi-k2.7-code-highspeed": {
-          name: "Kimi K2.7 Code HighSpeed",
-          reasoning: true,
-          limit: { context: 262144, output: 262144 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "kimi-k2.6": {
-          name: "Kimi K2.6",
-          reasoning: true,
-          limit: { context: 262144, output: 262144 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: kimiModels(),
     },
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -399,27 +767,11 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "kimi-k2.7-code": { name: "Kimi K2.7 Code", reasoning: true },
-        "kimi-k3": { name: "Kimi K3", reasoning: true },
-        "kimi-k2.7-code-highspeed": {
-          name: "Kimi K2.7 Code HighSpeed",
-          reasoning: true,
-          limit: { context: 262144, output: 262144 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "kimi-k2.6": {
-          name: "Kimi K2.6",
-          reasoning: true,
-          limit: { context: 262144, output: 262144 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: kimiModels(),
     },
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -450,13 +802,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "kimi-for-coding": { name: "Kimi For Coding", reasoning: true },
-      },
+      models: kimiForCodingModels(),
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -487,13 +836,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "kimi-for-coding": { name: "Kimi For Coding", reasoning: true },
-      },
+      models: kimiForCodingModels(),
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -511,13 +857,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
 
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register?aff=cc-switch",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register?aff=cc-switch",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "PackyCode",
       options: {
-        baseURL: "https://www.packyapi.ai/v1",
+        baseURL: "https://www.packyapi.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -556,25 +902,17 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai/VjM74M",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "APINebula",
       options: {
-        baseURL: "https://apinebula.ai/v1",
+        baseURL: "https://apinebula.cc/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apiNebulaModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -590,20 +928,17 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register?invitecode=9915W3",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "AICodeMirror",
       options: {
-        baseURL: "https://api.aicodemirror.ai/api/claudecode",
+        baseURL: "https://api.aicodemirror.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
-        "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
-      },
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -658,6 +993,32 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     icon: "haoai",
   },
   {
+    name: "StringAI",
+    websiteUrl: "https://www.string.ink",
+    apiKeyUrl: "https://www.string.ink/register?ref=661AE533A60AF110",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "StringAI",
+      options: {
+        baseURL: "https://www.string.ink/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: stringAiModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "stringai",
+    icon: "stringai",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
     name: "FennoAI",
     websiteUrl: "https://api.fenno.ai",
     apiKeyUrl:
@@ -670,9 +1031,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-      },
+      models: fennoAiModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -688,47 +1047,116 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register?aff=iOKB",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register?aff=iOKB",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "RunAPI",
       options: {
-        baseURL: "https://runapi.host",
+        baseURL: "https://runapi.site",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: runApiModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "runapi",
+    icon: "runapi",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "LAYSO AI",
+    websiteUrl: "https://layso.ai",
+    apiKeyUrl: "https://www.layso.ai/?aff=ccswitch",
+    // Chat Completions 入口 /v1；GPT 各分组都有这两个 GPT 型号，DeepSeek 要 Key 选了它的分组或自动路由
+    // （layso.ai/api/pricing，2026-12-26），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "LAYSO AI",
+      options: {
+        baseURL: "https://api.layso.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "layso",
+    icon: "layso",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "ModelGo",
+    websiteUrl: "https://modelgo.ai",
+    apiKeyUrl:
+      "https://modelgo.ai/?utm_source=cc-switch&utm_medium=sponsorship&utm_content=app&campaign_id=cc-switch&ad_group_id=app",
+    // 文档 modelgo.ai/docs/agents：OpenAI 兼容入口 /v1，走 Chat Completions；型号见
+    // modelgo.ai/models（2026-12-16），未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "ModelGo",
+      options: {
+        baseURL: "https://api.modelgo.ai/v1",
         apiKey: "",
         setCacheKey: true,
       },
       models: {
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
+        ...modelflareModels(),
+        "deepseek-flash": {
+          name: "DeepSeek V4.1 Flash",
           reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
+          limit: { context: 1000000, output: 384000 },
           modalities: { input: ["text", "image"], output: ["text"] },
         },
       },
     },
     category: "aggregator",
     isPartner: true,
-    partnerPromotionKey: "runapi",
-    icon: "runapi",
+    partnerPromotionKey: "modelgo",
+    icon: "modelgo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "WahoAI",
+      options: {
+        baseURL: "https://www.wahoai.com/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -749,32 +1177,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -800,20 +1203,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: grooRouteProModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -823,48 +1213,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
-    isPartner: true,
-    partnerPromotionKey: "grooroute",
     icon: "grooroute",
-  },
-  {
-    name: "DIT.ai",
-    websiteUrl: "https://dit.ai",
-    apiKeyUrl: "https://dit.ai?utm_source=ccswitch",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "DIT.ai",
-      options: {
-        baseURL: "https://api.dit.ai/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "dit",
-    icon: "dit",
   },
   {
     name: "BuyToken",
@@ -878,20 +1227,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: grooRouteProModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -904,51 +1240,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "buytoken",
     icon: "buytoken",
-  },
-  {
-    name: "V-API",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup?aff=URNP",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "V-API",
-      options: {
-        baseURL: "https://api.gpt.ge/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "vapi",
-    icon: "vapi",
   },
   {
     name: "TokenFactory",
@@ -1062,6 +1353,84 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
+    name: "SudoCode.chat",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.chat",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
+    settingsConfig: {
+      npm: "@ai-sdk/openai",
+      name: "SudoCode.chat",
+      options: {
+        baseURL: "https://api.sudocode.chat/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
+          reasoning: true,
+          limit: { context: 272000, output: 128000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "gpt-6-sol": {
+          name: "GPT-6 Sol",
+          reasoning: true,
+          limit: { context: 272000, output: 128000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "gpt-6-luna": {
+          name: "GPT-6 Luna",
+          reasoning: true,
+          limit: { context: 272000, output: 128000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "gpt-6-astra": {
+          name: "GPT-6 Astra",
+          reasoning: true,
+          limit: { context: 272000, output: 128000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+      },
+    },
+    category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "sudocode",
+    icon: "sudocode",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "SudoCode.us",
+    family: "sudocode",
+    websiteUrl: "https://sudocode.us",
+    apiKeyUrl: "https://sudocode.us",
+    settingsConfig: {
+      npm: "@ai-sdk/openai",
+      name: "SudoCode.us",
+      options: {
+        baseURL: "https://sudocode.us/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: sudoCodeUsModels(),
+    },
+    category: "third_party",
+    isPartner: true,
+    icon: "sudocode-us",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
     name: "AIGoCode",
     websiteUrl: "https://aigocode.net",
     apiKeyUrl: "https://aigocode.net/invite/CC-SWITCH",
@@ -1111,8 +1480,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -1161,10 +1530,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
-        "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
-      },
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1191,15 +1557,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1212,51 +1570,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
-  },
-  {
-    name: "OspreyAI",
-    websiteUrl: "https://open.ospreyai.cn",
-    apiKeyUrl: "https://open.ospreyai.cn",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "OspreyAI",
-      options: {
-        baseURL: "https://open.ospreyai.cn/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    isPartner: true,
-    partnerPromotionKey: "ospreyai",
-    icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
@@ -1306,42 +1619,17 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up?aff=HSGY",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up?aff=HSGY",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "88API",
       options: {
-        baseURL: "https://api.88api.ai/v1",
+        baseURL: "https://api.88api.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: api88Models(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1363,21 +1651,11 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "APIKEY.FUN",
       options: {
-        baseURL: "https://api.apikey.fan/v1",
+        baseURL: "https://ai.api.tm/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
-        "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
-        "claude-haiku-5-5": { name: "Claude Haiku 5.5", reasoning: true },
-      },
+      models: apikeyFunModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1393,42 +1671,17 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes",
-    apiKeyUrl: "https://9527.codes/register?aff=e5zI",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "9527CODE",
       options: {
-        baseURL: "https://9527.codes/v1",
+        baseURL: "https://9527code.fun/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: runApiModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1454,15 +1707,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     icon: "code0",
@@ -1476,19 +1721,19 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "TeamoRouter",
-    websiteUrl: "https://teamorouter.cn",
+    websiteUrl: "https://teamorouter.com",
     apiKeyUrl:
-      "https://teamorouter.cn/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
+      "https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "TeamoRouter",
       options: {
-        baseURL: "https://api.teamorouter.cn/v1",
+        baseURL: "https://api.teamorouter.com/v1",
         apiKey: "",
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
         "gpt-6-astra": {
           name: "GPT-6 Astra",
           reasoning: true,
@@ -1512,14 +1757,14 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "TeamoRouter Claude",
-    websiteUrl: "https://teamorouter.cn",
+    websiteUrl: "https://teamorouter.com",
     apiKeyUrl:
-      "https://teamorouter.cn/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
+      "https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "TeamoRouter Claude",
       options: {
-        baseURL: "https://api.teamorouter.cn/v1",
+        baseURL: "https://api.teamorouter.com/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -1612,32 +1857,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: runApiModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1667,11 +1887,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "ark-code-latest": {
-          name: "Ark Code Latest",
-        },
-      },
+      models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
     isPartner: true,
@@ -1702,11 +1918,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "ark-code-latest": {
-          name: "Ark Code Latest",
-        },
-      },
+      models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
     isPartner: true,
@@ -1735,11 +1947,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "ark-code-latest": {
-          name: "Ark Code Latest",
-        },
-      },
+      models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
     isPartner: true,
@@ -1803,15 +2011,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1838,8 +2038,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
         },
@@ -1851,8 +2051,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "ccsub",
     icon: "ccsub",
     templateValues: {
       apiKey: {
@@ -1874,10 +2072,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
-        "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
-      },
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -1972,7 +2167,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        // 2026-12-11：第一个 key 是默认。日常用 Sol，Astra 留给最难的任务。
+        // API 窗口 1,050,000；这里不写 limit，交给 models.dev 元数据。
+        "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+        "gpt-6.3-astra": { name: "GPT-6.3 Astra", reasoning: true },
         "gpt-6-luna": { name: "GPT-6 Luna", reasoning: true },
       },
     },
@@ -1999,13 +2197,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-      },
+      models: fennoAiModels(),
     },
     category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
     templateValues: {
@@ -2028,10 +2222,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
-        "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
-      },
+      models: aiCodeMirrorModels(),
     },
     category: "third_party",
     isPartner: true,
@@ -2094,14 +2285,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
-        "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
-      },
+      models: aiCodeMirrorModels(),
     },
     category: "aggregator",
-    isPartner: true,
-    partnerPromotionKey: "dmxapi",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -2110,104 +2296,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     icon: "dmxapi",
-  },
-  {
-    name: "SudoCode.chat",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.chat",
-    apiKeyUrl:
-      "https://sudocode.chat/sign-up?aff=CC-SWITCH&utm_source=cc-switch&utm_medium=sponsor&utm_campaign=ccswitch",
-    settingsConfig: {
-      npm: "@ai-sdk/openai",
-      name: "SudoCode.chat",
-      options: {
-        baseURL: "https://api.sudocode.chat/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-sol": {
-          name: "GPT-6 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-luna": {
-          name: "GPT-6 Luna",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "third_party",
-    isPartner: true,
-    partnerPromotionKey: "sudocode",
-    icon: "sudocode",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-  },
-  {
-    name: "SudoCode.us",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.us",
-    apiKeyUrl: "https://sudocode.us",
-    settingsConfig: {
-      npm: "@ai-sdk/openai",
-      name: "SudoCode.us",
-      options: {
-        baseURL: "https://sudocode.us/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-sol": {
-          name: "GPT-6 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "third_party",
-    isPartner: true,
-    icon: "sudocode-us",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
   },
   {
     name: "XycAi",
@@ -2221,15 +2309,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -2258,20 +2338,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: modelflareModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -2300,8 +2367,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -2347,20 +2414,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: modelflareModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -2373,6 +2427,88 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "alltokens_si",
     icon: "alltokens-si",
+  },
+  {
+    name: "APIONE",
+    websiteUrl: "https://apione.ai",
+    apiKeyUrl: "https://apione.ai/zh?source=ccswitch",
+    // 文档 apione.ai/docs/guides/codex.md：base_url=https://api.apione.ai/v1、wire_api=responses；
+    // gpt-6.2-sol 见模型广场 apione.ai/zh/models（2026-11-28），/v1/models 要 Key，未用真 Key 验证
+    settingsConfig: {
+      npm: "@ai-sdk/openai",
+      name: "APIONE",
+      options: {
+        baseURL: "https://api.apione.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: apioneModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "apione",
+    icon: "apione",
+  },
+  {
+    name: "DeepRouter",
+    websiteUrl: "https://deeprouter.top",
+    apiKeyUrl: "https://deeprouter.top/?from=ccswitch",
+    settingsConfig: {
+      npm: "@ai-sdk/anthropic",
+      name: "DeepRouter",
+      options: {
+        baseURL: "https://deeprouter.top/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: grooRouteProModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "deeprouter",
+    icon: "deeprouter",
+  },
+  {
+    name: "FastAIToken",
+    websiteUrl: "https://www.fastaitoken.com",
+    apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
+    // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
+    // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
+    settingsConfig: {
+      npm: "@ai-sdk/openai",
+      name: "FastAIToken",
+      options: {
+        baseURL: "https://www.fastaitoken.com/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: apioneModels(),
+    },
+    category: "aggregator",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+    isPartner: true,
+    partnerPromotionKey: "fastaitoken",
+    icon: "fastaitoken",
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
   {
@@ -2388,17 +2524,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": { name: "Claude Opus 5.5", reasoning: true },
-        "claude-sonnet-5-5": { name: "Claude Sonnet 5.5", reasoning: true },
-        "claude-haiku-5-5": { name: "Claude Haiku 5.5", reasoning: true },
-      },
+      models: apikeyFunModels(),
     },
     category: "aggregator",
     icon: "tuzi",
@@ -2422,15 +2548,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apiNebulaModels(),
     },
     category: "aggregator",
     icon: "amux",
@@ -2542,15 +2660,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "glm-5.3": { name: "GLM-5.3", reasoning: true },
-        "glm-5.3-flash": {
-          name: "GLM-5.3-Flash",
-          reasoning: true,
-          limit: { context: 1048576, output: 131072 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: zhipuGlmModels(),
     },
     category: "cn_official",
     icon: "zhipu",
@@ -2583,15 +2693,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "glm-5.3": { name: "GLM-5.3", reasoning: true },
-        "glm-5.3-flash": {
-          name: "GLM-5.3-Flash",
-          reasoning: true,
-          limit: { context: 1048576, output: 131072 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: zhipuGlmModels(),
     },
     category: "cn_official",
     icon: "zhipu",
@@ -2835,9 +2937,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         baseURL: "https://tokenhub.tencentmaas.com/plan/v3",
         apiKey: "",
       },
-      models: {
-        auto: { name: "Auto" },
-      },
+      models: tencentTokenPlanEnterpriseLiteModels(),
     },
     category: "cn_official",
     icon: "tencent",
@@ -2872,9 +2972,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         baseURL: "https://tokenhub-intl.tencentcloudmaas.com/plan/v3",
         apiKey: "",
       },
-      models: {
-        auto: { name: "Auto" },
-      },
+      models: tencentTokenPlanEnterpriseLiteModels(),
     },
     category: "cn_official",
     icon: "tencent",
@@ -2946,24 +3044,11 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/openai-compatible",
       name: "千问AI平台",
       options: {
-        baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        baseURL: "https://maas.qianwenaiapi.com/compatible-mode/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "qwen3.8-max": {
-          name: "Qwen3.8 Max",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-        "qwen3.8-flash": {
-          name: "Qwen3.8 Flash",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-      },
+      models: qwenAiPlatformModels(),
     },
     category: "cn_official",
     icon: "qianwenai",
@@ -2971,8 +3056,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     templateValues: {
       baseURL: {
         label: "Base URL",
-        placeholder: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        defaultValue: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        placeholder: "https://maas.qianwenaiapi.com/compatible-mode/v1",
+        defaultValue: "https://maas.qianwenaiapi.com/compatible-mode/v1",
         editorValue: "",
       },
       apiKey: {
@@ -2994,25 +3079,11 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "千问AI平台 Token Plan",
       options: {
-        baseURL:
-          "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1",
+        baseURL: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "qwen3.8-max": {
-          name: "Qwen3.8 Max",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-        "qwen3.8-flash": {
-          name: "Qwen3.8 Flash",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-      },
+      models: { ...qwen4MaxModels(), ...qwenAiPlatformModels() },
     },
     category: "cn_official",
     icon: "qianwenai",
@@ -3021,9 +3092,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       baseURL: {
         label: "Base URL",
         placeholder:
-          "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1",
+          "https://token-plan.maas.qianwenaiapi.com/apps/anthropic/v1",
         defaultValue:
-          "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic/v1",
+          "https://token-plan.maas.qianwenaiapi.com/apps/anthropic/v1",
         editorValue: "",
       },
       apiKey: {
@@ -3047,25 +3118,12 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/openai-compatible",
       name: "QwenCloud",
       options: {
-        baseURL: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        baseURL:
+          "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "qwen3.8-max": {
-          name: "Qwen3.8 Max",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-        "qwen3.8-flash": {
-          name: "Qwen3.8 Flash",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-        "qwen3.7-max": { name: "Qwen3.7 Max", reasoning: true },
-      },
+      models: qwenCloudModels(),
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -3073,8 +3131,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     templateValues: {
       baseURL: {
         label: "Base URL",
-        placeholder: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-        defaultValue: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        placeholder:
+          "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
+        defaultValue:
+          "https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1",
         editorValue: "",
       },
       apiKey: {
@@ -3134,26 +3194,11 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/anthropic",
       name: "QwenCloud Token Plan",
       options: {
-        baseURL:
-          "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1",
+        baseURL: "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "qwen3.8-max": {
-          name: "Qwen3.8 Max",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-        "qwen3.8-flash": {
-          name: "Qwen3.8 Flash",
-          reasoning: true,
-          limit: { context: 983616, output: 131072 },
-          modalities: { input: ["text", "image", "video"], output: ["text"] },
-        },
-        "qwen3.7-max": { name: "Qwen3.7 Max", reasoning: true },
-      },
+      models: { ...qwen4MaxModels(), ...qwenCloudModels() },
     },
     category: "cn_official",
     icon: "qwencloud",
@@ -3162,9 +3207,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       baseURL: {
         label: "Base URL",
         placeholder:
-          "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1",
+          "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
         defaultValue:
-          "https://token-plan.ap-southeast-1.maas.aliyuncs.com/apps/anthropic/v1",
+          "https://token-plan.maas.qwencloudapi.com/apps/anthropic/v1",
         editorValue: "",
       },
       apiKey: {
@@ -3188,26 +3233,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "step-3.5-flash-2603": { name: "Step 3.5 Flash 2603", reasoning: true },
-        "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
-        "step-3.7-flash": {
-          name: "Step 3.7 Flash",
-          reasoning: true,
-          limit: { context: 256000, output: 256000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "step-5-preview": {
-          name: "Step 5 Preview",
-          reasoning: true,
-          limit: { context: 1000000, output: 64000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: stepFunModels(),
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3235,26 +3264,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         baseURL: "https://api.stepfun.ai/step_plan/v1",
         apiKey: "",
       },
-      models: {
-        "step-3.5-flash-2603": { name: "Step 3.5 Flash 2603", reasoning: true },
-        "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
-        "step-3.7-flash": {
-          name: "Step 3.7 Flash",
-          reasoning: true,
-          limit: { context: 256000, output: 256000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "step-5-preview": {
-          name: "Step 5 Preview",
-          reasoning: true,
-          limit: { context: 1000000, output: 64000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: stepFunModels(),
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3282,6 +3295,12 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
+        "step-5": {
+          name: "Step 5",
+          reasoning: true,
+          limit: { context: 1000000, output: 64000 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
         "step-3.5-flash": { name: "Step 3.5 Flash", reasoning: true },
         "step-3.7-flash": {
           name: "Step 3.7 Flash",
@@ -3289,17 +3308,10 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
           limit: { context: 256000, output: 256000 },
           modalities: { input: ["text", "image"], output: ["text"] },
         },
-        "step-5-preview": {
-          name: "Step 5 Preview",
-          reasoning: true,
-          limit: { context: 1000000, output: 64000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
       },
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -3356,12 +3368,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "kat-coder-pro-v2.5": {
-          name: "KAT-Coder Pro V2.5",
-          limit: { context: 256000, output: 80000 },
-        },
-      },
+      models: streamLakeModels(),
     },
     category: "cn_official",
     templateValues: {
@@ -3387,12 +3394,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "kat-coder-pro-v2.5": {
-          name: "KAT-Coder Pro V2.5",
-          limit: { context: 256000, output: 80000 },
-        },
-      },
+      models: streamLakeModels(),
     },
     category: "cn_official",
     templateValues: {
@@ -3417,8 +3419,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "LongCat-2.0": {
-          name: "LongCat 2.0",
+        "LongCat-2.5": {
+          name: "LongCat 2.5",
           options: { thinking: { type: "disabled" } },
         },
       },
@@ -3441,8 +3443,45 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
+    name: "XingChenAGI",
+    websiteUrl: "https://www.teleai.com.cn",
+    apiKeyUrl:
+      "https://console.teleai.com.cn/model-service-web/system-management/api-key",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "XingChenAGI",
+      options: {
+        baseURL: "https://api-maas.teleai.com.cn/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "Xing4.1-Preview": {
+          name: "Xing4.1-Preview",
+          limit: { context: 1024000, output: 128000 },
+        },
+      },
+    },
+    category: "cn_official",
+    icon: "xingchenagi",
+    templateValues: {
+      baseURL: {
+        label: "Base URL",
+        placeholder: "https://api-maas.teleai.com.cn/v1",
+        defaultValue: "https://api-maas.teleai.com.cn/v1",
+        editorValue: "",
+      },
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
@@ -3454,21 +3493,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "MiniMax-M3.1-Flash": {
-          name: "MiniMax M3.1 Flash",
-          reasoning: true,
-          limit: { context: 1000000, output: 131072 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-          variants: MINIMAX_M31_VARIANTS,
-        },
-        "MiniMax-M3": {
-          name: "MiniMax M3",
-          reasoning: true,
-          limit: { context: 1000000, output: 131072 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -3488,6 +3513,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -3499,21 +3525,73 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "MiniMax-M3.1-Flash": {
-          name: "MiniMax M3.1 Flash",
-          reasoning: true,
-          limit: { context: 1000000, output: 131072 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-          variants: MINIMAX_M31_VARIANTS,
-        },
-        "MiniMax-M3": {
-          name: "MiniMax M3",
-          reasoning: true,
-          limit: { context: 1000000, output: 131072 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
+      models: miniMaxPlanModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
       },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "MiniMax Pay-as-you-go",
+      options: {
+        baseURL: "https://api.minimax.cn/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "MiniMax Pay-as-you-go en",
+      options: {
+        baseURL: "https://api.minimax.io/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: miniMaxPaygModels(),
     },
     category: "cn_official",
     theme: {
@@ -3652,7 +3730,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       npm: "@ai-sdk/openai-compatible",
       name: "OpenCode Go",
       options: {
-        baseURL: "https://opencode.ai/zen/go/v1",
+        baseURL: "https://opencode.ai/inference/go/openai/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -3660,13 +3738,128 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         "glm-5.3": { name: "GLM 5.3", reasoning: true },
         "glm-5.3-flash": { name: "GLM 5.3 Flash", reasoning: true },
         "kimi-k3.1-pro": { name: "Kimi K3.1 Pro", reasoning: true },
-        "deepseek-v4.1-flash": { name: "DeepSeek V4.1 Flash", reasoning: true },
+        // OpenCode Go 的 DeepSeek V4.1 Flash 只收 low / high / max（models.dev
+        // opencode-go 的 reasoning_options）；OpenCode 给 openai-compatible 默认生成
+        // low / medium / high，故禁用 medium、补上 max
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { disabled: true },
+            high: { reasoningEffort: "high" },
+            max: { reasoningEffort: "max" },
+          },
+        },
         "mimo-v2.6-pro": { name: "MiMo V2.6 Pro", reasoning: true },
       },
     },
     category: "third_party",
     icon: "opencode",
     iconColor: "#211E1E",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "OpenKodo",
+    websiteUrl: "https://openkodo.ai",
+    apiKeyUrl: "https://openkodo.ai/dashboard/keys",
+    // 文档 openkodo.ai/docs/api：Chat Completions 走 /v1。只列 Lite 起每档套餐都含的
+    // 型号，窗口与最大输出取 api.openkodo.ai/api/public/models（2026-12-16），Lite 真 Key 实测通过（2026-12-16）
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "OpenKodo",
+      options: {
+        baseURL: "https://api.openkodo.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        // 网关声明该型号只收 none / low / high / max；OpenCode 默认会生成 medium
+        "deepseek-v4.1-flash-1214": {
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 65536 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { disabled: true },
+            high: { reasoningEffort: "high" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "glm-5.3": {
+          name: "GLM-5.3",
+          reasoning: true,
+          limit: { context: 1000000, output: 131072 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 131072 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "openkodo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "ok_live_...",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "OpenDesign",
+    websiteUrl: "https://open-design.ai",
+    apiKeyUrl: "https://open-design.ai/cloud/api-keys",
+    // 型号页 router.open-design.ai/models/<型号>：Chat Completions 走 /v1。只列最低档 Go 就含的
+    // 型号，窗口与最大输出取自型号页（2026-12-18），未经 Key 实测
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "OpenDesign",
+      options: {
+        baseURL: "https://amr-link.open-design.ai/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: {
+        "deepseek-v4.1-flash": {
+          name: "DeepSeek V4.1 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 393216 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+          variants: {
+            low: { reasoningEffort: "low" },
+            medium: { reasoningEffort: "medium" },
+            high: { reasoningEffort: "high" },
+            max: { reasoningEffort: "max" },
+          },
+        },
+        "glm-5.3-flash": {
+          name: "GLM-5.3 Flash",
+          reasoning: true,
+          limit: { context: 1000000, output: 131072 },
+          modalities: { input: ["text", "image"], output: ["text"] },
+        },
+        "minimax-m4": {
+          name: "MiniMax M4",
+          reasoning: true,
+          limit: { context: 1000000, output: 32000 },
+          modalities: { input: ["text"], output: ["text"] },
+        },
+      },
+    },
+    category: "third_party",
+    icon: "opendesign",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -3782,32 +3975,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: runApiModels(),
     },
     category: "aggregator",
     icon: "aihubmix",
@@ -3930,7 +4098,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
           name: "Claude Fable 5.1",
           reasoning: true,
         },
-        "openai/gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        "openai/gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
         "openai/gpt-6-astra": { name: "GPT-6 Astra", reasoning: true },
         "google/gemini-4-argon": { name: "Gemini 4 Argon", reasoning: true },
         "google/gemini-3.8-flash": {
@@ -4176,26 +4344,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         baseURL: "https://e-flowcode.cc/v1",
       },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-sol": {
-          name: "GPT-6 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: sudoCodeUsModels(),
     },
     category: "third_party",
     icon: "eflowcode",
@@ -4419,32 +4568,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: api88Models(),
     },
     category: "aggregator",
     icon: "jiekou",
@@ -4560,32 +4684,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -4609,32 +4708,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -4658,32 +4732,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -4707,32 +4756,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -4757,32 +4781,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -4806,32 +4805,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -4901,32 +4875,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-haiku-5-5": {
-          name: "Claude Haiku 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: openModelModels(),
     },
     category: "aggregator",
     templateValues: {

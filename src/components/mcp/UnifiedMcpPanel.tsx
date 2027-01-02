@@ -32,12 +32,13 @@ import {
   useBulkToggleMcpApp,
   useDeleteMcpServer,
   useImportMcpFromApps,
+  useMcpDiscovery,
   useResyncMcpToApps,
   useToggleMcpApp,
 } from "@/hooks/useMcp";
 import type { McpServer } from "@/types";
-import type { McpAppSyncOutcome } from "@/lib/api/mcp";
-import { MCP_APP_IDS, isMcpAppId, type McpAppId } from "@/config/appConfig";
+import { mcpApi, type McpAppSyncOutcome } from "@/lib/api/mcp";
+import { UnreadableEntriesNotice } from "@/components/common/UnreadableEntriesNotice";
 import { mcpPresets } from "@/config/mcpPresets";
 import { settingsApi } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
@@ -47,6 +48,7 @@ import {
 } from "@/utils/errorUtils";
 import { cn } from "@/lib/utils";
 import McpFormModal from "./McpFormModal";
+import { McpDiscoveryImportDialog } from "./McpDiscoveryImportDialog";
 import {
   MatrixCell,
   MatrixColumnHeader,
@@ -58,8 +60,9 @@ import {
   showUndoToast,
 } from "./AppMatrix";
 import { DisclosureButton, V7ConfirmDialog, V7Dialog } from "./formBits";
-import { summaryOf } from "./mcpDraft";
+import { ignoredAuthFieldsOf, summaryOf } from "./mcpDraft";
 import { useVisibleAppIds } from "./useVisibleAppIds";
+import { APP_IDS_WITH, type AppIdWith, appHas } from "@/config/appSpecs";
 
 function getMcpSearchText(id: string, server: McpServer): string {
   const spec = server.server ?? {};
@@ -89,13 +92,13 @@ function getMcpSearchText(id: string, server: McpServer): string {
 
 /** 导入时各应用读的用户级配置文件（只用于「读取了哪些文件」的说明） */
 const IMPORT_SOURCE_FILES: Record<
-  McpAppId,
+  AppIdWith<"mcp">,
   { file: string; noteKey?: string }
 > = {
   claude: { file: "~/.claude.json", noteKey: "mcpPage.import.claudeNote" },
   codex: { file: "~/.codex/config.toml" },
   gemini: { file: "~/.gemini/settings.json" },
-  grokbuild: { file: "~/.grok/config.toml" },
+  grokbuild: { file: "~/.grok/config.toml · ~/.cursor/mcp.json" },
   opencode: { file: "~/.config/opencode/opencode.json" },
   hermes: { file: "~/.hermes/config.yaml" },
   pi: { file: "~/.pi/agent/mcp.json" },
@@ -105,18 +108,41 @@ const IMPORT_SOURCE_FILES: Record<
     noteKey: "mcpPage.import.dshNote",
   },
   kimi: { file: "~/.kimi-code/mcp.json" },
+  copilot: { file: "~/.copilot/mcp-config.json" },
+  // 读设置里选的那个版本：国际版在 ~/.workbuddy-ai
+  workbuddy: {
+    file: "~/.workbuddy/mcp.json",
+    noteKey: "mcpPage.import.workbuddyNote",
+  },
+  codebuddy: {
+    file: "~/.codebuddy/.mcp.json",
+    noteKey: "mcpPage.import.codebuddyNote",
+  },
   mcode: { file: "~/.minimax/mcp.json" },
   omp: { file: "~/.omp/agent/mcp.json" },
+  zcode: { file: "~/.zcode/cli/config.json" },
+  // 读设置里选的那个版本：国内版在 ~/.qoder-cn
+  qoder: {
+    file: "~/.qoder/settings.json",
+    noteKey: "mcpPage.import.qoderNote",
+  },
+  stepcode: { file: "~/.stepcode/config.toml" },
 };
 
 /** 先写配置文件、成功后才入库的应用：写失败时开关没变，重试要逐行重写 */
-const WRITE_THEN_SAVE_APPS: ReadonlySet<McpAppId> = new Set([
+const WRITE_THEN_SAVE_APPS: ReadonlySet<AppIdWith<"mcp">> = new Set([
   "mcode",
   "kimi",
+  "codebuddy",
   "dsh",
+  "workbuddy",
   "pi",
   "agy",
   "omp",
+  "copilot",
+  "zcode",
+  "qoder",
+  "stepcode",
 ]);
 
 /** 写入失败：记下想要的状态，「重试」按这个值再写一次 */
@@ -125,7 +151,7 @@ interface WriteFailure {
   error: string;
 }
 
-const failKey = (id: string, app: McpAppId) => `${id}\u0000${app}`;
+const failKey = (id: string, app: AppIdWith<"mcp">) => `${id}\u0000${app}`;
 
 interface UnifiedMcpPanelProps {
   onInteractionBlockedChange?: (blocked: boolean) => void;
@@ -145,19 +171,24 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   onInteractionBlockedChange,
 }) => {
   const { t } = useTranslation();
-  const appIds = useVisibleAppIds(MCP_APP_IDS);
+  const appIds = useVisibleAppIds(APP_IDS_WITH.mcp);
   const [drawer, setDrawer] = useState<
     { mode: "add" } | { mode: "edit"; id: string } | null
   >(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [importReport, setImportReport] = useState<ImportReport | null>(null);
+  const [discoveryImportOpen, setDiscoveryImportOpen] = useState(false);
+  /** 「忽略」时记下那一批未纳管的名字；名单变了提示再出现（同 Skills 页） */
+  const [dismissedDiscovery, setDismissedDiscovery] = useState<string | null>(
+    null,
+  );
   const [importFilesOpen, setImportFilesOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [fails, setFails] = useState<Record<string, WriteFailure>>({});
   /** 整个应用重新同步失败（「重新同步到各应用」或通知条「重试」），不对应某一行 */
-  const [appFails, setAppFails] = useState<Partial<Record<McpAppId, string>>>(
-    {},
-  );
+  const [appFails, setAppFails] = useState<
+    Partial<Record<AppIdWith<"mcp">, string>>
+  >({});
   const [writePending, setWritePending] = useState(false);
   const writeLockRef = useRef(false);
 
@@ -168,6 +199,16 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     error: loadError,
     refetch,
   } = useAllMcpServers();
+  const discovery = useMcpDiscovery(!isLoading && !isError);
+  const unmanaged = discovery.data?.servers ?? [];
+  const discoveryKey = unmanaged.map((server) => server.id).join("\n");
+  const showDiscovery =
+    unmanaged.length > 0 && dismissedDiscovery !== discoveryKey;
+  const discoveryFailedApps = (discovery.data?.failedApps ?? []).filter((app) =>
+    appHas(app, "mcp"),
+  );
+  const showDiscoveryFailure =
+    discovery.isError || discoveryFailedApps.length > 0;
   const connectivity = useMcpConnectivity(isError ? undefined : serversMap);
   const toggleAppMutation = useToggleMcpApp();
   const bulkToggleAppMutation = useBulkToggleMcpApp();
@@ -250,7 +291,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   // ─── 写入与失败记录 ────────────────────────────────────────────────
   const recordResult = (
     id: string,
-    app: McpAppId,
+    app: AppIdWith<"mcp">,
     desired: boolean,
     error?: unknown,
   ) => {
@@ -269,11 +310,44 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     });
   };
 
-  const writeOne = async (id: string, app: McpAppId, enabled: boolean) => {
+  /** 写入成功、但有应用会忽略其中的鉴权字段时提醒一次：开关亮着不代表连得上 */
+  const warnIgnoredAuth = (
+    written: Array<{ id: string; app: AppIdWith<"mcp"> }>,
+  ) => {
+    const fields = new Set<string>();
+    const affected = written.filter(({ id, app }) => {
+      const ignored = ignoredAuthFieldsOf(serversMap?.[id]?.server, app);
+      ignored.forEach((field) => fields.add(field));
+      return ignored.length > 0;
+    });
+    if (affected.length === 0) return;
+    const separator = t("mcpPage.listSeparator");
+    toast.warning(
+      t("mcpPage.toast.authIgnored", {
+        app: [
+          ...new Set(affected.map(({ app }) => APP_DISPLAY_NAME[app])),
+        ].join(separator),
+        ids: [...new Set(affected.map(({ id }) => id))].join(separator),
+      }),
+      {
+        description: t("mcpPage.drawer.authIgnoredBody", {
+          fields: [...fields].join(", "),
+        }),
+        closeButton: true,
+      },
+    );
+  };
+
+  const writeOne = async (
+    id: string,
+    app: AppIdWith<"mcp">,
+    enabled: boolean,
+  ) => {
     if (!beginWrite()) return;
     try {
       await toggleAppMutation.mutateAsync({ serverId: id, app, enabled });
       recordResult(id, app, enabled);
+      if (enabled) warnIgnoredAuth([{ id, app }]);
     } catch (error) {
       recordResult(id, app, enabled, error);
     } finally {
@@ -283,14 +357,14 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
 
   /** 依次写一组（服务器, 应用）；返回成功写入的那些 */
   const writeMany = async (
-    pairs: Array<{ id: string; app: McpAppId }>,
+    pairs: Array<{ id: string; app: AppIdWith<"mcp"> }>,
     enabled: boolean,
   ) => {
-    const byApp = new Map<McpAppId, string[]>();
+    const byApp = new Map<AppIdWith<"mcp">, string[]>();
     for (const pair of pairs) {
       byApp.set(pair.app, [...(byApp.get(pair.app) ?? []), pair.id]);
     }
-    const succeeded: Array<{ id: string; app: McpAppId }> = [];
+    const succeeded: Array<{ id: string; app: AppIdWith<"mcp"> }> = [];
     let failed = 0;
     for (const [app, ids] of byApp) {
       try {
@@ -312,10 +386,15 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
         for (const id of ids) recordResult(id, app, enabled, error);
       }
     }
+    if (enabled) warnIgnoredAuth(succeeded);
     return { succeeded, failed };
   };
 
-  const handleCellClick = (id: string, server: McpServer, app: McpAppId) => {
+  const handleCellClick = (
+    id: string,
+    server: McpServer,
+    app: AppIdWith<"mcp">,
+  ) => {
     const failure = fails[failKey(id, app)];
     if (failure) {
       void writeOne(id, app, failure.desired);
@@ -329,10 +408,10 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
    * MiniMax Code 例外：它写失败时开关没有入库，重新同步补不上，行上的失败要留着按想要的值重试。
    */
   const applyResyncOutcomes = (outcomes: McpAppSyncOutcome[]) => {
-    const okApps = new Set<McpAppId>();
-    const failedApps: Partial<Record<McpAppId, string>> = {};
+    const okApps = new Set<AppIdWith<"mcp">>();
+    const failedApps: Partial<Record<AppIdWith<"mcp">, string>> = {};
     for (const outcome of outcomes) {
-      if (!isMcpAppId(outcome.app)) continue;
+      if (!appHas(outcome.app, "mcp")) continue;
       if (outcome.ok) okApps.add(outcome.app);
       else failedApps[outcome.app] = outcome.error || t("common.error");
     }
@@ -344,7 +423,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     setFails((prev) => {
       const next = { ...prev };
       for (const key of Object.keys(next)) {
-        const app = key.split("\u0000")[1] as McpAppId;
+        const app = key.split("\u0000")[1] as AppIdWith<"mcp">;
         if (okApps.has(app) && !WRITE_THEN_SAVE_APPS.has(app)) delete next[key];
       }
       return next;
@@ -352,16 +431,16 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     return outcomes.filter((outcome) => !outcome.ok);
   };
 
-  const rowFailsFor = (app: McpAppId) =>
+  const rowFailsFor = (app: AppIdWith<"mcp">) =>
     Object.entries(fails).filter(([key]) => key.endsWith(`\u0000${app}`));
 
-  const retryApp = async (app: McpAppId) => {
+  const retryApp = async (app: AppIdWith<"mcp">) => {
     if (!beginWrite()) return;
     try {
       const entries = rowFailsFor(app);
       let ok = true;
       if (WRITE_THEN_SAVE_APPS.has(app) && entries.length > 0) {
-        // MiniMax Code / Pi 写失败时开关没入库：按每行想要的值再写一次
+        // WRITE_THEN_SAVE_APPS 中的应用写失败时开关没入库：按每行想要的值再写一次
         for (const [key, failure] of entries) {
           const id = key.split("\u0000")[0];
           const { failed } = await writeMany([{ id, app }], failure.desired);
@@ -406,7 +485,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
             count: failed.length,
             apps: failed
               .map((outcome) =>
-                isMcpAppId(outcome.app)
+                appHas(outcome.app, "mcp")
                   ? APP_DISPLAY_NAME[outcome.app]
                   : outcome.app,
               )
@@ -424,7 +503,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     }
   };
 
-  const handleBulk = async (app: McpAppId, enabled: boolean) => {
+  const handleBulk = async (app: AppIdWith<"mcp">, enabled: boolean) => {
     if (!beginWrite()) return;
     try {
       const targets = scope.rows
@@ -509,12 +588,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
     setDrawer({ mode: "edit", id });
   };
 
-  const handleImport = async () => {
+  /** 不传 `ids` 导入全部（「从应用导入」）；传了只导入勾选的 */
+  const handleImport = async (ids?: string[]) => {
     if (!beginWrite()) return;
     const before = new Set(Object.keys(serversMap ?? {}));
     let error: string | undefined;
     try {
-      await importMutation.mutateAsync();
+      await importMutation.mutateAsync(ids);
     } catch (err) {
       // 后端是 best-effort：部分应用读失败时其余的已经入库
       error = extractErrorMessage(err) || String(err);
@@ -525,6 +605,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
         .filter((id) => !before.has(id))
         .sort();
       setImportFilesOpen(false);
+      setDiscoveryImportOpen(false);
       setImportReport({ added, hadExisting: before.size > 0, error });
     } finally {
       endWrite();
@@ -580,13 +661,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   // ─── 派生显示 ───────────────────────────────────────────────────────
   /** 有写入失败的应用 → 通知条里显示的错误（整个应用的失败优先） */
   const failedApps = useMemo(() => {
-    const map = new Map<McpAppId, string>();
+    const map = new Map<AppIdWith<"mcp">, string>();
     for (const [key, failure] of Object.entries(fails)) {
-      const app = key.split("\u0000")[1] as McpAppId;
+      const app = key.split("\u0000")[1] as AppIdWith<"mcp">;
       if (!serversMap?.[key.split("\u0000")[0]]) continue;
       if (!map.has(app)) map.set(app, failure.error);
     }
-    for (const app of MCP_APP_IDS) {
+    for (const app of APP_IDS_WITH.mcp) {
       const error = appFails[app];
       if (error !== undefined) map.set(app, error);
     }
@@ -594,9 +675,9 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
   }, [fails, appFails, serversMap]);
 
   const enabledNames = (server: McpServer) =>
-    MCP_APP_IDS.filter((app) => server.apps[app]).map(
-      (app) => APP_DISPLAY_NAME[app],
-    );
+    APP_IDS_WITH.mcp
+      .filter((app) => server.apps[app])
+      .map((app) => APP_DISPLAY_NAME[app]);
 
   const deleteTarget = deleteId ? serversMap?.[deleteId] : undefined;
   const deleteApps = deleteTarget ? enabledNames(deleteTarget) : [];
@@ -716,6 +797,66 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
           </div>
         )}
 
+        <NoticeSlot
+          className={cn((showDiscovery || showDiscoveryFailure) && "px-6 pb-3")}
+        >
+          {showDiscovery && (
+            <Notice
+              title={t("mcpPage.discovery.available", {
+                count: unmanaged.length,
+              })}
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="compact"
+                    disabled={controlsDisabled}
+                    onClick={() => setDiscoveryImportOpen(true)}
+                  >
+                    {t("mcpPage.discovery.review")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="quiet"
+                    size="compact"
+                    className="text-fg-2"
+                    onClick={() => setDismissedDiscovery(discoveryKey)}
+                  >
+                    {t("mcpPage.discovery.ignore")}
+                  </Button>
+                </>
+              }
+            />
+          )}
+          {showDiscoveryFailure && (
+            <Notice
+              tone="warning"
+              title={t(
+                discovery.isError
+                  ? "mcpPage.discovery.failed"
+                  : "mcpPage.discovery.partial",
+                {
+                  apps: discoveryFailedApps
+                    .map((app) => APP_DISPLAY_NAME[app])
+                    .join(t("mcpPage.listSeparator")),
+                },
+              )}
+              actions={
+                <Button
+                  type="button"
+                  variant="neutral"
+                  size="compact"
+                  disabled={controlsDisabled || discovery.isFetching}
+                  onClick={() => void discovery.refetch()}
+                >
+                  {t("mcpPage.discovery.retry")}
+                </Button>
+              }
+            />
+          )}
+        </NoticeSlot>
+
         <NoticeSlot className={cn(failedApps.size > 0 && "px-6 pb-3")}>
           {Array.from(failedApps.entries()).map(([app, error]) => (
             <Notice
@@ -740,6 +881,15 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
             </Notice>
           ))}
         </NoticeSlot>
+
+        <div className="flex flex-col gap-2 px-6 pb-3 empty:hidden">
+          <UnreadableEntriesNotice
+            queryKey={["mcp", "unreadable"]}
+            load={mcpApi.getUnreadableServers}
+            remove={mcpApi.deleteUnifiedServer}
+            invalidate={[["mcp", "all"]]}
+          />
+        </div>
 
         <div className="flex min-h-0 flex-1 flex-col px-6 pb-5">
           {isLoading ? (
@@ -863,7 +1013,7 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                       className="m-0 list-none p-0"
                     >
                       {filteredServerEntries.map(([id, server], index) => {
-                        const enabled = MCP_APP_IDS.some(
+                        const enabled = APP_IDS_WITH.mcp.some(
                           (app) => server.apps[app],
                         );
                         const connection = enabled
@@ -906,11 +1056,13 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
                                     "h-2 w-2 shrink-0 rounded-full",
                                     connection === "connected"
                                       ? "bg-success"
-                                      : connection === "disconnected"
-                                        ? "bg-danger"
-                                        : connection === "checking"
-                                          ? "animate-pulse bg-fg-3"
-                                          : "bg-fg-3",
+                                      : connection === "authRequired"
+                                        ? "bg-warning"
+                                        : connection === "disconnected"
+                                          ? "bg-danger"
+                                          : connection === "checking"
+                                            ? "animate-pulse bg-fg-3"
+                                            : "bg-fg-3",
                                   )}
                                 />
                                 <span
@@ -1132,6 +1284,15 @@ const UnifiedMcpPanel: React.FC<UnifiedMcpPanelProps> = ({
         onConfirm={() => void confirmDelete()}
         onCancel={() => setDeleteId(null)}
       />
+
+      {discoveryImportOpen && unmanaged.length > 0 && (
+        <McpDiscoveryImportDialog
+          servers={unmanaged}
+          isImporting={importMutation.isPending}
+          onImport={(ids) => void handleImport(ids)}
+          onClose={() => setDiscoveryImportOpen(false)}
+        />
+      )}
 
       <V7Dialog
         open={importReport !== null}

@@ -35,7 +35,7 @@ pub(crate) fn get_omp_agent_dir() -> Result<PathBuf, AppError> {
         return Ok(path);
     }
 
-    if let Some(dir) = crate::settings::get_omp_override_dir() {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Omp) {
         return Ok(dir);
     }
 
@@ -242,16 +242,20 @@ pub(crate) fn write_and_commit<T>(
         return Err(AppError::Conflict("omp.errors.externalChange".into()));
     }
     atomic_write_private(path, after)?;
-    match commit() {
+    let rollback = || {
+        if read_bytes(path)?.as_deref() != Some(after) {
+            return Err(AppError::Conflict("omp.errors.rollbackConflict".into()));
+        }
+        match before {
+            Some(bytes) => atomic_write_private(path, bytes),
+            None => fs::remove_file(path).map_err(|e| AppError::io(path, e)),
+        }
+    };
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(commit));
+    match crate::sync_utils::resume_after_rollback(outcome, rollback) {
         Ok(result) => Ok(result),
         Err(error) => {
-            if read_bytes(path)?.as_deref() != Some(after) {
-                return Err(AppError::Conflict("omp.errors.rollbackConflict".into()));
-            }
-            match before {
-                Some(bytes) => atomic_write_private(path, bytes)?,
-                None => fs::remove_file(path).map_err(|e| AppError::io(path, e))?,
-            }
+            rollback()?;
             Err(error)
         }
     }
@@ -290,11 +294,11 @@ fn providers(document: &serde_yaml::Value) -> Result<IndexMap<String, Value>, Ap
 // ============================================================================
 
 pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
-    let _guard = MODELS_LOCK.lock()?;
+    let _guard = crate::sync_utils::lock_file_operation(&MODELS_LOCK);
     providers(&parse(&read_text(&get_omp_models_path()?)?.1)?)
 }
 
-/// `api` on a provider node, as omp v18.12's models.yml schema enumerates it.
+/// `api` on a provider node, as omp 19.8.14's models.yml schema enumerates it.
 /// omp rejects the whole file — every custom provider — when one node is invalid,
 /// so an unknown value is refused here rather than written.
 const APIS: &[&str] = &[
@@ -305,11 +309,16 @@ const APIS: &[&str] = &[
     "anthropic-messages",
     "bedrock-converse-stream",
     "google-generative-ai",
-    "google-gemini-cli",
     "google-vertex",
     "openrouter-decisions",
     "openai-decisions",
+    "google-decisions",
     "workers-ai-systemone",
+    "liquid-systemone",
+    "nace-systemone",
+    "ollama-systemone",
+    "subq-systemone",
+    "stencil-systemone",
     "typesafe",
 ];
 
@@ -319,10 +328,12 @@ const MODEL_ONLY_APIS: &[&str] = &[
     "openrouter-images",
     "xai-tts",
     "openai-speech",
+    "xiaomi-tts",
     "openai-embeddings",
     "openrouter-rerank",
     "openrouter-video",
     "openai-transcriptions",
+    "xai-stt",
 ];
 
 fn invalid_provider() -> AppError {
@@ -364,7 +375,7 @@ fn check_common(node: &Value, apis: &[&[&str]]) -> Result<(), AppError> {
     Ok(())
 }
 
-/// Enumerated `compat` fields, as omp v18.12's models.yml schema lists them. A Pi value
+/// Enumerated `compat` fields, as omp 19.8.14's models.yml schema lists them. A Pi value
 /// such as `thinkingFormat: deepseek` would make omp drop every custom provider.
 const COMPAT_ENUMS: &[(&str, &[&str])] = &[
     ("maxTokensField", &["max_completion_tokens", "max_tokens"]),
@@ -374,7 +385,15 @@ const COMPAT_ENUMS: &[(&str, &[&str])] = &[
     ),
     (
         "thinkingFormat",
-        &["openai", "openrouter", "zai", "qwen", "qwen-chat-template"],
+        &[
+            "openai",
+            "openrouter",
+            "zai",
+            "kimi",
+            "qwen",
+            "qwen-chat-template",
+            "chat-template",
+        ],
     ),
     ("cacheControlFormat", &["anthropic"]),
     ("toolStrictMode", &["all_strict", "none"]),
@@ -423,7 +442,7 @@ fn check_compat(compat: &Value) -> Result<(), AppError> {
     Ok(())
 }
 
-/// `discovery.type` values omp v18.12 accepts.
+/// `discovery.type` values omp 19.8.14 accepts.
 const DISCOVERY_TYPES: &[&str] = &[
     "ollama",
     "llama.cpp",
@@ -431,6 +450,7 @@ const DISCOVERY_TYPES: &[&str] = &[
     "openai-models-list",
     "proxy",
     "litellm",
+    "openrouter",
     "apple-foundation-models",
 ];
 
@@ -494,15 +514,16 @@ pub(crate) fn validate_provider(id: &str, node: &Value) -> Result<(), AppError> 
             .get("id")
             .and_then(Value::as_str)
             .is_none_or(|id| id.is_empty())
-            || (model.get("api").is_none() && node.get("api").is_none())
+            // A provider `type` (`llama.cpp`, `litellm`, ...) supplies the API.
+            || (model.get("api").is_none()
+                && node.get("api").is_none()
+                && node.get("type").and_then(Value::as_str).is_none())
         {
             return Err(invalid_provider());
         }
+        // omp ignores a modality it does not support, so new names are not judged here.
         check_type(model, &["input"], |v| {
-            v.as_array().is_some_and(|a| {
-                a.iter()
-                    .all(|v| matches!(v.as_str(), Some("text" | "image")))
-            })
+            v.as_array().is_some_and(|a| a.iter().all(Value::is_string))
         })?;
         check_type(model, &["contextWindow", "maxTokens"], |v| {
             v.as_f64().is_some_and(|n| n > 0.0)
@@ -580,7 +601,11 @@ fn edit_provider(text: &str, id: &str, replacement: Option<&Value>) -> Result<St
         let line = lines[header];
         let (_, tail) = line.split_once(':').ok_or_else(manual_edit)?;
         let tail = tail.split('#').next().unwrap_or_default().trim();
-        if !matches!(tail, "" | "null" | "~") {
+        // omp writes an empty flow mapping (`providers: {}`) on first run. It parses
+        // as an empty providers map, so treat it like a null header and normalize it
+        // to block style below instead of demanding a manual edit.
+        let empty_flow = tail == "{}";
+        if !matches!(tail, "" | "null" | "~") && !empty_flow {
             return Err(manual_edit());
         }
         let end = ((header + 1)..lines.len())
@@ -821,7 +846,7 @@ pub(crate) fn change_and_commit<T>(
     change: Change,
     commit: impl FnOnce(Option<Value>) -> Result<T, AppError>,
 ) -> Result<T, AppError> {
-    let _guard = MODELS_LOCK.lock()?;
+    let _guard = crate::sync_utils::lock_file_operation(&MODELS_LOCK);
     let path = get_omp_models_path()?;
     let (before, text) = read_text(&path)?;
     let native = providers(&parse(&text).map_err(|_| manual_edit())?)?;
@@ -943,18 +968,27 @@ fn dotenv_value(path: &Path, name: &str) -> Option<String> {
 // Settings (config.yml), read only
 // ============================================================================
 
-/// The provider part of `modelRoles.default` (`<provider>/<model>`). CC Switch never writes it.
+/// The provider part of the default model (`<provider>/<model>`). CC Switch never writes it.
 pub(crate) fn read_default_provider_id() -> Result<Option<String>, AppError> {
     let document = parse(&read_text(&get_omp_settings_path()?)?.1)?;
-    Ok(document
-        .get("modelRoles")
-        .and_then(|roles| roles.get("default"))
+    let default_role = |node: Option<&serde_yaml::Value>| {
+        node.and_then(|node| node.get("modelRoles"))
+            .and_then(|roles| roles.get("default"))
+            .and_then(serde_yaml::Value::as_str)
+            .filter(|selector| !selector.is_empty())
+            .map(str::to_string)
+    };
+    // The active model preset (omp 19.6) overrides the roles it names.
+    let preset = document
+        .get("modelPreset")
         .and_then(serde_yaml::Value::as_str)
-        .filter(|selector| !selector.is_empty())
+        .and_then(|name| document.get("modelPresets")?.get(name));
+    Ok(default_role(preset)
+        .or_else(|| default_role(Some(&document)))
         .map(|selector| {
             selector
                 .split_once('/')
-                .map_or(selector, |(provider, _)| provider)
+                .map_or(selector.as_str(), |(provider, _)| provider)
                 .to_string()
         }))
 }
@@ -968,7 +1002,7 @@ pub(crate) fn read_default_provider_id() -> Result<Option<String>, AppError> {
 pub(crate) fn update_omp_mcp_document(
     update: impl FnOnce(&mut Value) -> Result<bool, AppError>,
 ) -> Result<(), AppError> {
-    let _guard = MCP_LOCK.lock()?;
+    let _guard = crate::sync_utils::lock_file_operation(&MCP_LOCK);
     let path = get_omp_mcp_path()?;
     let before = read_bytes(&path)?;
     let mut document: Value = match &before {
@@ -990,7 +1024,7 @@ pub(crate) fn update_omp_mcp_document(
 
 #[cfg(test)]
 pub(crate) mod test_support {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     pub(crate) struct TestAgentDir {
         _dir: Option<tempfile::TempDir>,
@@ -1003,11 +1037,6 @@ pub(crate) mod test_support {
             let agent_dir = dir.path().join("agent");
             std::fs::create_dir_all(&agent_dir).expect("create Oh My Pi agent directory");
             Self::set(agent_dir, Some(dir))
-        }
-
-        #[allow(dead_code)] // used only by tests; compiled-in outside cfg(test) via shared test_support
-        pub(crate) fn at(agent_dir: &Path) -> Self {
-            Self::set(agent_dir.to_path_buf(), None)
         }
 
         fn set(agent_dir: PathBuf, dir: Option<tempfile::TempDir>) -> Self {
@@ -1211,6 +1240,32 @@ mod tests {
     }
 
     #[test]
+    fn normalizes_omp_fresh_install_empty_flow_header() {
+        // omp's first run writes a flow-style empty map. This used to hit
+        // omp.errors.manualEdit even though the document parses fine (#10696).
+        for text in [
+            "providers: {}\n",
+            "providers: {} # comment\n",
+            "# keep\nother: 1\nproviders: {}\n",
+        ] {
+            let added = edit_provider(text, "p", Some(&provider())).unwrap();
+            assert_eq!(providers(&parse(&added).unwrap()).unwrap().len(), 1);
+            assert!(
+                !added.contains("providers: {}"),
+                "header should be normalized to block style: {added}"
+            );
+            let removed = edit_provider(&added, "p", None).unwrap();
+            assert!(
+                parse(&removed).unwrap()["providers"].is_mapping(),
+                "{removed}"
+            );
+            assert!(edit_provider(&removed, "p", Some(&provider())).is_ok());
+        }
+        // A flow mapping that actually holds entries stays rejected.
+        assert!(edit_provider("providers: {p: {apiKey: k}}\n", "q", Some(&provider())).is_err());
+    }
+
+    #[test]
     fn validates_only_the_replacement_node() {
         for node in [
             json!({}),
@@ -1228,7 +1283,7 @@ mod tests {
         }
         for (key, value) in [
             ("headers", json!({"X": 1})),
-            ("input", json!(["audio"])),
+            ("input", json!([1])),
             ("contextWindow", json!("large")),
             ("maxTokens", json!(0)),
             ("cost", json!({"input": 1})),
@@ -1308,6 +1363,32 @@ mod tests {
     }
 
     #[test]
+    fn panicking_commit_restores_ours_but_preserves_external_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("models.yml");
+        for before in [None, Some(b"original".as_slice())] {
+            if let Some(bytes) = before {
+                fs::write(&path, bytes).unwrap();
+            }
+            assert!(std::panic::catch_unwind(|| {
+                let _: Result<(), AppError> =
+                    write_and_commit(&path, before, b"ours", || panic!("commit interrupted"));
+            })
+            .is_err());
+            assert_eq!(read_bytes(&path).unwrap().as_deref(), before);
+        }
+        assert!(std::panic::catch_unwind(|| {
+            let _: Result<(), AppError> =
+                write_and_commit(&path, Some(b"original"), b"ours", || {
+                    fs::write(&path, b"external edit").unwrap();
+                    panic!("commit interrupted");
+                });
+        })
+        .is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"external edit");
+    }
+
+    #[test]
     fn rejects_enum_and_discovery_values_omp_would_refuse() {
         // Each of these makes omp disable every custom provider in models.yml.
         for compat in [
@@ -1323,6 +1404,7 @@ mod tests {
         }
         for (key, value) in [
             ("auth", json!("bearer")),
+            ("api", json!("google-gemini-cli")),
             ("authHeader", json!("yes")),
             ("discovery", json!({"type": "ollama", "injectV1": false})),
             (
@@ -1337,14 +1419,46 @@ mod tests {
             assert!(validate_provider("p", &invalid).is_err(), "{key}: {value}");
         }
         let mut valid = provider();
-        valid["compat"] =
-            json!({"thinkingFormat": "qwen", "whenThinking": {"maxTokensField": "max_tokens"}});
+        valid["compat"] = json!({"thinkingFormat": "kimi", "whenThinking": {"thinkingFormat": "chat-template", "maxTokensField": "max_tokens"}});
         valid["discovery"] =
             json!({"type": "openai-models-list", "injectV1": false, "timeoutMs": 500});
         valid["auth"] = json!("apiKey");
         valid["models"][0]["compat"] =
             json!({"reasoningEffortMap": {"high": "high", "none": null}});
+        valid["models"][0]["input"] = json!(["text", "image", "video", "audio"]);
         assert!(validate_provider("p", &valid).is_ok());
+        valid["discovery"] = json!({"type": "openrouter"});
+        assert!(validate_provider("p", &valid).is_ok());
+        // `type` names a local runtime that implies the API.
+        let mut typed = provider();
+        typed.as_object_mut().unwrap().remove("api");
+        assert!(validate_provider("p", &typed).is_err());
+        typed["type"] = json!("llama.cpp");
+        assert!(validate_provider("p", &typed).is_ok());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn default_provider_follows_the_active_model_preset() {
+        let _agent = test_support::TestAgentDir::new();
+        let path = get_omp_settings_path().unwrap();
+        let default = |text: &str| {
+            fs::write(&path, text).unwrap();
+            read_default_provider_id().unwrap()
+        };
+        let roles = "modelRoles:\n  default: alpha/ma\n";
+        let presets =
+            "modelPresets:\n  night:\n    modelRoles:\n      default: beta/mb\n  empty: {}\n";
+        assert_eq!(default(roles).as_deref(), Some("alpha"));
+        // A preset applies only while it is selected, and only to the roles it names.
+        assert_eq!(
+            default(&format!("{roles}{presets}")).as_deref(),
+            Some("alpha")
+        );
+        for (preset, provider) in [("night", "beta"), ("empty", "alpha"), ("gone", "alpha")] {
+            let text = format!("modelPreset: {preset}\n{roles}{presets}");
+            assert_eq!(default(&text).as_deref(), Some(provider), "{preset}");
+        }
     }
 
     #[test]

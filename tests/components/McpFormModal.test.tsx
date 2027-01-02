@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { McpServer } from "@/types";
 import McpFormModal from "@/components/mcp/McpFormModal";
-import { MCP_APP_IDS } from "@/config/appConfig";
+import { APP_IDS_WITH } from "@/config/appSpecs";
 
 const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
@@ -35,7 +35,7 @@ vi.mock("@/hooks/useMcp", () => ({
   useUpsertMcpServer: () => ({ mutateAsync: mocks.upsert }),
 }));
 
-const ALL_ON = Object.fromEntries(MCP_APP_IDS.map((app) => [app, true]));
+const ALL_ON = Object.fromEntries(APP_IDS_WITH.mcp.map((app) => [app, true]));
 
 function renderForm(
   props: Partial<React.ComponentProps<typeof McpFormModal>> = {},
@@ -156,6 +156,36 @@ describe("McpFormModal (drawer)", () => {
     );
   });
 
+  it("fills an HTTP draft from a single pasted address without saving", async () => {
+    renderForm();
+    const paste = screen.getByLabelText("mcpPage.drawer.paste");
+    await userEvent.click(paste);
+    await userEvent.paste("https://mcp.example.com/mcp");
+    expect(paste).toHaveValue("");
+    expect(el("mcp-url")).toHaveValue("https://mcp.example.com/mcp");
+    expect(el("mcp-name")).toHaveValue("");
+    expect(
+      screen.getByText("mcpPage.drawer.pasteOneNoName"),
+    ).toBeInTheDocument();
+    expect(mocks.upsert).not.toHaveBeenCalled();
+
+    await userEvent.type(el("mcp-name"), "example");
+    await userEvent.click(addButton());
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+    expect(mocks.upsert.mock.calls[0][0]).toMatchObject({
+      id: "example",
+      server: { type: "http", url: "https://mcp.example.com/mcp" },
+    });
+  });
+
+  it("does not take over an address that is still being typed", async () => {
+    renderForm();
+    const paste = screen.getByLabelText("mcpPage.drawer.paste");
+    await userEvent.type(paste, "https://mcp.example.com/mcp");
+    expect(paste).toHaveValue("https://mcp.example.com/mcp");
+    expect(el("mcp-url")).toBeNull();
+  });
+
   it("adds only new servers from a batch paste and skips existing names", async () => {
     renderForm({
       existingServers: {
@@ -183,6 +213,54 @@ describe("McpFormModal (drawer)", () => {
     );
     await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
     expect(mocks.upsert.mock.calls[0][0]).toMatchObject({ id: "linear" });
+  });
+
+  it("retries only failed MCP imports after changing the target apps", async () => {
+    const saved = new Map<string, McpServer>();
+    mocks.upsert.mockImplementation(async (entry: McpServer) => {
+      if (entry.apps.pi && entry.server.type === "sse") {
+        throw new Error("Pi does not support SSE");
+      }
+      saved.set(entry.id, entry);
+    });
+    const { onSave } = renderForm({ visibleAppIds: ["claude", "pi"] });
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.paste"), {
+      target: {
+        value: JSON.stringify({
+          mcpServers: {
+            docs: { command: "docs-server" },
+            events: { type: "sse", url: "https://example.invalid/events" },
+            later: { command: "later-server" },
+          },
+        }),
+      },
+    });
+
+    const submit = () =>
+      screen.getByRole("button", { name: "mcpPage.drawer.addMany" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "later" }));
+    await userEvent.click(submit());
+    expect(onSave).not.toHaveBeenCalled();
+    expect(saved.get("docs")?.apps.pi).toBe(true);
+    expect(
+      screen.queryByRole("checkbox", { name: "docs" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "events" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "later" })).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Pi" }));
+    await userEvent.click(submit());
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect({
+      submitted: mocks.upsert.mock.calls.map(([entry]) => entry.id),
+      docsEnabledForPi: saved.get("docs")?.apps.pi,
+    }).toEqual({
+      submitted: ["docs", "events", "events"],
+      docsEnabledForPi: true,
+    });
+    expect(saved.get("events")?.apps).toMatchObject({
+      claude: true,
+      pi: false,
+    });
   });
 
   it("keeps hidden apps' flags when overwriting an existing server from a batch", async () => {
@@ -223,6 +301,56 @@ describe("McpFormModal (drawer)", () => {
       codex: true,
       hermes: true,
     });
+  });
+
+  it.each(["form", "JSON"])(
+    "keeps empty arguments when saving from the %s tab",
+    async (tab) => {
+      const server: McpServer = {
+        id: "example",
+        name: "example",
+        server: {
+          type: "stdio",
+          command: "node",
+          args: ["server.js", "--label", "", "--mode", "read-only"],
+        },
+        apps: {} as McpServer["apps"],
+      };
+      renderForm({ editingId: "example", initialData: server });
+
+      if (tab === "JSON") {
+        await userEvent.click(screen.getByRole("button", { name: "JSON" }));
+        fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+          target: { value: JSON.stringify(server.server) },
+        });
+      }
+      await userEvent.click(
+        screen.getByRole("button", { name: "common.save" }),
+      );
+
+      await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+      expect(mocks.upsert.mock.calls[0][0].server).toEqual(server.server);
+    },
+  );
+
+  it("removes only the selected argument row, preserving other empty arguments", async () => {
+    renderForm({
+      editingId: "example",
+      initialData: {
+        id: "example",
+        name: "example",
+        server: { type: "stdio", command: "node", args: ["", "keep", ""] },
+        apps: {} as McpServer["apps"],
+      },
+    });
+
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "mcpPage.drawer.removeArg" })[0],
+    );
+    await userEvent.click(screen.getByRole("button", { name: "common.save" }));
+
+    await waitFor(() => expect(mocks.upsert).toHaveBeenCalledTimes(1));
+    expect(mocks.upsert.mock.calls[0][0].server.args).toEqual(["keep", ""]);
   });
 
   it("masks secrets in the JSON tab and keeps them on save", async () => {
@@ -346,6 +474,80 @@ describe("McpFormModal (drawer)", () => {
     });
     expect(
       screen.getByText("mcpPage.drawer.sseAsHttpTitle"),
+    ).toBeInTheDocument();
+  });
+
+  it("warns when an HTTP server with dynamic auth fields is written to Antigravity", async () => {
+    renderForm({
+      editingId: "codex-remote",
+      visibleAppIds: ["codex", "agy"],
+      initialData: {
+        id: "codex-remote",
+        name: "codex-remote",
+        server: {
+          type: "http",
+          url: "https://example.test/mcp",
+          http_headers_helper: "/usr/local/bin/python3 /path/to/helper.py",
+        },
+        apps: { codex: true, agy: true } as McpServer["apps"],
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: /Antigravity/ }),
+    );
+    expect(
+      screen.queryByText("mcpPage.drawer.authIgnoredTitle"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("follows the JSON tab when checking for auth fields Antigravity ignores", async () => {
+    renderForm({ visibleAppIds: ["codex", "agy"] });
+    expect(
+      screen.queryByText("mcpPage.drawer.authIgnoredTitle"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "JSON" }));
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"url":"https://example.test/mcp","bearer_token_env_var":"API_TOKEN"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://example.test/mcp","headersHelper":"/usr/local/bin/helper"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://developerknowledge.googleapis.com/mcp","authProviderType":"google_credentials"}',
+      },
+    });
+    expect(
+      screen.queryByText("mcpPage.drawer.authIgnoredTitle"),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("mcpPage.drawer.jsonLabel"), {
+      target: {
+        value:
+          '{"serverUrl":"https://developerknowledge.googleapis.com/mcp","auth_provider_type":"google_credentials"}',
+      },
+    });
+    expect(
+      screen.getByText("mcpPage.drawer.authIgnoredTitle"),
     ).toBeInTheDocument();
   });
 
