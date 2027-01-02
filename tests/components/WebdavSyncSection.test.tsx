@@ -618,6 +618,30 @@ describe("WebdavSyncSection", () => {
     );
   });
 
+  it("shows the warning returned by a successful upload", async () => {
+    settingsApiMock.webdavSyncUpload.mockResolvedValueOnce({
+      status: "uploaded",
+      warning: "plaintext left: db.sql",
+    });
+    renderSection(baseConfig);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "settings.webdavSync.upload" }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "settings.webdavSync.confirmUpload.confirm",
+      }),
+    );
+
+    await waitFor(() => {
+      expect(toastWarningMock).toHaveBeenCalledWith("plaintext left: db.sql");
+    });
+    expect(toastSuccessMock).toHaveBeenCalledWith(
+      "settings.webdavSync.uploadSuccess",
+    );
+  });
+
   it("blocks upload confirmation if form changes after dialog opens", async () => {
     renderSection(baseConfig);
 

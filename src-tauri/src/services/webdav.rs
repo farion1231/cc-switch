@@ -11,7 +11,8 @@ use std::time::Duration;
 use crate::error::AppError;
 use crate::proxy::http_client;
 use crate::services::sync_protocol::{
-    transfer_timeout, transport_failure_reason, TRANSFER_IDLE_TIMEOUT,
+    read_body_start, transfer_timeout, transport_failure_reason, PutCondition, PutError,
+    MAX_LISTING_BYTES, TRANSFER_IDLE_TIMEOUT,
 };
 use futures::StreamExt;
 
@@ -233,47 +234,158 @@ pub async fn ensure_remote_directories(
 }
 
 /// PUT bytes to a remote WebDAV URL.
-pub async fn put_bytes(
+pub(crate) async fn put_bytes(
     url: &str,
     auth: &WebDavAuth,
-    bytes: Vec<u8>,
+    bytes: Bytes,
     content_type: &str,
-) -> Result<(), AppError> {
-    put_bytes_with_client(&http_client::get(), url, auth, bytes, content_type).await
+    condition: PutCondition<'_>,
+) -> Result<(), PutError> {
+    put_bytes_with_client(
+        &http_client::get(),
+        url,
+        auth,
+        bytes,
+        content_type,
+        condition,
+    )
+    .await
 }
 
 async fn put_bytes_with_client(
     client: &reqwest::Client,
     url: &str,
     auth: &WebDavAuth,
-    bytes: Vec<u8>,
+    bytes: Bytes,
     content_type: &str,
-) -> Result<(), AppError> {
+    condition: PutCondition<'_>,
+) -> Result<(), PutError> {
     let timeout = transfer_timeout(bytes.len() as u64);
-    let bytes = Bytes::from(bytes);
     let request = || {
-        apply_auth(
+        let request = apply_auth(
             client
                 .put(url)
                 .header("Content-Type", content_type)
                 .timeout(timeout)
                 .body(bytes.clone()),
             auth,
-        )
+        );
+        match condition {
+            Some((name, value)) => request.header(name, value),
+            None => request,
+        }
     };
     let mut result = request().send().await;
     // PUT replaces the same resource. Its immutable body can be replayed once after a dropped response.
-    if result.as_ref().is_err_and(is_incomplete_http_response) {
+    // A conditional PUT cannot: if the first one was stored, the replay fails with 412.
+    if condition.is_none() && result.as_ref().is_err_and(is_incomplete_http_response) {
         result = request().send().await;
     }
     let resp = result.map_err(|e| {
-        webdav_transport_error("webdav.put_failed", "PUT 请求", "PUT request", url, e)
+        let not_sent = e.is_connect() || e.is_builder();
+        PutError::transport(
+            not_sent,
+            webdav_transport_error("webdav.put_failed", "PUT 请求", "PUT request", url, e),
+        )
     })?;
 
-    if resp.status().is_success() {
+    let status = resp.status();
+    if status.is_success() {
         return Ok(());
     }
-    Err(webdav_status_error("PUT", resp.status(), url))
+    // WebDAV has no error code for this, so any 400/501 to a conditional PUT
+    // counts. A failed precondition is always 412.
+    let condition_unsupported = condition.is_some()
+        && matches!(
+            status,
+            StatusCode::BAD_REQUEST | StatusCode::NOT_IMPLEMENTED
+        );
+    Err(PutError::status(
+        status,
+        condition_unsupported,
+        webdav_status_error("PUT", status, url),
+    ))
+}
+
+pub(crate) async fn delete_artifact(url: &str, auth: &WebDavAuth) -> Result<(), AppError> {
+    let resp = apply_auth(http_client::get().delete(url), auth)
+        .timeout(transfer_timeout(0))
+        .send()
+        .await
+        .map_err(|e| {
+            webdav_transport_error(
+                "webdav.delete_failed",
+                "DELETE 请求",
+                "DELETE request",
+                url,
+                e,
+            )
+        })?;
+    if resp.status().is_success() || resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    Err(webdav_status_error("DELETE", resp.status(), url))
+}
+
+/// PROPFIND Depth=1: the multistatus XML of a directory.
+pub(crate) async fn list_directory(url: &str, auth: &WebDavAuth) -> Result<String, AppError> {
+    let dir_url = format!("{}/", url.trim_end_matches('/'));
+    let failed = |e| {
+        webdav_transport_error(
+            "webdav.list_failed",
+            "PROPFIND 请求",
+            "PROPFIND request",
+            &dir_url,
+            e,
+        )
+    };
+    let resp = apply_auth(
+        http_client::get()
+            .request(method_propfind(), &dir_url)
+            .header("Depth", "1")
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(failed)?;
+    if resp.status() != StatusCode::MULTI_STATUS {
+        return Err(webdav_status_error("PROPFIND", resp.status(), &dir_url));
+    }
+    let body = read_body_start(resp, MAX_LISTING_BYTES)
+        .await
+        .map_err(failed)?;
+    if body.len() >= MAX_LISTING_BYTES {
+        return Err(response_too_large_error(&dir_url, MAX_LISTING_BYTES));
+    }
+    Ok(String::from_utf8_lossy(&body).into_owned())
+}
+
+/// Read the first bytes of a file. Returns `None` on 404. A server that ignores
+/// `Range` sends the whole file; the rest is not read.
+pub(crate) async fn get_start(
+    url: &str,
+    auth: &WebDavAuth,
+    len: usize,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let failed = |e| webdav_transport_error("webdav.get_failed", "GET 请求", "GET request", url, e);
+    let resp = apply_auth(
+        http_client::get()
+            .get(url)
+            .header("Range", format!("bytes=0-{}", len - 1))
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS)),
+        auth,
+    )
+    .send()
+    .await
+    .map_err(failed)?;
+    if resp.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(webdav_status_error("GET", resp.status(), url));
+    }
+    read_body_start(resp, len).await.map(Some).map_err(failed)
 }
 
 fn is_incomplete_http_response(error: &reqwest::Error) -> bool {
@@ -536,9 +648,16 @@ mod tests {
 
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         tokio::time::timeout(Duration::from_secs(5), async {
-            put_bytes_with_client(&client, &url, &None, b"data".to_vec(), "application/sql")
-                .await
-                .unwrap();
+            put_bytes_with_client(
+                &client,
+                &url,
+                &None,
+                Bytes::from_static(b"data"),
+                "application/sql",
+                None,
+            )
+            .await
+            .unwrap();
             server.await.unwrap();
         })
         .await

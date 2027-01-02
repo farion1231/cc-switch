@@ -932,7 +932,7 @@
       "presets": {
         "label": "サービス",
         "awsS3": "AWS S3",
-        "awsS3Hint": "IAM Access Key を使用します。s3:PutObject、GetObject、HeadObject 権限が必要です。",
+        "awsS3Hint": "IAM Access Key を使用します。s3:PutObject、GetObject、DeleteObject、ListBucket、HeadObject 権限が必要です。",
         "minio": "MinIO",
         "minioRegionPlaceholder": "us-east-1 で可",
         "r2": "Cloudflare R2",

@@ -702,12 +702,11 @@ export function WebdavSyncSection({
     closeDialog();
     setActionState("uploading");
     try {
-      if (allowPlaintext) {
-        await settingsApi.webdavSyncUpload(true);
-      } else {
-        await settingsApi.webdavSyncUpload();
-      }
+      const result = allowPlaintext
+        ? await settingsApi.webdavSyncUpload(true)
+        : await settingsApi.webdavSyncUpload();
       toast.success(t("settings.webdavSync.uploadSuccess"));
+      if (result.warning) toast.warning(result.warning);
       await queryClient.invalidateQueries();
     } catch (error) {
       toast.error(
@@ -1000,12 +999,11 @@ export function WebdavSyncSection({
     closeS3Dialog();
     setS3ActionState("uploading");
     try {
-      if (allowPlaintext) {
-        await settingsApi.s3SyncUpload(true);
-      } else {
-        await settingsApi.s3SyncUpload();
-      }
+      const result = allowPlaintext
+        ? await settingsApi.s3SyncUpload(true)
+        : await settingsApi.s3SyncUpload();
       toast.success(t("settings.s3Sync.uploadSuccess"));
+      if (result.warning) toast.warning(result.warning);
       await queryClient.invalidateQueries();
     } catch (error) {
       toast.error(

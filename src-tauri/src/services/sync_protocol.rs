@@ -21,6 +21,12 @@ use crate::services::sync_crypto;
 // Re-export archive functions for use by transport layers.
 pub(crate) use super::webdav_sync::archive::{restore_skills_zip, zip_skills_ssot};
 
+mod publish;
+pub use publish::KnownGeneration;
+pub(crate) use publish::{
+    publish, read_body_start, PreviousManifest, Publication, PutCondition, PutError, SnapshotRemote,
+};
+
 // ─── Protocol constants ──────────────────────────────────────
 
 /// Wire-format identifier stored in remote manifests.
@@ -345,6 +351,12 @@ pub(crate) struct SyncManifest {
     pub created_at: String,
     pub artifacts: BTreeMap<String, ArtifactMeta>,
     pub snapshot_id: String,
+    // Absent on snapshots using the original fixed object names. Use typed
+    // identifiers so a remote manifest cannot supply arbitrary paths.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_generation: Option<uuid::Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encryption: Option<SyncEncryptionMeta>,
 }
@@ -355,7 +367,28 @@ pub(crate) struct ArtifactMeta {
     pub size: u64,
 }
 
+/// Far above any real listing of a snapshot directory.
+pub(crate) const MAX_LISTING_BYTES: usize = 4 * 1024 * 1024;
+
+pub(crate) fn artifact_key(generation: Option<uuid::Uuid>, name: &str) -> String {
+    match generation {
+        Some(id) => format!("{id}-{name}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Protect the manifest read during preflight. Weak ETags cannot satisfy
+/// If-Match. Even without validators, independent writers never mix files.
+pub(crate) fn manifest_condition(exists: bool, etag: Option<&str>) -> PutCondition<'_> {
+    if !exists {
+        return Some(("if-none-match", "*"));
+    }
+    etag.filter(|tag| tag.starts_with('"') && tag.ends_with('"'))
+        .map(|tag| ("if-match", tag))
+}
+
 pub(crate) struct LocalSnapshot {
+    pub generation: uuid::Uuid,
     pub db_sql: Vec<u8>,
     pub skills_zip: Vec<u8>,
     pub manifest_bytes: Vec<u8>,
@@ -382,6 +415,7 @@ impl RemoteLayout {
 pub(crate) fn build_local_snapshot(
     db: &crate::database::Database,
     encryption_key: &str,
+    previous: Option<&SyncManifest>,
 ) -> Result<LocalSnapshot, AppError> {
     // Keep the DB's skill rows and the filesystem SSOT at one logical point in
     // time. Skill writers take the matching write guard around both mutations.
@@ -436,7 +470,11 @@ pub(crate) fn build_local_snapshot(
     };
 
     let snapshot_id = compute_snapshot_id(&artifacts);
+    let generation = uuid::Uuid::new_v4();
+    let previous_generation = previous.and_then(|m| m.generation);
     let manifest = SyncManifest {
+        generation: Some(generation),
+        previous_generation,
         format: PROTOCOL_FORMAT.to_string(),
         version: PROTOCOL_VERSION,
         db_compat_version: Some(DB_COMPAT_VERSION),
@@ -451,6 +489,7 @@ pub(crate) fn build_local_snapshot(
     let manifest_hash = sha256_hex(&manifest_bytes);
 
     Ok(LocalSnapshot {
+        generation,
         db_sql,
         skills_zip,
         manifest_bytes,
@@ -880,6 +919,8 @@ mod tests {
             created_at: "2026-02-12T00:00:00Z".to_string(),
             artifacts,
             snapshot_id: "snap-1".to_string(),
+            generation: None,
+            previous_generation: None,
             encryption: None,
         }
     }
@@ -1166,3 +1207,6 @@ mod tests {
         assert!(validate_download_against_remote_encryption(&remote, "wrong-key").is_err());
     }
 }
+
+#[cfg(test)]
+mod upload_tests;

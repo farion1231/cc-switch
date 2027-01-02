@@ -932,7 +932,7 @@
       "presets": {
         "label": "Anbieter",
         "awsS3": "AWS S3",
-        "awsS3Hint": "Verwenden Sie einen IAM-Zugriffsschlüssel mit den Berechtigungen s3:PutObject, GetObject und HeadObject.",
+        "awsS3Hint": "Verwenden Sie einen IAM-Zugriffsschlüssel mit den Berechtigungen s3:PutObject, GetObject, DeleteObject, ListBucket und HeadObject.",
         "minio": "MinIO",
         "minioRegionPlaceholder": "us-east-1 funktioniert",
         "r2": "Cloudflare R2",

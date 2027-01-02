@@ -4,6 +4,7 @@
 //! Implements AWS Signature Version 4 request signing.
 //! The sync protocol logic lives in the `s3_sync` module.
 
+use bytes::Bytes;
 use reqwest::StatusCode;
 use std::time::Duration;
 use url::Url;
@@ -11,7 +12,8 @@ use url::Url;
 use crate::error::AppError;
 use crate::proxy::http_client;
 use crate::services::sync_protocol::{
-    transfer_timeout, transport_failure_reason, TRANSFER_IDLE_TIMEOUT,
+    read_body_start, transfer_timeout, transport_failure_reason, PutCondition, PutError,
+    MAX_LISTING_BYTES, TRANSFER_IDLE_TIMEOUT,
 };
 use futures::StreamExt;
 
@@ -386,9 +388,10 @@ pub(crate) async fn test_connection(creds: &S3Credentials) -> Result<(), AppErro
 pub(crate) async fn put_object(
     creds: &S3Credentials,
     key: &str,
-    bytes: Vec<u8>,
+    bytes: Bytes,
     content_type: &str,
-) -> Result<(), AppError> {
+    condition: PutCondition<'_>,
+) -> Result<(), PutError> {
     let url_str = build_object_url(creds, key);
     let url = Url::parse(&url_str).map_err(|e| {
         AppError::localized(
@@ -402,6 +405,14 @@ pub(crate) async fn put_object(
     let body_hash = sha256_hex(&bytes);
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert("content-type", content_type.parse().unwrap());
+    if let Some((name, value)) = condition {
+        headers.insert(
+            name,
+            value
+                .parse()
+                .map_err(|_| AppError::Config("Invalid manifest ETag".into()))?,
+        );
+    }
     sign_request(
         "PUT",
         &url,
@@ -418,12 +429,33 @@ pub(crate) async fn put_object(
         .body(bytes)
         .send()
         .await
-        .map_err(|e| s3_transport_error("s3.put_failed", "PUT 请求", "PUT request", e))?;
+        .map_err(|e| {
+            let not_sent = e.is_connect() || e.is_builder();
+            PutError::transport(
+                not_sent,
+                s3_transport_error("s3.put_failed", "PUT 请求", "PUT request", e),
+            )
+        })?;
 
-    if resp.status().is_success() {
+    let status = resp.status();
+    if status.is_success() {
         return Ok(());
     }
-    Err(s3_status_error("PUT", resp.status(), &url_str))
+    // Alibaba Cloud OSS answers 400 with code NotImplemented, others plain 501.
+    let condition_unsupported = condition.is_some()
+        && match status {
+            StatusCode::NOT_IMPLEMENTED => true,
+            StatusCode::BAD_REQUEST => resp
+                .text()
+                .await
+                .is_ok_and(|body| body.contains("NotImplemented")),
+            _ => false,
+        };
+    Err(PutError::status(
+        status,
+        condition_unsupported,
+        s3_status_error("PUT", status, &url_str),
+    ))
 }
 
 /// Download an S3 object. Returns `None` if the object does not exist (404).
@@ -498,6 +530,123 @@ pub(crate) async fn get_object(
         bytes.extend_from_slice(&chunk);
     }
     Ok(Some((bytes, etag)))
+}
+
+pub(crate) async fn delete_artifact(creds: &S3Credentials, key: &str) -> Result<(), AppError> {
+    let url_str = build_object_url(creds, key);
+    let url = Url::parse(&url_str).map_err(|e| AppError::Config(e.to_string()))?;
+    let mut headers = reqwest::header::HeaderMap::new();
+    sign_request(
+        "DELETE",
+        &url,
+        &mut headers,
+        &sha256_hex(b""),
+        creds,
+        chrono::Utc::now(),
+    );
+    let resp = http_client::get()
+        .delete(url)
+        .headers(headers)
+        .timeout(transfer_timeout(0))
+        .send()
+        .await
+        .map_err(|e| s3_transport_error("s3.delete_failed", "DELETE 请求", "DELETE request", e))?;
+    if resp.status().is_success() || resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
+    Err(s3_status_error("DELETE", resp.status(), &url_str))
+}
+
+/// List the objects directly under `prefix` (ListObjectsV2). Returns the XML of
+/// all pages.
+pub(crate) async fn list_objects(creds: &S3Credentials, prefix: &str) -> Result<String, AppError> {
+    let failed = |e| s3_transport_error("s3.list_failed", "列出对象", "list request", e);
+    let base = format!(
+        "{}?list-type=2&delimiter=%2F&prefix={}",
+        build_bucket_url(creds),
+        uri_encode(prefix.trim_start_matches('/'), true)
+    );
+    let mut url_str = base.clone();
+    let mut listing = String::new();
+    loop {
+        let url = Url::parse(&url_str).map_err(|e| AppError::Config(e.to_string()))?;
+        let mut headers = reqwest::header::HeaderMap::new();
+        sign_request(
+            "GET",
+            &url,
+            &mut headers,
+            &sha256_hex(b""),
+            creds,
+            chrono::Utc::now(),
+        );
+        let resp = http_client::get()
+            .get(url)
+            .headers(headers)
+            .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+            .send()
+            .await
+            .map_err(failed)?;
+        if !resp.status().is_success() {
+            return Err(s3_status_error("LIST", resp.status(), &url_str));
+        }
+        let body = read_body_start(resp, MAX_LISTING_BYTES)
+            .await
+            .map_err(failed)?;
+        let page = String::from_utf8_lossy(&body);
+        listing.push_str(&page);
+        if listing.len() >= MAX_LISTING_BYTES {
+            return Err(response_too_large_error(&url_str, MAX_LISTING_BYTES));
+        }
+        if !page.contains("<IsTruncated>true</IsTruncated>") {
+            return Ok(listing);
+        }
+        let token = page
+            .split_once("<NextContinuationToken>")
+            .and_then(|(_, rest)| rest.split_once("</NextContinuationToken>"))
+            .map(|(token, _)| token.replace("&amp;", "&"))
+            .ok_or_else(|| AppError::Config("S3 listing is truncated without a token".into()))?;
+        url_str = format!("{base}&continuation-token={}", uri_encode(&token, true));
+    }
+}
+
+/// Read the first bytes of an object. Returns `None` on 404. A server that
+/// ignores `Range` sends the whole object; the rest is not read.
+pub(crate) async fn get_start(
+    creds: &S3Credentials,
+    key: &str,
+    len: usize,
+) -> Result<Option<Vec<u8>>, AppError> {
+    let failed = |e| s3_transport_error("s3.get_failed", "GET 请求", "GET request", e);
+    let url_str = build_object_url(creds, key);
+    let url = Url::parse(&url_str).map_err(|e| AppError::Config(e.to_string()))?;
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        "range",
+        reqwest::header::HeaderValue::from_str(&format!("bytes=0-{}", len - 1))
+            .expect("a byte range is a valid header value"),
+    );
+    sign_request(
+        "GET",
+        &url,
+        &mut headers,
+        &sha256_hex(b""),
+        creds,
+        chrono::Utc::now(),
+    );
+    let resp = http_client::get()
+        .get(url)
+        .headers(headers)
+        .timeout(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
+        .send()
+        .await
+        .map_err(failed)?;
+    if resp.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !resp.status().is_success() {
+        return Err(s3_status_error("GET", resp.status(), &url_str));
+    }
+    read_body_start(resp, len).await.map(Some).map_err(failed)
 }
 
 /// Retrieve the ETag of an S3 object via HEAD. Returns `None` on 404.
@@ -978,7 +1127,14 @@ mod integration_tests {
         let data = br#"{"test":true,"ts":12345}"#;
 
         // PUT
-        let r = put_object(&creds, key, data.to_vec(), "application/json").await;
+        let r = put_object(
+            &creds,
+            key,
+            Bytes::from_static(data),
+            "application/json",
+            None,
+        )
+        .await;
         assert!(r.is_ok(), "PUT failed: {:?}", r.err());
         println!("PASS: put_object {} bytes", data.len());
 

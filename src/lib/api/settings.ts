@@ -32,6 +32,8 @@ export interface CodexUnifyHistoryRestoreResult {
 
 export interface WebDavSyncResult {
   status: string;
+  /** The operation succeeded, but the user still has to act on something. */
+  warning?: string;
 }
 
 export type InstallMethod =

@@ -932,7 +932,7 @@
       "presets": {
         "label": "Сервис",
         "awsS3": "AWS S3",
-        "awsS3Hint": "Используйте IAM Access Key с правами s3:PutObject, GetObject и HeadObject.",
+        "awsS3Hint": "Используйте IAM Access Key с правами s3:PutObject, GetObject, DeleteObject, ListBucket и HeadObject.",
         "minio": "MinIO",
         "minioRegionPlaceholder": "Подойдёт us-east-1",
         "r2": "Cloudflare R2",

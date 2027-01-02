@@ -932,7 +932,7 @@
       "presets": {
         "label": "공급자",
         "awsS3": "AWS S3",
-        "awsS3Hint": "s3:PutObject, GetObject, HeadObject 권한이 있는 IAM 액세스 키를 사용하세요.",
+        "awsS3Hint": "s3:PutObject, GetObject, DeleteObject, ListBucket, HeadObject 권한이 있는 IAM 액세스 키를 사용하세요.",
         "minio": "MinIO",
         "minioRegionPlaceholder": "us-east-1 가능",
         "r2": "Cloudflare R2",

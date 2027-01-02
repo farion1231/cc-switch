@@ -16,11 +16,12 @@ use crate::services::webdav::{
 use crate::settings::{update_webdav_sync_status, WebDavSyncSettings, WebDavSyncStatus};
 
 use super::sync_protocol::{
-    apply_snapshot, build_local_snapshot, decrypt_artifact_from_download,
+    apply_snapshot, artifact_key, build_local_snapshot, decrypt_artifact_from_download,
     effective_db_compat_version, encrypt_artifact_for_upload, inspect_remote_encryption, localized,
-    persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
+    persist_sync_success_best_effort, publish, sha256_hex, validate_artifact_size_limit,
     validate_download_against_remote_encryption, validate_manifest_compat,
-    validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, RemoteLayout,
+    validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, KnownGeneration,
+    PreviousManifest, Publication, PutCondition, PutError, RemoteLayout, SnapshotRemote,
     SyncManifest, DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
     REMOTE_DB_SQL, REMOTE_MANIFEST, REMOTE_SKILLS_ZIP,
 };
@@ -78,7 +79,8 @@ pub async fn upload(
     let dir_segs = remote_dir_segments(settings, RemoteLayout::Current);
     ensure_remote_directories(&settings.base_url, &dir_segs, &auth).await?;
 
-    let snapshot = build_local_snapshot(db, enc_key)?;
+    let snapshot =
+        build_local_snapshot(db, enc_key, existing_remote.as_ref().map(|s| &s.manifest))?;
 
     // Optionally encrypt artifacts before upload (content type becomes opaque
     // binary when encryption is active).
@@ -87,22 +89,27 @@ pub async fn upload(
     let (skills_bytes, skills_mime) =
         encrypt_artifact_for_upload(snapshot.skills_zip, "application/zip", enc_key)?;
 
-    // Upload order: artifacts first, manifest last (best-effort consistency)
-    let db_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_DB_SQL)?;
-    put_bytes(&db_url, &auth, db_bytes, db_mime).await?;
-
-    let skills_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_SKILLS_ZIP)?;
-    put_bytes(&skills_url, &auth, skills_bytes, skills_mime).await?;
+    let remote = WebDavRemote {
+        settings: settings.clone(),
+        auth: auth.clone(),
+    };
+    let publication = Publication {
+        generation: snapshot.generation,
+        encrypted: !enc_key.is_empty(),
+        artifacts: [(db_bytes, db_mime), (skills_bytes, skills_mime)],
+        manifest_bytes: snapshot.manifest_bytes,
+        previous: existing_remote.as_ref().map(|remote| PreviousManifest {
+            manifest: &remote.manifest,
+            bytes: &remote.manifest_bytes,
+            etag: remote.manifest_etag.as_deref(),
+        }),
+    };
+    let mut known = settings.status.known_generations.clone();
+    let published = publish(&remote, publication, &mut known).await;
+    settings.status.known_generations = known;
+    let warning = published?;
 
     let manifest_url = remote_file_url(settings, RemoteLayout::Current, REMOTE_MANIFEST)?;
-    put_bytes(
-        &manifest_url,
-        &auth,
-        snapshot.manifest_bytes,
-        MANIFEST_CONTENT_TYPE,
-    )
-    .await?;
-
     // Fetch etag (best-effort, don't fail the upload)
     let etag = match head_etag(&manifest_url, &auth).await {
         Ok(e) => e,
@@ -118,7 +125,11 @@ pub async fn upload(
         etag,
         persist_sync_success,
     );
-    Ok(serde_json::json!({ "status": "uploaded" }))
+    let mut result = serde_json::json!({ "status": "uploaded" });
+    if let Some(warning) = warning {
+        result["warning"] = warning.into();
+    }
+    Ok(result)
 }
 
 /// Download remote snapshot and apply to local database + skills.
@@ -151,6 +162,7 @@ pub async fn download(
         snapshot.layout,
         REMOTE_DB_SQL,
         &snapshot.manifest.artifacts,
+        snapshot.manifest.generation,
     )
     .await?;
     let skills_zip = download_and_verify(
@@ -159,6 +171,7 @@ pub async fn download(
         snapshot.layout,
         REMOTE_SKILLS_ZIP,
         &snapshot.manifest.artifacts,
+        snapshot.manifest.generation,
     )
     .await?;
 
@@ -210,6 +223,59 @@ pub async fn fetch_remote_info(settings: &WebDavSyncSettings) -> Result<Option<V
     Ok(Some(payload))
 }
 
+// ─── Publishing ──────────────────────────────────────────────
+
+/// Owns its settings so the caller can update the sync status meanwhile.
+struct WebDavRemote {
+    settings: WebDavSyncSettings,
+    auth: WebDavAuth,
+}
+
+impl SnapshotRemote for WebDavRemote {
+    const NAME: &'static str = "WebDAV";
+    const MANIFEST_CONTENT_TYPE: &'static str = MANIFEST_CONTENT_TYPE;
+
+    async fn put(
+        &self,
+        name: &str,
+        bytes: bytes::Bytes,
+        content_type: &str,
+        condition: PutCondition<'_>,
+    ) -> Result<(), PutError> {
+        let url = remote_file_url(&self.settings, RemoteLayout::Current, name)?;
+        put_bytes(&url, &self.auth, bytes, content_type, condition).await
+    }
+
+    async fn get_manifest(&self) -> Result<Option<Vec<u8>>, AppError> {
+        let url = remote_file_url(&self.settings, RemoteLayout::Current, REMOTE_MANIFEST)?;
+        let found = get_bytes(&url, &self.auth, MAX_MANIFEST_BYTES).await?;
+        Ok(found.map(|(bytes, _)| bytes))
+    }
+
+    async fn delete(&self, name: &str) -> Result<(), AppError> {
+        let url = remote_file_url(&self.settings, RemoteLayout::Current, name)?;
+        super::webdav::delete_artifact(&url, &self.auth).await
+    }
+
+    async fn list(&self) -> Result<String, AppError> {
+        let url = remote_file_url(&self.settings, RemoteLayout::Current, "")?;
+        super::webdav::list_directory(&url, &self.auth).await
+    }
+
+    async fn read_start(&self, name: &str, len: usize) -> Result<Option<Vec<u8>>, AppError> {
+        let url = remote_file_url(&self.settings, RemoteLayout::Current, name)?;
+        super::webdav::get_start(&url, &self.auth, len).await
+    }
+
+    fn save_known(&self, known: &[KnownGeneration]) {
+        let mut status = self.settings.status.clone();
+        status.known_generations = known.to_vec();
+        if let Err(err) = update_webdav_sync_status(status) {
+            log::warn!("[WebDAV] Failed to record remote generations: {err}");
+        }
+    }
+}
+
 // ─── Sync status persistence ─────────────────────────────────
 
 fn persist_sync_success(
@@ -224,6 +290,7 @@ fn persist_sync_success(
         last_local_manifest_hash: Some(manifest_hash.clone()),
         last_remote_manifest_hash: Some(manifest_hash),
         last_remote_etag: etag,
+        known_generations: settings.status.known_generations.clone(),
     };
     settings.status = status.clone();
     update_webdav_sync_status(status)
@@ -272,6 +339,7 @@ async fn download_and_verify(
     layout: RemoteLayout,
     artifact_name: &str,
     artifacts: &BTreeMap<String, ArtifactMeta>,
+    generation: Option<uuid::Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let meta = artifacts.get(artifact_name).ok_or_else(|| {
         localized(
@@ -282,7 +350,7 @@ async fn download_and_verify(
     })?;
     validate_artifact_size_limit(artifact_name, meta.size)?;
 
-    let url = remote_file_url(settings, layout, artifact_name)?;
+    let url = remote_file_url(settings, layout, &artifact_key(generation, artifact_name))?;
     let (bytes, _) = get_bytes(&url, auth, MAX_SYNC_DOWNLOAD_BYTES)
         .await?
         .ok_or_else(|| {

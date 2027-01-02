@@ -13,11 +13,12 @@ use crate::services::s3::{self, S3Credentials};
 use crate::settings::{update_s3_sync_status, S3SyncSettings, WebDavSyncStatus};
 
 use super::sync_protocol::{
-    apply_snapshot, build_local_snapshot, decrypt_artifact_from_download,
+    apply_snapshot, artifact_key, build_local_snapshot, decrypt_artifact_from_download,
     encrypt_artifact_for_upload, inspect_remote_encryption, localized,
-    persist_sync_success_best_effort, sha256_hex, validate_artifact_size_limit,
+    persist_sync_success_best_effort, publish, sha256_hex, validate_artifact_size_limit,
     validate_download_against_remote_encryption, validate_manifest_compat,
-    validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, RemoteLayout,
+    validate_upload_against_remote_encryption, verify_artifact, ArtifactMeta, KnownGeneration,
+    PreviousManifest, Publication, PutCondition, PutError, RemoteLayout, SnapshotRemote,
     SyncManifest, DB_COMPAT_VERSION, MAX_MANIFEST_BYTES, MAX_SYNC_DOWNLOAD_BYTES, PROTOCOL_VERSION,
     REMOTE_DB_SQL, REMOTE_MANIFEST, REMOTE_SKILLS_ZIP,
 };
@@ -49,23 +50,25 @@ pub async fn upload(
     // Check existing remote manifest before uploading so a device without
     // the key (or with a mismatched key) never overwrites an encrypted snapshot.
     let manifest_key = s3_key(settings, REMOTE_MANIFEST);
-    let existing_manifest: Option<SyncManifest> =
+    let existing: Option<(SyncManifest, Vec<u8>, Option<String>)> =
         match s3::get_object(&creds, &manifest_key, MAX_MANIFEST_BYTES).await? {
-            Some((bytes, _)) => {
-                Some(serde_json::from_slice(&bytes).map_err(|e| AppError::Json {
+            Some((bytes, etag)) => {
+                let manifest = serde_json::from_slice(&bytes).map_err(|e| AppError::Json {
                     path: REMOTE_MANIFEST.to_string(),
                     source: e,
-                })?)
+                })?;
+                Some((manifest, bytes, etag))
             }
             None => None,
         };
+    let existing_manifest = existing.as_ref().map(|(manifest, ..)| manifest);
     validate_upload_against_remote_encryption(
-        existing_manifest.as_ref(),
+        existing_manifest,
         enc_key,
         allow_plaintext_overwrite,
     )?;
 
-    let snapshot = build_local_snapshot(db, enc_key)?;
+    let snapshot = build_local_snapshot(db, enc_key, existing_manifest)?;
 
     // Optionally encrypt artifacts before upload (content type becomes opaque
     // binary when encryption is active).
@@ -74,20 +77,27 @@ pub async fn upload(
     let (skills_bytes, skills_mime) =
         encrypt_artifact_for_upload(snapshot.skills_zip, "application/zip", enc_key)?;
 
-    // Upload order: artifacts first, manifest last (best-effort consistency)
-    let db_key = s3_key(settings, REMOTE_DB_SQL);
-    s3::put_object(&creds, &db_key, db_bytes, db_mime).await?;
-
-    let skills_key = s3_key(settings, REMOTE_SKILLS_ZIP);
-    s3::put_object(&creds, &skills_key, skills_bytes, skills_mime).await?;
-
-    s3::put_object(
-        &creds,
-        &manifest_key,
-        snapshot.manifest_bytes,
-        "application/json",
-    )
-    .await?;
+    let remote = S3Remote {
+        settings: settings.clone(),
+        creds: creds_for(settings),
+    };
+    let publication = Publication {
+        generation: snapshot.generation,
+        encrypted: !enc_key.is_empty(),
+        artifacts: [(db_bytes, db_mime), (skills_bytes, skills_mime)],
+        manifest_bytes: snapshot.manifest_bytes,
+        previous: existing
+            .as_ref()
+            .map(|(manifest, bytes, etag)| PreviousManifest {
+                manifest,
+                bytes,
+                etag: etag.as_deref(),
+            }),
+    };
+    let mut known = settings.status.known_generations.clone();
+    let published = publish(&remote, publication, &mut known).await;
+    settings.status.known_generations = known;
+    let warning = published?;
 
     // Fetch etag (best-effort, don't fail the upload)
     let etag = match s3::head_object(&creds, &manifest_key).await {
@@ -104,7 +114,11 @@ pub async fn upload(
         etag,
         persist_sync_success,
     );
-    Ok(serde_json::json!({ "status": "uploaded" }))
+    let mut result = serde_json::json!({ "status": "uploaded" });
+    if let Some(warning) = warning {
+        result["warning"] = warning.into();
+    }
+    Ok(result)
 }
 
 /// Download remote snapshot and apply to local database + skills.
@@ -136,9 +150,22 @@ pub async fn download(
     validate_download_against_remote_encryption(&manifest, settings.encryption_key.trim())?;
 
     // Download and verify artifacts
-    let db_sql = download_and_verify(settings, &creds, REMOTE_DB_SQL, &manifest.artifacts).await?;
-    let skills_zip =
-        download_and_verify(settings, &creds, REMOTE_SKILLS_ZIP, &manifest.artifacts).await?;
+    let db_sql = download_and_verify(
+        settings,
+        &creds,
+        REMOTE_DB_SQL,
+        &manifest.artifacts,
+        manifest.generation,
+    )
+    .await?;
+    let skills_zip = download_and_verify(
+        settings,
+        &creds,
+        REMOTE_SKILLS_ZIP,
+        &manifest.artifacts,
+        manifest.generation,
+    )
+    .await?;
 
     // Apply snapshot
     apply_snapshot(db, &db_sql, &skills_zip)?;
@@ -187,6 +214,56 @@ pub async fn fetch_remote_info(settings: &S3SyncSettings) -> Result<Option<Value
     Ok(Some(payload))
 }
 
+// ─── Publishing ──────────────────────────────────────────────
+
+/// Owns its settings so the caller can update the sync status meanwhile.
+struct S3Remote {
+    settings: S3SyncSettings,
+    creds: S3Credentials,
+}
+
+impl SnapshotRemote for S3Remote {
+    const NAME: &'static str = "S3";
+    const MANIFEST_CONTENT_TYPE: &'static str = "application/json";
+
+    async fn put(
+        &self,
+        name: &str,
+        bytes: bytes::Bytes,
+        content_type: &str,
+        condition: PutCondition<'_>,
+    ) -> Result<(), PutError> {
+        let key = s3_key(&self.settings, name);
+        s3::put_object(&self.creds, &key, bytes, content_type, condition).await
+    }
+
+    async fn get_manifest(&self) -> Result<Option<Vec<u8>>, AppError> {
+        let key = s3_key(&self.settings, REMOTE_MANIFEST);
+        let found = s3::get_object(&self.creds, &key, MAX_MANIFEST_BYTES).await?;
+        Ok(found.map(|(bytes, _)| bytes))
+    }
+
+    async fn delete(&self, name: &str) -> Result<(), AppError> {
+        s3::delete_artifact(&self.creds, &s3_key(&self.settings, name)).await
+    }
+
+    async fn list(&self) -> Result<String, AppError> {
+        s3::list_objects(&self.creds, &s3_key(&self.settings, "")).await
+    }
+
+    async fn read_start(&self, name: &str, len: usize) -> Result<Option<Vec<u8>>, AppError> {
+        s3::get_start(&self.creds, &s3_key(&self.settings, name), len).await
+    }
+
+    fn save_known(&self, known: &[KnownGeneration]) {
+        let mut status = self.settings.status.clone();
+        status.known_generations = known.to_vec();
+        if let Err(err) = update_s3_sync_status(status) {
+            log::warn!("[S3] Failed to record remote generations: {err}");
+        }
+    }
+}
+
 // ─── Sync status persistence ─────────────────────────────────
 
 fn persist_sync_success(
@@ -201,6 +278,7 @@ fn persist_sync_success(
         last_local_manifest_hash: Some(manifest_hash.clone()),
         last_remote_manifest_hash: Some(manifest_hash),
         last_remote_etag: etag,
+        known_generations: settings.status.known_generations.clone(),
     };
     settings.status = status.clone();
     update_s3_sync_status(status)
@@ -213,6 +291,7 @@ async fn download_and_verify(
     creds: &S3Credentials,
     artifact_name: &str,
     artifacts: &BTreeMap<String, ArtifactMeta>,
+    generation: Option<uuid::Uuid>,
 ) -> Result<Vec<u8>, AppError> {
     let meta = artifacts.get(artifact_name).ok_or_else(|| {
         localized(
@@ -223,7 +302,7 @@ async fn download_and_verify(
     })?;
     validate_artifact_size_limit(artifact_name, meta.size)?;
 
-    let key = s3_key(settings, artifact_name);
+    let key = s3_key(settings, &artifact_key(generation, artifact_name));
     let (bytes, _) = s3::get_object(creds, &key, MAX_SYNC_DOWNLOAD_BYTES)
         .await?
         .ok_or_else(|| {

@@ -932,7 +932,7 @@
       "presets": {
         "label": "Sağlayıcı",
         "awsS3": "AWS S3",
-        "awsS3Hint": "s3:PutObject, GetObject ve HeadObject izinlerine sahip bir IAM erişim anahtarı kullanın.",
+        "awsS3Hint": "s3:PutObject, GetObject, DeleteObject, ListBucket ve HeadObject izinlerine sahip bir IAM erişim anahtarı kullanın.",
         "minio": "MinIO",
         "minioRegionPlaceholder": "us-east-1 olabilir",
         "r2": "Cloudflare R2",

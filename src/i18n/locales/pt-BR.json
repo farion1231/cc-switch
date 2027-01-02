@@ -932,7 +932,7 @@
       "presets": {
         "label": "Provedor",
         "awsS3": "AWS S3",
-        "awsS3Hint": "Use uma chave de acesso IAM com as permissões s3:PutObject, GetObject e HeadObject.",
+        "awsS3Hint": "Use uma chave de acesso IAM com as permissões s3:PutObject, GetObject, DeleteObject, ListBucket e HeadObject.",
         "minio": "MinIO",
         "minioRegionPlaceholder": "us-east-1 funciona",
         "r2": "Cloudflare R2",

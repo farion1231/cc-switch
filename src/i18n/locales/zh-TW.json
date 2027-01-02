@@ -932,7 +932,7 @@
       "presets": {
         "label": "服務商",
         "awsS3": "AWS S3",
-        "awsS3Hint": "使用 IAM Access Key，需要 s3:PutObject、GetObject、HeadObject 權限。",
+        "awsS3Hint": "使用 IAM Access Key，需要 s3:PutObject、GetObject、DeleteObject、ListBucket、HeadObject 權限。",
         "minio": "MinIO",
         "minioRegionPlaceholder": "可填 us-east-1",
         "r2": "Cloudflare R2",
