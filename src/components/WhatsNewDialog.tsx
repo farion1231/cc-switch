@@ -33,10 +33,11 @@ import {
 const EXPANDED_VERSIONS = 3;
 
 /**
- * 年度报告随这一版发布。升级后弹出的摘要里列到这一版时，顶部放一个直达入口；
- * 之后的版本再升级就不出现了。限时功能，删年度报告时连同这里一起删。
+ * 这个时间之前，升级后弹出的摘要顶部都放一个年度报告入口，不管列了哪几版，只放一个。
+ * 2 月起年度报告默认打开新的一年（resolveDefaultYear），只有一个月的数据，所以到 1 月底为止。
+ * 限时功能，删年度报告时连同这里一起删。
  */
-const ANNUAL_REPORT_VERSION = "4.0.67";
+const ANNUAL_REPORT_UNTIL = new Date(2027, 1, 1).getTime();
 
 interface WhatsNewDialogProps {
   open: boolean;
@@ -65,7 +66,7 @@ export function WhatsNewDialog({
   const annualReportEntry =
     !!updatedTo &&
     isFeatureEnabled(settings, "usage") &&
-    entries.some((entry) => entry.version === ANNUAL_REPORT_VERSION);
+    Date.now() < ANNUAL_REPORT_UNTIL;
 
   const visible = showAll ? entries : entries.slice(0, EXPANDED_VERSIONS);
   const hiddenCount = entries.length - visible.length;

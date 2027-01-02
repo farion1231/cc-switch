@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { WhatsNewEntry } from "@/lib/whatsNew";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -283,6 +283,9 @@ describe("WhatsNewNotice", () => {
       screen.queryByRole("button", { name: "usage.annualReport.entryButton" });
 
     beforeEach(() => {
+      // 入口按日期下线，固定系统时间；只换 Date，别的定时器照常走
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2027, 0, 31, 23, 59));
       mocks.version = "4.0.68";
       mocks.settings!.whatsNewSeenVersion = "4.0.66";
       mocks.entries = [
@@ -290,6 +293,10 @@ describe("WhatsNewNotice", () => {
         entry("4.0.67", "年度报告"),
         entry("4.0.66", "前一版"),
       ];
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
     });
 
     it("opens the annual report and closes the summary", async () => {
@@ -307,11 +314,30 @@ describe("WhatsNewNotice", () => {
       expect(screen.getByTestId("annual-report-modal")).toBeInTheDocument();
     });
 
-    it("is gone once the release that introduced it has been seen", async () => {
+    it("still shows after the release that introduced it has been seen", async () => {
       mocks.settings!.whatsNewSeenVersion = "4.0.67";
       renderNotice();
       await screen.findByText("v4.0.68");
       expect(screen.queryByText("v4.0.67")).not.toBeInTheDocument();
+      expect(shortcut()).toBeInTheDocument();
+    });
+
+    it("shows a single shortcut above the versions when several are listed", async () => {
+      renderNotice();
+      const newest = await screen.findByText("v4.0.68");
+      expect(screen.getByText("v4.0.67")).toBeInTheDocument();
+      // queryByRole 匹配到多个会直接抛错，所以这里同时验证了只有一个
+      const button = shortcut()!;
+      expect(
+        button.compareDocumentPosition(newest) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("is gone from February 2027", async () => {
+      vi.setSystemTime(new Date(2027, 1, 1));
+      renderNotice();
+      await screen.findByText("v4.0.67");
       expect(shortcut()).toBeNull();
     });
 
