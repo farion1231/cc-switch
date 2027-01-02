@@ -262,6 +262,8 @@ export function useUsageTrends(
         effective.appType,
         effective.providerName,
         effective.model,
+        // 一次带回按模型的数据，图上切换拆分方式时不用重新查询
+        true,
       );
     },
     enabled: options?.enabled ?? true,

@@ -2768,7 +2768,7 @@
     },
     "heatmap": {
       "title": "Nutzungs-Heatmap",
-      "help": "Jedes Feld steht für die Nutzung eines Tages; standardmäßig sind die letzten 53 Wochen zu sehen. Frühere Nutzung folgt in Abschnitten von 53 Wochen, die Schattierung ist abschnittsübergreifend vergleichbar. Shift+Klick wählt einen Bereich.",
+      "help": "Jedes Feld steht für die Nutzung eines Tages; standardmäßig sind die letzten 53 Wochen zu sehen. Frühere Nutzung folgt in Abschnitten von 53 Wochen, die Schattierung ist abschnittsübergreifend vergleichbar. Shift+Klick wählt einen Bereich. Nach Modell oder App zeigt die Farbe den größten Anteil des Tages.",
       "spanSummary": "{{tokens}} Token · {{requests}} Anfragen · {{cost}}",
       "showMore": "Mehr anzeigen",
       "showLess": "Weniger anzeigen",
@@ -2789,6 +2789,12 @@
       "cost": "Kosten",
       "requestsLegend": "Anfragen",
       "titleMetric": "{{metric}} · {{granularity}}",
+      "breakdown": "Trendaufschlüsselung",
+      "total": "Gesamt",
+      "byModel": "Nach Modell",
+      "unknownModel": "Unbekanntes Modell",
+      "otherModels": "Andere Modelle",
+      "byApp": "Nach App",
       "hourly": "stündlich",
       "daily": "täglich"
     },
