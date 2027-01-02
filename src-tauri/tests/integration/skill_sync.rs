@@ -68,6 +68,24 @@ fn import_from_apps_respects_explicit_app_selection() {
         !skill.apps.claude && !skill.apps.codex && !skill.apps.gemini,
         "import should no longer infer apps from every matching source path"
     );
+
+    let edited = SkillService::update_personal_metadata(
+        &state.db,
+        &skill.id,
+        Some("  private  ".into()),
+        vec!["keep".into()],
+    )
+    .unwrap();
+    let reimported = SkillService::import_from_apps(
+        &state.db,
+        vec![ImportSkillSelection {
+            directory: skill.directory.clone(),
+            apps: skill.apps.clone(),
+        }],
+    )
+    .unwrap();
+    assert_eq!(reimported[0].notes, edited.notes);
+    assert_eq!(reimported[0].tags, edited.tags);
 }
 
 #[test]
@@ -141,6 +159,8 @@ fn sync_to_app_removes_disabled_and_orphaned_ssot_symlinks() {
             id: "local:disabled-skill".to_string(),
             name: "Disabled".to_string(),
             description: None,
+            notes: None,
+            tags: Vec::new(),
             directory: "disabled-skill".to_string(),
             repo_host: None,
             repo_owner: None,
@@ -183,6 +203,8 @@ fn uninstall_skill_creates_backup_before_removing_ssot() {
             id: "local:backup-skill".to_string(),
             name: "Backup Skill".to_string(),
             description: Some("Back me up before uninstall".to_string()),
+            notes: None,
+            tags: Vec::new(),
             directory: "backup-skill".to_string(),
             repo_host: None,
             repo_owner: None,
@@ -252,6 +274,8 @@ fn restore_skill_backup_restores_files_to_ssot_and_current_app() {
             id: "local:restore-skill".to_string(),
             name: "Restore Skill".to_string(),
             description: Some("Bring the files back".to_string()),
+            notes: None,
+            tags: Vec::new(),
             directory: "restore-skill".to_string(),
             repo_host: None,
             repo_owner: None,
@@ -334,6 +358,8 @@ fn delete_skill_backup_removes_backup_directory() {
             id: "local:delete-backup-skill".to_string(),
             name: "Delete Backup Skill".to_string(),
             description: Some("Remove my backup".to_string()),
+            notes: None,
+            tags: Vec::new(),
             directory: "delete-backup-skill".to_string(),
             repo_host: None,
             repo_owner: None,

@@ -1454,6 +1454,7 @@ fn switch_codex_ignores_a_broken_claude_json() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     );
@@ -1527,6 +1528,7 @@ fn sync_all_enabled_reports_broken_app_but_projects_the_rest() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     );

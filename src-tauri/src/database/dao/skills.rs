@@ -15,12 +15,15 @@ use rusqlite::params;
 
 const INSTALLED_SKILL_SELECT: &str = "SELECT id, name, description, directory, repo_owner, repo_name, repo_branch,
         readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild,
-        enabled_opencode, enabled_hermes, installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode
+        enabled_opencode, enabled_hermes, installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode, notes, tags
  FROM skills";
 
 fn row_to_installed_skill(row: &rusqlite::Row<'_>) -> rusqlite::Result<InstalledSkill> {
+    let id: String = row.get(0)?;
     Ok(InstalledSkill {
-        id: row.get(0)?,
+        notes: row.get(28)?,
+        tags: super::json_column(row, 29, &format!("Skill {id}"))?,
+        id,
         name: row.get(1)?,
         description: row.get(2)?,
         directory: row.get(3)?,
@@ -93,15 +96,55 @@ impl Database {
         }
     }
 
-    /// 保存 Skill（添加或更新）
+    /// 只更新个人备注与标签，不改变安装状态或上游元数据。
+    pub fn update_skill_personal_metadata(
+        &self,
+        id: &str,
+        notes: Option<String>,
+        tags: Vec<String>,
+    ) -> Result<InstalledSkill, AppError> {
+        let (notes, tags) = super::personal_metadata_params(notes.as_deref(), &tags)?;
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn.transaction()?;
+        if tx.execute(
+            "UPDATE skills SET notes = ?1, tags = ?2 WHERE id = ?3",
+            params![notes, tags, id],
+        )? == 0
+        {
+            return Err(AppError::Message(format!("Skill not found: {id}")));
+        }
+        let skill = tx.query_row(
+            &format!("{INSTALLED_SKILL_SELECT} WHERE id = ?1"),
+            [id],
+            row_to_installed_skill,
+        )?;
+        tx.commit()?;
+        Ok(skill)
+    }
+
+    /// 安装和重装只写上游字段和开关。已有的个人备注与标签由专用接口维护。
     pub fn save_skill(&self, skill: &InstalledSkill) -> Result<(), AppError> {
+        let (notes, tags) = super::personal_metadata_params(skill.notes.as_deref(), &skill.tags)?;
         let conn = lock_conn!(self.conn);
         conn.execute(
-            "INSERT OR REPLACE INTO skills
+            "INSERT INTO skills
              (id, name, description, directory, repo_owner, repo_name, repo_branch,
               readme_url, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes,
-              installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+              installed_at, content_hash, updated_at, enabled_mcode, enabled_agy, enabled_kimi, enabled_dsh, enabled_copilot, enabled_workbuddy, repo_host, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode, notes, tags)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, description = excluded.description, directory = excluded.directory,
+                repo_owner = excluded.repo_owner, repo_name = excluded.repo_name, repo_branch = excluded.repo_branch,
+                repo_host = excluded.repo_host, readme_url = excluded.readme_url,
+                installed_at = excluded.installed_at, content_hash = excluded.content_hash, updated_at = excluded.updated_at,
+                enabled_claude = excluded.enabled_claude, enabled_codex = excluded.enabled_codex,
+                enabled_gemini = excluded.enabled_gemini, enabled_grokbuild = excluded.enabled_grokbuild,
+                enabled_opencode = excluded.enabled_opencode, enabled_hermes = excluded.enabled_hermes,
+                enabled_mcode = excluded.enabled_mcode, enabled_agy = excluded.enabled_agy,
+                enabled_kimi = excluded.enabled_kimi, enabled_dsh = excluded.enabled_dsh,
+                enabled_copilot = excluded.enabled_copilot, enabled_workbuddy = excluded.enabled_workbuddy,
+                enabled_codebuddy = excluded.enabled_codebuddy, enabled_zcode = excluded.enabled_zcode,
+                enabled_qoder = excluded.enabled_qoder, enabled_stepcode = excluded.enabled_stepcode",
             params![
                 skill.id,
                 skill.name,
@@ -131,6 +174,8 @@ impl Database {
                 skill.apps.zcode,
                 skill.apps.qoder,
                 skill.apps.stepcode,
+                notes,
+                tags,
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
@@ -329,6 +374,8 @@ mod tests {
 
     fn skill(id: &str, name: &str, apps: SkillApps) -> InstalledSkill {
         InstalledSkill {
+            notes: None,
+            tags: Vec::new(),
             id: id.to_string(),
             name: name.to_string(),
             description: Some(format!("{name} description")),
@@ -343,6 +390,47 @@ mod tests {
             content_hash: Some(format!("{name}-hash")),
             updated_at: 2,
         }
+    }
+
+    #[test]
+    fn skill_personal_metadata_round_trip() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let original = skill("owner/repo:demo", "demo", SkillApps::only(&AppType::Claude));
+        db.save_skill(&original)?;
+        let updated = db.update_skill_personal_metadata(
+            &original.id,
+            Some("  中文备注\n第二行  ".into()),
+            [" Z ", " ", "a", "Z", " A", "a "]
+                .map(String::from)
+                .to_vec(),
+        )?;
+        assert_eq!(updated.notes.as_deref(), Some("中文备注\n第二行"));
+        assert_eq!(updated.tags, ["Z", "a", "A"]);
+        assert_eq!(updated.description, original.description);
+        assert!(updated.apps.claude);
+        let mut reinstalled = original.clone();
+        reinstalled.name = "renamed".into();
+        db.save_skill(&reinstalled)?;
+        let saved = db.get_installed_skill(&original.id)?.unwrap();
+        assert_eq!(saved.name, "renamed");
+        assert_eq!(saved.notes, updated.notes);
+        assert_eq!(saved.tags, updated.tags);
+
+        let cleared =
+            db.update_skill_personal_metadata(&original.id, Some(" \n ".into()), vec![" ".into()])?;
+        assert!(cleared.notes.is_none());
+        assert!(cleared.tags.is_empty());
+        let raw: (Option<String>, String) = db.conn.lock().unwrap().query_row(
+            "SELECT notes, tags FROM skills WHERE id = ?1",
+            [&original.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(raw, (None, "[]".into()));
+        let error = db
+            .update_skill_personal_metadata("missing-id", None, vec![])
+            .unwrap_err();
+        assert!(error.to_string().contains("missing-id"));
+        Ok(())
     }
 
     #[test]

@@ -4938,7 +4938,19 @@
       "docsLink": "So verhindern Sie, dass Oh My Pi die Konfiguration anderer Agenten lädt"
     }
   },
+  "personalMetadata": {
+    "edit": "Notizen und Tags bearbeiten",
+    "title": "Notizen und Tags für {{name}}",
+    "localOnly": "Notizen und Tags werden in der CC Switch-Datenbank gespeichert und bei aktivierter Synchronisierung mit der Datenbank synchronisiert. Sie werden nie in SKILL.md oder die MCP-Konfigurationen deiner Apps geschrieben.",
+    "notes": "Persönliche Notizen",
+    "tags": "Eigene Tags",
+    "filter": "Nach Tag filtern",
+    "clearFilter": "Tag-Filter löschen",
+    "saved": "Notizen und Tags gespeichert",
+    "saveFailed": "Notizen und Tags konnten nicht gespeichert werden"
+  },
   "mcpPage": {
+    "noFilterMatch": "Keine Server entsprechen den Filtern",
     "discovery": {
       "available": "Nicht verwaltete lokale MCP-Server: {{count}}.",
       "review": "Prüfen und importieren",
@@ -4973,7 +4985,7 @@
     "add": "MCP hinzufügen",
     "moreActions": "Weitere MCP-Aktionen",
     "copyAll": "Alle als mcpServers-JSON kopieren",
-    "searchPlaceholder": "Name, Befehl oder URL suchen",
+    "searchPlaceholder": "Name, Notizen, Tags, Befehl oder URL suchen",
     "count": "{{count}} MCP-Server",
     "countFiltered": "{{shown}} von {{count}} MCP-Servern",
     "overwriteNote": "Änderungen, die direkt in App-Konfigurationen an denselben Einträgen vorgenommen werden, werden überschrieben",
@@ -5124,7 +5136,7 @@
       "authIgnoredTitle": "{{apps}} ignoriert einige Authentifizierungsfelder",
       "authIgnoredBody": "{{fields}} wird dort nicht verwendet; alles andere wird wie gewohnt geschrieben. Wenn der Server eine Authentifizierung verlangt, melden Sie sich in der App an oder fügen Sie statische headers hinzu.",
       "meta": "Beschreibung & Links",
-      "metaHint": "Anzeigename, Beschreibung, Tags, Startseite, Doku",
+      "metaHint": "Anzeigename, Beschreibung, Notizen, Tags, Startseite, Doku",
       "displayName": "Anzeigename",
       "displayNameHelpTitle": "Wo der Anzeigename erscheint",
       "displayNameHelp": "Wird nur in CC Switch angezeigt; nicht in App-Konfigurationen geschrieben.",
@@ -5157,7 +5169,7 @@
     "countOne": "{{count}} Skill",
     "count": "{{count}} Skills",
     "countFiltered": "{{shown}} von {{count}}",
-    "searchPlaceholder": "Name, Ordner, Beschreibung oder Repo suchen",
+    "searchPlaceholder": "Name, Notizen, Tags, Ordner, Beschreibung oder Repo suchen",
     "lastChecked": "Zuletzt geprüft: {{when}}",
     "justNow": "gerade eben",
     "banner": {
@@ -5216,7 +5228,7 @@
     "confirm": {
       "uninstallOne": "{{name}} deinstallieren?",
       "uninstallMany": "{{count}} Skills deinstallieren?",
-      "uninstallBody": "Er wird aus jeder App entfernt und die Hauptkopie in CC Switch wird gelöscht. Zuvor wird eine Sicherung unter {{path}} gespeichert.",
+      "uninstallBody": "Er wird aus jeder App entfernt und die Hauptkopie in CC Switch wird gelöscht. Zuvor wird eine Sicherung unter {{path}} gespeichert. Persönliche Notizen und Tags sind nicht in der automatischen Sicherung enthalten und werden bei der Deinstallation gelöscht.",
       "uninstallManyButton": "{{count}} deinstallieren",
       "updateAll": "{{count}} Skills aktualisieren?",
       "updateBody": "Beim Aktualisieren wird der lokale Ordner durch den Inhalt des Repositorys ersetzt. Lokale Änderungen bleiben nur in der Sicherung ({{path}}) erhalten.",

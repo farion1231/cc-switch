@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use rusqlite::{params, OptionalExtension, Row};
 
 const MCP_SERVER_SELECT: &str =
-    "SELECT id, name, server_config, description, homepage, docs, tags, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode FROM mcp_servers";
+    "SELECT id, name, server_config, description, homepage, docs, tags, enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode, notes FROM mcp_servers";
 
 fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
     let id: String = row.get(0)?;
@@ -58,6 +58,7 @@ fn row_to_mcp_server(row: &Row<'_>) -> rusqlite::Result<(String, McpServer)> {
             description,
             homepage,
             docs,
+            notes: row.get(25)?,
             tags,
         },
     ))
@@ -192,14 +193,84 @@ impl Database {
         Ok(server)
     }
 
+    /// 只改库中的个人字段，不触发客户端配置写入。
+    pub fn update_mcp_personal_metadata(
+        &self,
+        id: &str,
+        notes: Option<String>,
+        tags: Vec<String>,
+    ) -> Result<McpServer, AppError> {
+        let (notes, tags) = super::personal_metadata_params(notes.as_deref(), &tags)?;
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn.transaction()?;
+        if tx.execute(
+            "UPDATE mcp_servers SET notes = ?1, tags = ?2 WHERE id = ?3",
+            params![notes, tags, id],
+        )? == 0
+        {
+            return Err(AppError::Message(format!("MCP server not found: {id}")));
+        }
+        let (_, server) = tx.query_row(
+            &format!("{MCP_SERVER_SELECT} WHERE id = ?1"),
+            [id],
+            row_to_mcp_server,
+        )?;
+        tx.commit()?;
+        Ok(server)
+    }
+
     /// 保存 MCP 服务器
     pub fn save_mcp_server(&self, server: &McpServer) -> Result<(), AppError> {
+        self.write_mcp_server(server, None)
+    }
+
+    /// 扫描到已有服务器时只合并当前应用开关，避免旧快照覆盖扫描期间的编辑。
+    pub(crate) fn import_mcp_server(
+        &self,
+        server: &McpServer,
+        app: &AppType,
+    ) -> Result<(), AppError> {
+        self.import_mcp_server_apps(server, std::slice::from_ref(app))
+    }
+
+    /// 深链接可同时启用多个应用；冲突时只写目标开关，不回写旧配置和个人字段。
+    pub(crate) fn import_mcp_server_apps(
+        &self,
+        server: &McpServer,
+        apps: &[AppType],
+    ) -> Result<(), AppError> {
+        self.write_mcp_server(server, Some(apps))
+    }
+
+    fn write_mcp_server(
+        &self,
+        server: &McpServer,
+        import_for: Option<&[AppType]>,
+    ) -> Result<(), AppError> {
+        let (notes, tags) = super::personal_metadata_params(server.notes.as_deref(), &server.tags)?;
+        let insert = "INSERT OR REPLACE INTO mcp_servers (
+                id, name, server_config, description, homepage, docs, tags,
+                enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode, notes
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)";
+        let sql = match import_for {
+            Some(apps) => {
+                let mut updates = Vec::with_capacity(apps.len());
+                for app in apps {
+                    let column = mcp_flag_column(app).ok_or_else(|| {
+                        AppError::InvalidInput(format!("Unsupported MCP app: {}", app.as_str()))
+                    })?;
+                    updates.push(format!("{column} = excluded.{column}"));
+                }
+                format!(
+                    "{insert} ON CONFLICT(id) DO UPDATE SET {}",
+                    updates.join(", ")
+                )
+            }
+            None => insert.to_owned(),
+        };
         let conn = lock_conn!(self.conn);
         conn.execute(
-            "INSERT OR REPLACE INTO mcp_servers (
-                id, name, server_config, description, homepage, docs, tags,
-                enabled_claude, enabled_codex, enabled_gemini, enabled_grokbuild, enabled_opencode, enabled_hermes, enabled_mcode, enabled_pi, enabled_agy, enabled_kimi, enabled_omp, enabled_dsh, enabled_copilot, enabled_workbuddy, enabled_codebuddy, enabled_zcode, enabled_qoder, enabled_stepcode
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+            &sql,
             params![
                 server.id,
                 server.name,
@@ -209,8 +280,7 @@ impl Database {
                 server.description,
                 server.homepage,
                 server.docs,
-                serde_json::to_string(&server.tags)
-                    .map_err(|e| AppError::Database(format!("Failed to serialize tags: {e}")))?,
+                tags,
                 server.apps.claude,
                 server.apps.codex,
                 server.apps.gemini,
@@ -229,6 +299,7 @@ impl Database {
                 server.apps.zcode,
                 server.apps.qoder,
                 server.apps.stepcode,
+                notes,
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
@@ -263,8 +334,51 @@ mod tests {
             description: Some("description".to_string()),
             homepage: Some("https://example.com".to_string()),
             docs: None,
+            notes: None,
             tags: vec!["shared".to_string()],
         }
+    }
+
+    #[test]
+    fn mcp_personal_metadata_round_trip() -> Result<(), AppError> {
+        let db = Database::memory()?;
+        let original = test_server();
+        db.save_mcp_server(&original)?;
+        let updated = db.update_mcp_personal_metadata(
+            &original.id,
+            Some("  中文备注\n第二行  ".into()),
+            [" Z ", " ", "a", "Z", " A", "a "]
+                .map(String::from)
+                .to_vec(),
+        )?;
+        assert_eq!(updated.notes.as_deref(), Some("中文备注\n第二行"));
+        assert_eq!(updated.tags, ["Z", "a", "A"]);
+        assert_eq!(updated.description, original.description);
+        assert_eq!(updated.server, original.server);
+        assert_eq!(updated.apps, original.apps);
+        let mut scanned = original.clone();
+        scanned.apps.claude = true;
+        db.import_mcp_server(&scanned, &AppType::Claude)?;
+        let saved = db.get_all_mcp_servers()?.swap_remove(&original.id).unwrap();
+        assert!(saved.apps.claude);
+        assert_eq!(saved.notes, updated.notes);
+        assert_eq!(saved.tags, updated.tags);
+
+        let cleared =
+            db.update_mcp_personal_metadata(&original.id, Some(" \n ".into()), vec![" ".into()])?;
+        assert!(cleared.notes.is_none());
+        assert!(cleared.tags.is_empty());
+        let raw: (Option<String>, String) = db.conn.lock().unwrap().query_row(
+            "SELECT notes, tags FROM mcp_servers WHERE id = ?1",
+            [&original.id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        assert_eq!(raw, (None, "[]".into()));
+        let error = db
+            .update_mcp_personal_metadata("missing-id", None, vec![])
+            .unwrap_err();
+        assert!(error.to_string().contains("missing-id"));
+        Ok(())
     }
 
     #[test]

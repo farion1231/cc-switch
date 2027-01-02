@@ -4938,7 +4938,19 @@
       "docsLink": "Oh My Pi가 다른 에이전트의 설정을 불러오지 않도록 하는 방법"
     }
   },
+  "personalMetadata": {
+    "edit": "메모 및 태그 편집",
+    "title": "{{name}}의 메모 및 태그",
+    "localOnly": "메모와 태그는 CC Switch 데이터베이스에 저장되며, 데이터 동기화를 켜면 데이터베이스와 함께 동기화됩니다. SKILL.md나 앱의 MCP 설정에는 기록되지 않습니다.",
+    "notes": "개인 메모",
+    "tags": "사용자 지정 태그",
+    "filter": "태그로 필터링",
+    "clearFilter": "태그 필터 지우기",
+    "saved": "메모와 태그를 저장했습니다",
+    "saveFailed": "메모와 태그를 저장하지 못했습니다"
+  },
   "mcpPage": {
+    "noFilterMatch": "필터 조건에 맞는 서버가 없습니다",
     "discovery": {
       "available": "관리되지 않는 로컬 MCP 서버: {{count}}개.",
       "review": "검토 후 가져오기",
@@ -4973,7 +4985,7 @@
     "add": "MCP 추가",
     "moreActions": "더 많은 MCP 작업",
     "copyAll": "모두 mcpServers JSON으로 복사",
-    "searchPlaceholder": "이름, 명령 또는 URL 검색",
+    "searchPlaceholder": "이름, 메모, 태그, 명령 또는 URL 검색",
     "count": "MCP 서버 {{count}}개",
     "countFiltered": "MCP 서버 {{count}}개 중 {{shown}}개",
     "overwriteNote": "동일한 항목에 대해 앱 설정에서 직접 수정한 내용을 덮어씁니다.",
@@ -5124,7 +5136,7 @@
       "authIgnoredTitle": "{{apps}}에서는 일부 인증 필드를 무시합니다",
       "authIgnoredBody": "{{fields}} 필드는 해당 앱에서 사용되지 않으며, 나머지 설정은 그대로 저장됩니다. 서버에 인증이 필요하면 앱에서 로그인하거나 정적 headers를 설정하세요.",
       "meta": "설명 및 링크",
-      "metaHint": "표시 이름, 설명, 태그, 홈페이지, 문서",
+      "metaHint": "표시 이름, 설명, 메모, 태그, 홈페이지, 문서",
       "displayName": "표시 이름",
       "displayNameHelpTitle": "표시 이름이 표시되는 위치",
       "displayNameHelp": "CC Switch에만 표시되며 앱 설정에는 저장하지 않습니다.",
@@ -5157,7 +5169,7 @@
     "countOne": "스킬 {{count}}개",
     "count": "스킬 {{count}}개",
     "countFiltered": "{{shown}} / {{count}}",
-    "searchPlaceholder": "이름, 폴더, 설명 또는 저장소 검색",
+    "searchPlaceholder": "이름, 메모, 태그, 폴더, 설명 또는 저장소 검색",
     "lastChecked": "마지막 확인: {{when}}",
     "justNow": "방금",
     "banner": {
@@ -5216,7 +5228,7 @@
     "confirm": {
       "uninstallOne": "{{name}}을(를) 제거하시겠습니까?",
       "uninstallMany": "스킬 {{count}}개를 제거하시겠습니까?",
-      "uninstallBody": "모든 앱에서 제거되고 CC Switch의 원본도 삭제됩니다. 먼저 {{path}}에 백업을 저장합니다.",
+      "uninstallBody": "모든 앱에서 제거되고 CC Switch의 원본도 삭제됩니다. 먼저 {{path}}에 백업을 저장합니다. 개인 메모와 태그는 자동 백업에 포함되지 않으며 제거 시 삭제됩니다.",
       "uninstallManyButton": "{{count}}개 제거",
       "updateAll": "스킬 {{count}}개를 업데이트하시겠습니까?",
       "updateBody": "업데이트하면 로컬 폴더가 저장소의 내용으로 교체됩니다. 로컬 수정 사항은 백업({{path}})에만 보관됩니다.",

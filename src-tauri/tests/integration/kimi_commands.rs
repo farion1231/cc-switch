@@ -508,6 +508,7 @@ fn kimi_mcp_and_global_prompts_follow_the_native_home() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     McpService::upsert_server(&state, server).unwrap();

@@ -321,6 +321,7 @@ command = "echo"
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     );
@@ -406,6 +407,7 @@ fn import_from_claude_merges_into_config() {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     );

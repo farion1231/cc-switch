@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Check, Eye, EyeOff, Plus, X } from "lucide-react";
@@ -20,7 +21,11 @@ import {
   extractErrorMessage,
   translateMcpBackendError,
 } from "@/utils/errorUtils";
-import { useUpsertMcpServer } from "@/hooks/useMcp";
+import {
+  useUpdateMcpPersonalMetadata,
+  useUpsertMcpServer,
+} from "@/hooks/useMcp";
+import { parseTagInput } from "@/utils/personalMetadata";
 import { cn } from "@/lib/utils";
 import { NeutralBadge } from "./AppMatrix";
 import {
@@ -68,6 +73,7 @@ const SSE_REJECTED_APPS: readonly AppIdWith<"mcp">[] = ["pi", "agy"];
 interface MetaDraft {
   name: string;
   description: string;
+  notes: string;
   tags: string;
   homepage: string;
   docs: string;
@@ -93,6 +99,7 @@ interface McpFormModalProps {
 const emptyMeta = (): MetaDraft => ({
   name: "",
   description: "",
+  notes: "",
   tags: "",
   homepage: "",
   docs: "",
@@ -104,6 +111,7 @@ function metaOf(server?: McpServer): MetaDraft {
     // 显示名和键名一样时不必重复填
     name: server.name && server.name !== server.id ? server.name : "",
     description: server.description ?? "",
+    notes: server.notes ?? "",
     tags: (server.tags ?? []).join(", "),
     homepage: server.homepage ?? "",
     docs: server.docs ?? "",
@@ -135,6 +143,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const upsertMutation = useUpsertMcpServer();
+  const metadataMutation = useUpdateMcpPersonalMetadata();
   const isEdit = Boolean(editingId);
   const existingIds = useMemo(
     () => Object.keys(existingServers),
@@ -149,6 +158,14 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     appsOf(initialData, visibleAppIds),
   );
   const [meta, setMeta] = useState<MetaDraft>(() => metaOf(initialData));
+  // 对比打开抽屉时的草稿，避免后台刷新或 JSON 页签的格式变化触发配置重写。
+  const [initial] = useState(() => ({
+    name,
+    spec: specOf(conn),
+    apps,
+    meta,
+    tags: initialData?.tags,
+  }));
   const [metaOpen, setMetaOpen] = useState(false);
   const [tab, setTab] = useState<"form" | "json">("form");
   const [jsonText, setJsonText] = useState("");
@@ -227,6 +244,7 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     setMeta({
       name: withDesc.name && withDesc.name !== preset.id ? withDesc.name : "",
       description: withDesc.description ?? "",
+      notes: "",
       tags: (withDesc.tags ?? []).join(", "),
       homepage: withDesc.homepage ?? "",
       docs: withDesc.docs ?? "",
@@ -376,18 +394,16 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       return entry;
     }
     entry.name = metaDraft.name.trim() || id;
-    const assign = (key: "description" | "homepage" | "docs") => {
+    const assign = (key: "description" | "notes" | "homepage" | "docs") => {
       const value = metaDraft[key].trim();
       if (value) entry[key] = value;
       else delete entry[key];
     };
     assign("description");
+    assign("notes");
     assign("homepage");
     assign("docs");
-    const tags = metaDraft.tags
-      .split(/[,，]/)
-      .map((tag) => tag.trim())
-      .filter(Boolean);
+    const tags = parseTagInput(metaDraft.tags, initial.tags);
     if (tags.length) entry.tags = tags;
     else delete entry.tags;
     return entry;
@@ -467,12 +483,22 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
       current = connectionOf(parsed.spec);
       setConn(current);
     }
+    const spec = specOf(current);
+    const personalOnly =
+      initialData &&
+      name === initial.name &&
+      meta.name === initial.meta.name &&
+      meta.description === initial.meta.description &&
+      meta.homepage === initial.meta.homepage &&
+      meta.docs === initial.meta.docs &&
+      APP_IDS_WITH.mcp.every((app) => apps[app] === initial.apps[app]) &&
+      replaceEqualDeep(initial.spec, spec) === initial.spec;
     const errs = validateDraft(name, current, {
       checkName: !isEdit,
       existingIds,
     });
     setAttempted(true);
-    if (errs.name || errs.command || errs.url) {
+    if (!personalOnly && (errs.name || errs.command || errs.url)) {
       if (tab === "json" && !errs.name) {
         setJsonError(null);
         setTab("form");
@@ -484,9 +510,17 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
     savingRef.current = true;
     setSaving(true);
     try {
-      await upsertMutation.mutateAsync(
-        buildEntry(id, specOf(current), initialData, meta),
-      );
+      if (personalOnly) {
+        await metadataMutation.mutateAsync({
+          id: initialData.id,
+          notes: meta.notes.trim() || null,
+          tags: parseTagInput(meta.tags, initial.tags),
+        });
+      } else {
+        await upsertMutation.mutateAsync(
+          buildEntry(id, spec, initialData, meta),
+        );
+      }
       toast.success(
         isEdit
           ? t("mcpPage.toast.saved", { id })
@@ -1365,6 +1399,23 @@ const McpFormModal: React.FC<McpFormModalProps> = ({
                       }
                       autoCorrect="off"
                       autoCapitalize="off"
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor="mcp-meta-notes" className={LABEL_CLASS}>
+                      {t("personalMetadata.notes")}
+                    </label>
+                    <textarea
+                      id="mcp-meta-notes"
+                      rows={2}
+                      className={cn(FIELD_CLASS, "h-auto py-2")}
+                      value={meta.notes}
+                      onChange={(event) =>
+                        setMeta((prev) => ({
+                          ...prev,
+                          notes: event.target.value,
+                        }))
+                      }
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">

@@ -78,6 +78,7 @@ pub fn import_from_claude(config: &mut MultiAppConfig) -> Result<usize, AppError
                     description: None,
                     homepage: None,
                     docs: None,
+                    notes: None,
                     tags: Vec::new(),
                 },
             );

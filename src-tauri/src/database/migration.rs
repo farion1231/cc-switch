@@ -105,11 +105,14 @@ impl Database {
     ) -> Result<(), AppError> {
         if let Some(servers) = &config.mcp.servers {
             for (id, server) in servers {
+                let (notes, tags) =
+                    super::dao::personal_metadata_params(server.notes.as_deref(), &server.tags)?;
                 tx.execute(
                     "INSERT OR REPLACE INTO mcp_servers (
                         id, name, server_config, description, homepage, docs, tags,
-                        enabled_claude, enabled_codex, enabled_gemini
-                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                        enabled_claude, enabled_codex, enabled_gemini, notes
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10,
+                        COALESCE(?11, (SELECT notes FROM mcp_servers WHERE id = ?1)))",
                     params![
                         id,
                         server.name,
@@ -117,10 +120,11 @@ impl Database {
                         server.description,
                         server.homepage,
                         server.docs,
-                        to_json_string(&server.tags)?,
+                        tags,
                         server.apps.claude,
                         server.apps.codex,
                         server.apps.gemini,
+                        notes,
                     ],
                 )
                 .map_err(|e| AppError::Database(format!("Migrate mcp server failed: {e}")))?;

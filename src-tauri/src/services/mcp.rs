@@ -183,11 +183,43 @@ impl McpService {
         Ok(state.db.get_mcp_server_rows()?.unreadable)
     }
 
+    /// 个人字段不属于客户端配置，跳过 upsert_server 的 live 同步。
+    pub fn update_personal_metadata(
+        state: &AppState,
+        id: &str,
+        notes: Option<String>,
+        tags: Vec<String>,
+    ) -> Result<McpServer, AppError> {
+        state.db.update_mcp_personal_metadata(id, notes, tags)
+    }
+
     /// 添加或更新 MCP 服务器
     pub fn upsert_server(state: &AppState, server: McpServer) -> Result<(), AppError> {
+        Self::save_server(state, server, None)
+    }
+
+    pub(crate) fn import_deeplink_server(
+        state: &AppState,
+        server: McpServer,
+    ) -> Result<(), AppError> {
+        let targets = server.apps.enabled_apps();
+        Self::save_server(state, server, Some(&targets))
+    }
+
+    fn save_server(
+        state: &AppState,
+        mut server: McpServer,
+        import_apps: Option<&[AppType]>,
+    ) -> Result<(), AppError> {
         // 读取旧状态：用于处理“编辑时取消勾选某个应用”的场景（需要从对应 live 配置中移除）。
         // 别的服务器读不出来不影响；这个 id 本身读不出来就在写任何 live 之前拒绝。
         let previous = state.db.get_mcp_server_rows()?.get(&server.id)?.cloned();
+        if let (Some(targets), Some(existing)) = (import_apps, &previous) {
+            server = existing.clone();
+            for app in targets {
+                server.apps.set_enabled_for(app, true);
+            }
+        }
         let prev_apps = previous
             .as_ref()
             .map(|s| live_flags(&s.apps))
@@ -202,15 +234,19 @@ impl McpService {
                     mcp::omp::is_disabled_managed(&saved.id, &saved.server).unwrap_or(false)
                 }));
         // Native MCP writes and managed state commit together.
+        let save_to_db = || match import_apps {
+            Some(targets) => state.db.import_mcp_server_apps(&server, targets),
+            None => state.db.save_mcp_server(&server),
+        };
         let save_with_copilot = || {
             if live_apps.copilot || prev_apps.copilot {
                 mcp::copilot::sync_and_commit(
                     &server.id,
                     live_apps.copilot.then_some(&server.server),
-                    || state.db.save_mcp_server(&server),
+                    save_to_db,
                 )
             } else {
-                state.db.save_mcp_server(&server)
+                save_to_db()
             }
         };
         let save_with_omp = || {
@@ -957,7 +993,7 @@ impl McpService {
                 new_count += 1;
                 server.clone()
             };
-            state.db.save_mcp_server(&to_save)?;
+            state.db.import_mcp_server(&to_save, app)?;
             if *app == AppType::GrokBuild {
                 mcp::adopt_imported_desktop_server(&to_save.id, &to_save.server)?;
             }
@@ -1022,8 +1058,28 @@ mod tests {
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: vec![],
         }
+    }
+
+    #[test]
+    fn explicit_server_edits_can_set_and_clear_notes() {
+        let state = AppState::new(Arc::new(Database::memory().unwrap()));
+        let mut edited = server("demo");
+        edited.notes = Some("  edited  ".into());
+        McpService::upsert_server(&state, edited.clone()).unwrap();
+        assert_eq!(
+            state.db.get_all_mcp_servers().unwrap()["demo"]
+                .notes
+                .as_deref(),
+            Some("edited")
+        );
+        edited.notes = None;
+        McpService::upsert_server(&state, edited).unwrap();
+        assert!(state.db.get_all_mcp_servers().unwrap()["demo"]
+            .notes
+            .is_none());
     }
 
     fn stored(state: &AppState, id: &str) -> Option<String> {

@@ -2570,6 +2570,7 @@ mod tests {
                     description: None,
                     homepage: None,
                     docs: None,
+                    notes: None,
                     tags: vec![],
                 })
                 .unwrap();
@@ -2642,6 +2643,7 @@ mod tests {
                     description: None,
                     homepage: None,
                     docs: None,
+                    notes: None,
                     tags: vec![],
                 })
                 .unwrap();

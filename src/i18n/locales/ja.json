@@ -4938,7 +4938,19 @@
       "docsLink": "Oh My Pi に他の Agent の設定を読み込ませない方法"
     }
   },
+  "personalMetadata": {
+    "edit": "メモとタグを編集",
+    "title": "{{name}} のメモとタグ",
+    "localOnly": "メモとタグは CC Switch のデータベースに保存され、データ同期を有効にするとデータベースと一緒に同期されます。SKILL.md や各アプリの MCP 設定に書き込まれることはありません。",
+    "notes": "個人メモ",
+    "tags": "カスタムタグ",
+    "filter": "タグで絞り込む",
+    "clearFilter": "タグの絞り込みを解除",
+    "saved": "メモとタグを保存しました",
+    "saveFailed": "メモとタグを保存できませんでした"
+  },
   "mcpPage": {
+    "noFilterMatch": "条件に一致するサーバーはありません",
     "discovery": {
       "available": "この端末に CC Switch で管理されていない MCP が {{count}} 件あります。",
       "review": "確認して取り込む",
@@ -4973,7 +4985,7 @@
     "add": "MCP を追加",
     "moreActions": "MCP のその他の操作",
     "copyAll": "すべてを mcpServers JSON としてコピー",
-    "searchPlaceholder": "名前・コマンド・URL を検索",
+    "searchPlaceholder": "名前・メモ・タグ・コマンド・URL を検索",
     "count": "MCP {{count}} 件",
     "countFiltered": "MCP {{count}} 件中 {{shown}} 件",
     "overwriteNote": "アプリの設定で同名の項目を直接編集しても上書きされます",
@@ -5124,7 +5136,7 @@
       "authIgnoredTitle": "{{apps}} は一部の認証フィールドを無視します",
       "authIgnoredBody": "{{fields}} はそのアプリでは使われません。それ以外の設定は通常どおり書き込まれます。サーバーに認証が必要な場合は、アプリ内でログインするか、静的な headers を設定してください。",
       "meta": "説明とリンク",
-      "metaHint": "表示名・説明・タグ・ホームページ・ドキュメント",
+      "metaHint": "表示名・説明・メモ・タグ・ホームページ・ドキュメント",
       "displayName": "表示名",
       "displayNameHelpTitle": "表示名の使われ方",
       "displayNameHelp": "CC Switch 内でだけ表示し、アプリの設定には書き込みません。",
@@ -5157,7 +5169,7 @@
     "countOne": "{{count}} 件の Skill",
     "count": "{{count}} 件の Skill",
     "countFiltered": "{{shown}} / {{count}}",
-    "searchPlaceholder": "名前・フォルダー・説明・リポジトリを検索",
+    "searchPlaceholder": "名前・メモ・タグ・フォルダー・説明・リポジトリを検索",
     "lastChecked": "前回の確認：{{when}}",
     "justNow": "たった今",
     "banner": {
@@ -5216,7 +5228,7 @@
     "confirm": {
       "uninstallOne": "{{name}} をアンインストールしますか？",
       "uninstallMany": "{{count}} 件の Skill をアンインストールしますか？",
-      "uninstallBody": "すべてのアプリから外し、CC Switch の本体も削除します。削除前に {{path}} へ自動でバックアップします。",
+      "uninstallBody": "すべてのアプリから外し、CC Switch の本体も削除します。削除前に {{path}} へ自動でバックアップします。個人用のメモとタグは自動バックアップに含まれず、アンインストール時に削除されます。",
       "uninstallManyButton": "{{count}} 件をアンインストール",
       "updateAll": "{{count}} 件の Skill を更新しますか？",
       "updateBody": "更新するとローカルのフォルダーをリポジトリの内容で置き換えます。ローカルの変更はバックアップ（{{path}}）にだけ残ります。",

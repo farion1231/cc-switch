@@ -7,6 +7,7 @@ import { APP_IDS_WITH } from "@/config/appSpecs";
 
 const mocks = vi.hoisted(() => ({
   upsert: vi.fn(),
+  updatePersonalMetadata: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
 }));
@@ -33,6 +34,9 @@ vi.mock("@/config/mcpPresets", () => ({
 
 vi.mock("@/hooks/useMcp", () => ({
   useUpsertMcpServer: () => ({ mutateAsync: mocks.upsert }),
+  useUpdateMcpPersonalMetadata: () => ({
+    mutateAsync: mocks.updatePersonalMetadata,
+  }),
 }));
 
 const ALL_ON = Object.fromEntries(APP_IDS_WITH.mcp.map((app) => [app, true]));
@@ -59,6 +63,7 @@ const addButton = () => screen.getByRole("button", { name: "common.add" });
 
 describe("McpFormModal (drawer)", () => {
   beforeEach(() => {
+    mocks.updatePersonalMetadata.mockReset().mockResolvedValue(undefined);
     mocks.upsert.mockReset();
     mocks.upsert.mockResolvedValue(undefined);
   });
@@ -317,6 +322,7 @@ describe("McpFormModal (drawer)", () => {
         apps: {} as McpServer["apps"],
       };
       renderForm({ editingId: "example", initialData: server });
+      await userEvent.click(screen.getByRole("checkbox", { name: /Codex/ }));
 
       if (tab === "JSON") {
         await userEvent.click(screen.getByRole("button", { name: "JSON" }));
@@ -411,6 +417,103 @@ describe("McpFormModal (drawer)", () => {
     ).toBeDisabled();
   });
 
+  it.each([false, true])(
+    "edits top-level notes and tags independently of the connection (clear=%s)",
+    async (clear) => {
+      renderForm({
+        editingId: "x",
+        initialData: {
+          id: "x",
+          name: "x",
+          notes: "Old",
+          tags: ["Docs", "old"],
+          description: "Original",
+          server: { type: "stdio", command: "uvx" },
+          apps: {} as McpServer["apps"],
+        },
+      });
+      await userEvent.click(screen.getByText("mcpPage.drawer.meta"));
+      const notes = screen.getByLabelText("personalMetadata.notes");
+      expect(notes).toHaveValue("Old");
+      expect(el("mcp-meta-tags")).toHaveValue("Docs, old");
+      fireEvent.change(notes, {
+        target: { value: clear ? "  " : "  Local note  " },
+      });
+      fireEvent.change(el("mcp-meta-tags"), {
+        target: { value: clear ? "，," : " Docs，docs , Docs, " },
+      });
+      await userEvent.click(
+        screen.getByRole("button", { name: "common.save" }),
+      );
+      expect(mocks.updatePersonalMetadata).toHaveBeenCalledWith({
+        id: "x",
+        notes: clear ? null : "Local note",
+        tags: clear ? [] : ["Docs", "docs"],
+      });
+      expect(mocks.upsert).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves legacy tags containing commas when only the note changes", async () => {
+    const tags = ["Research, Development", "Docs"];
+    const { onSave } = renderForm({
+      editingId: "x",
+      initialData: {
+        id: "x",
+        name: "Example",
+        tags,
+        server: { command: "uvx", env: { TOKEN: "keep" } },
+        apps: { hermes: true } as McpServer["apps"],
+      },
+    });
+    await userEvent.click(screen.getByText("mcpPage.drawer.meta"));
+    fireEvent.change(el("mcp-meta-notes"), { target: { value: "Updated" } });
+    await userEvent.click(screen.getByRole("button", { name: "JSON" }));
+    await userEvent.click(screen.getByRole("button", { name: "common.save" }));
+    expect(mocks.updatePersonalMetadata).toHaveBeenCalledWith({
+      id: "x",
+      notes: "Updated",
+      tags,
+    });
+    expect(mocks.upsert).not.toHaveBeenCalled();
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["mcp-cmd", "node", { server: { command: "node" } }],
+    ["mcp-meta-desc", "New description", { description: "New description" }],
+    ["mcp-meta-name", "New name", { name: "New name" }],
+    ["mcp-meta-home", "https://home.dev", { homepage: "https://home.dev" }],
+    ["mcp-meta-docs", "https://docs.dev", { docs: "https://docs.dev" }],
+  ] as const)(
+    "uses a full upsert when changing %s",
+    async (field, value, expected) => {
+      const tags = ["Research, Development", "Docs"];
+      renderForm({
+        editingId: "x",
+        initialData: {
+          id: "x",
+          name: "x",
+          tags,
+          server: { type: "stdio", command: "uvx" },
+          apps: {} as McpServer["apps"],
+        },
+      });
+      await userEvent.click(screen.getByText("mcpPage.drawer.meta"));
+      fireEvent.change(el(field), { target: { value } });
+      fireEvent.change(el("mcp-meta-notes"), { target: { value: "Updated" } });
+      await userEvent.click(
+        screen.getByRole("button", { name: "common.save" }),
+      );
+      expect(mocks.upsert).toHaveBeenCalledTimes(1);
+      const entry = mocks.upsert.mock.calls[0][0];
+      expect(entry).toMatchObject({ ...expected, notes: "Updated", tags });
+      expect(entry.server).not.toHaveProperty("notes");
+      expect(entry.server).not.toHaveProperty("tags");
+      expect(mocks.updatePersonalMetadata).not.toHaveBeenCalled();
+    },
+  );
+
   it("only lists visible apps but preserves hidden ones when editing", async () => {
     renderForm({
       editingId: "x",
@@ -428,6 +531,7 @@ describe("McpFormModal (drawer)", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "common.save" }));
     await waitFor(() => expect(mocks.upsert).toHaveBeenCalled());
+    expect(mocks.updatePersonalMetadata).not.toHaveBeenCalled();
     expect(mocks.upsert.mock.calls[0][0].apps).toMatchObject({
       claude: true,
       hermes: true,

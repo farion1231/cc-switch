@@ -77,6 +77,8 @@ fn refresh_local_skill_metadata_updates_stale_snapshot() {
         id: format!("local:{dir_name}"),
         name: "demo".to_string(),
         description: Some("old snapshot".to_string()),
+        notes: Some("private".into()),
+        tags: vec!["demo".into()],
         directory: dir_name.to_string(),
         repo_host: None,
         repo_owner: None,
@@ -109,6 +111,8 @@ fn refresh_local_skill_metadata_updates_stale_snapshot() {
     let after = db.get_installed_skill(&installed.id).unwrap().unwrap();
     assert_eq!(after.description.as_deref(), Some("edited externally"));
     assert_ne!(after.content_hash, healed_hash);
+    assert_eq!(after.notes, installed.notes);
+    assert_eq!(after.tags, installed.tags);
 
     // 幂等：无变化时不再刷新
     let refreshed = SkillService::refresh_local_skill_metadata_in(ssot.path(), &db).unwrap();
@@ -132,6 +136,8 @@ fn refresh_local_skill_metadata_skips_repo_skills() {
         id: format!("repo:{dir_name}"),
         name: "repo".to_string(),
         description: Some("old snapshot".to_string()),
+        notes: None,
+        tags: Vec::new(),
         directory: dir_name.to_string(),
         repo_host: None,
         repo_owner: Some("owner".to_string()),
@@ -169,6 +175,8 @@ fn refresh_local_skill_metadata_discards_candidates_changed_during_scan() {
         id: format!("local:{dir_name}"),
         name: "demo".to_string(),
         description: Some("old snapshot".to_string()),
+        notes: None,
+        tags: Vec::new(),
         directory: dir_name.to_string(),
         repo_host: None,
         repo_owner: None,
@@ -3004,6 +3012,8 @@ fn assert_settings_write_isolated(home: &TestHomeGuard) {
 
 fn poisoned_skill(id: &str, directory: &str) -> InstalledSkill {
     InstalledSkill {
+        notes: None,
+        tags: Vec::new(),
         id: id.to_string(),
         name: "poisoned".to_string(),
         description: None,
@@ -3034,6 +3044,12 @@ fn persist_updated_skill_metadata_uses_database_apps() {
     db.update_skill_apps(&installed.id, &authoritative_apps)
         .expect("toggle apps");
 
+    db.update_skill_personal_metadata(
+        &installed.id,
+        Some("edited while downloading".into()),
+        vec!["keep".into()],
+    )
+    .unwrap();
     let mut updated_metadata = installed.clone();
     updated_metadata.name = "new name".to_string();
     updated_metadata.content_hash = Some("new hash".to_string());
@@ -3043,6 +3059,8 @@ fn persist_updated_skill_metadata_uses_database_apps() {
         .expect("persist metadata");
 
     assert_eq!(persisted.name, "new name");
+    assert_eq!(persisted.notes.as_deref(), Some("edited while downloading"));
+    assert_eq!(persisted.tags, ["keep"]);
     assert_eq!(persisted.content_hash.as_deref(), Some("new hash"));
     assert_eq!(persisted.updated_at, 42);
     assert_eq!(persisted.apps, authoritative_apps);
@@ -3228,6 +3246,32 @@ fn legacy_cached_hash_with_upstream_bytecode_is_recognized() {
     SkillService::copy_dir_recursive(&remote, &changed).expect("copy remote");
     fs::write(changed.join("helper.py"), "def f():\n    return 2\n").expect("edit helper");
     assert!(!SkillService::is_legacy_hash_of(&legacy_cached, &changed));
+}
+
+#[test]
+#[serial_test::serial]
+fn uninstall_backup_omits_personal_metadata() {
+    let temp = tempdir().unwrap();
+    let _home = TestHomeGuard::set(temp.path());
+    let mut skill = poisoned_skill("local:demo", "demo");
+    skill.notes = Some("private note".into());
+    skill.tags = vec!["private tag".into()];
+    let source = SkillService::get_ssot_dir().unwrap().join(&skill.directory);
+    write_skill(&source, "demo");
+    let original = fs::read(source.join("SKILL.md")).unwrap();
+
+    let backup = SkillService::create_uninstall_backup(&skill)
+        .unwrap()
+        .unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(backup.join("meta.json")).unwrap()).unwrap();
+    assert_eq!(json["skill"]["id"], skill.id);
+    assert!(json["skill"].get("notes").is_none());
+    assert!(json["skill"].get("tags").is_none());
+    assert_eq!(fs::read(backup.join("skill/SKILL.md")).unwrap(), original);
+    assert_eq!(fs::read(source.join("SKILL.md")).unwrap(), original);
+    assert_eq!(skill.notes.as_deref(), Some("private note"));
+    assert_eq!(skill.tags, ["private tag"]);
 }
 
 #[test]
@@ -3897,6 +3941,8 @@ async fn update_skill_persists_relocated_source_before_metadata_rename() {
             };
             let mut installed = poisoned_skill("owner/repo:skill", directory);
             installed.name = directory.to_string();
+            installed.notes = Some("private".into());
+            installed.tags = vec!["keep".into()];
             installed.repo_owner = Some("owner".to_string());
             installed.repo_name = Some("repo".to_string());
             installed.repo_branch = Some("main".to_string());
@@ -3940,6 +3986,10 @@ async fn update_skill_persists_relocated_source_before_metadata_rename() {
                 saved.readme_url, expected_url,
                 "the next update must read the new source URL from the DB"
             );
+            assert_eq!(updated.notes, installed.notes);
+            assert_eq!(updated.tags, installed.tags);
+            assert_eq!(saved.notes, installed.notes);
+            assert_eq!(saved.tags, installed.tags);
             assert_eq!(saved.directory, installed.directory);
             assert_eq!(saved.apps, installed.apps);
             assert_eq!(saved.installed_at, installed.installed_at);

@@ -2901,6 +2901,7 @@ requires_openai_auth = true
                     description: None,
                     homepage: None,
                     docs: None,
+                    notes: None,
                     tags: vec![],
                 })
                 .unwrap();

@@ -43,6 +43,18 @@ export function useInstalledSkills() {
   });
 }
 
+export function useUpdateSkillPersonalMetadata() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: skillsApi.updatePersonalMetadata,
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: ["skills", "installed"],
+        exact: true,
+      }),
+  });
+}
+
 /**
  * 后台刷新本地 Skill 的过期元数据（手动编辑 SSOT 的 SKILL.md 后同步描述与哈希）。
  *

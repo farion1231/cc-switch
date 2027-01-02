@@ -310,6 +310,7 @@ fn codebuddy_mcp_writes_the_file_codebuddy_reads_and_round_trips() {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: vec![],
     };
     McpService::upsert_server(&state, server).unwrap();

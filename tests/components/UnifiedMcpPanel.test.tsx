@@ -3,7 +3,14 @@ import {
   QueryClientProvider,
   useMutation,
 } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -27,6 +34,7 @@ const mocks = vi.hoisted(() => ({
   toggle: vi.fn(),
   bulkToggle: vi.fn(),
   deleteServer: vi.fn(),
+  updateMetadata: vi.fn(),
   importServers: vi.fn(),
   resync: vi.fn(),
   refetch: vi.fn(),
@@ -48,6 +56,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/hooks/useMcp", () => ({
   MCP_UPSERT_MUTATION_KEY: ["mcp", "upsert"],
+  useUpdateMcpPersonalMetadata: () => ({
+    mutateAsync: mocks.updateMetadata,
+    isPending: false,
+  }),
   useAllMcpServers: () => ({
     data: mocks.serversMap,
     isLoading: mocks.isLoading,
@@ -178,6 +190,7 @@ describe("UnifiedMcpPanel", () => {
       failed: [],
     }));
     mocks.deleteServer.mockReset().mockResolvedValue(true);
+    mocks.updateMetadata.mockReset().mockResolvedValue(undefined);
     mocks.importServers.mockReset().mockResolvedValue(0);
     mocks.resync.mockReset().mockImplementation(async (apps?: string[]) =>
       (apps ?? ["claude", "codex", "gemini"]).map((app) => ({
@@ -207,6 +220,9 @@ describe("UnifiedMcpPanel", () => {
     };
     renderPanel();
     expect(rowNames()).toEqual(["alpha", "beta"]);
+    expect(
+      screen.queryByText("personalMetadata.filter"),
+    ).not.toBeInTheDocument();
     // 第二行显示命令 / 去掉协议的 URL，不显示请求头
     expect(screen.getByText("uvx fetch-tool")).toBeInTheDocument();
     expect(screen.getByText("beta.example.com/mcp")).toBeInTheDocument();
@@ -223,6 +239,175 @@ describe("UnifiedMcpPanel", () => {
     await userEvent.clear(search);
     await userEvent.type(search, "hidden-value");
     expect(screen.getByText("mcpPage.noMatch")).toBeInTheDocument();
+  });
+
+  it("filters on notes and tags without opening the editor or expanding the bulk scope", async () => {
+    mocks.serversMap = {
+      alpha: makeServer("alpha", {
+        description: "Original description",
+        notes: "Weekly report",
+        tags: ["Team", "Docs", "hidden"],
+      }),
+      beta: makeServer("beta", { notes: "Weekly report" }),
+      gamma: makeServer("gamma", { tags: ["Team"] }),
+    };
+    renderPanel();
+    const row = within(screen.getByText("alpha").closest("li")!);
+    expect(row.getByText("Original description")).toBeInTheDocument();
+    expect(row.getByTitle("Weekly report")).toBeInTheDocument();
+    expect(row.getByText("+1")).toHaveAttribute("title", "hidden");
+    const search = screen.getByRole("textbox", {
+      name: "mcp.unifiedPanel.searchAriaLabel",
+    });
+    await userEvent.type(search, "HIDDEN");
+    expect(rowNames()).toEqual(["alpha"]);
+    await userEvent.clear(search);
+    await userEvent.click(row.getByRole("button", { name: "Team" }));
+    expect(screen.queryByTestId("mcp-drawer")).not.toBeInTheDocument();
+    expect(rowNames()).toEqual(["alpha", "gamma"]);
+    await userEvent.type(search, "weekly");
+    expect(rowNames()).toEqual(["alpha"]);
+    await userEvent.click(
+      screen.getAllByRole("button", { name: /appMatrix.columnAria/ })[1],
+    );
+    expect(screen.getByText("appMatrix.pop.scopeFilter")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "appMatrix.pop.enableRest" }),
+    );
+    await waitFor(() =>
+      expect(mocks.bulkToggle).toHaveBeenCalledWith({
+        serverIds: ["alpha"],
+        app: "codex",
+        enabled: true,
+      }),
+    );
+  });
+
+  it("clears the toolbar tag alone or all filters from a search miss", async () => {
+    mocks.serversMap = {
+      alpha: makeServer("alpha", { tags: ["Team"] }),
+      beta: makeServer("beta"),
+    };
+    renderPanel();
+    await userEvent.click(screen.getByText("Team"));
+    await userEvent.click(
+      screen.getByRole("button", { name: "personalMetadata.clearFilter" }),
+    );
+    expect(rowNames()).toEqual(["alpha", "beta"]);
+    await userEvent.click(screen.getByText("Team"));
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "mcp.unifiedPanel.searchAriaLabel" }),
+      "beta",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.clearFilters" }),
+    );
+    expect(rowNames()).toEqual(["alpha", "beta"]);
+  });
+
+  it("submits a pending note edit only once and preserves tags containing commas", async () => {
+    const tags = ["Research, Development", "Docs"];
+    mocks.serversMap = { alpha: makeServer("alpha", { tags }) };
+    let finish!: () => void;
+    mocks.updateMetadata.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderPanel();
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.rowMoreAria" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "personalMetadata.edit" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const notes = dialog.getByLabelText("personalMetadata.notes");
+    await userEvent.type(notes, "Updated");
+    const form = notes.closest("form")!;
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(mocks.updateMetadata).toHaveBeenCalledTimes(1);
+    expect(mocks.updateMetadata).toHaveBeenCalledWith({
+      id: "alpha",
+      notes: "Updated",
+      tags,
+    });
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("removes the active filter after clearing the last matching tag", async () => {
+    mocks.serversMap = {
+      alpha: makeServer("alpha", { tags: ["Docs"] }),
+      beta: makeServer("beta"),
+    };
+    mocks.updateMetadata.mockImplementationOnce(async ({ id, tags }) => {
+      mocks.serversMap = {
+        ...mocks.serversMap,
+        [id]: { ...mocks.serversMap[id], tags },
+      };
+    });
+    renderPanel();
+    await userEvent.click(screen.getByText("Docs"));
+    expect(rowNames()).toEqual(["alpha"]);
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.rowMoreAria" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "personalMetadata.edit" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    await userEvent.click(dialog.getByRole("button", { name: "common.clear" }));
+    await userEvent.click(dialog.getByRole("button", { name: "common.save" }));
+    expect(mocks.updateMetadata).toHaveBeenCalledWith({
+      id: "alpha",
+      notes: null,
+      tags: [],
+    });
+    await waitFor(() => expect(rowNames()).toEqual(["alpha", "beta"]));
+    expect(
+      screen.queryByText("personalMetadata.filter"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps edits after a failed metadata save and can clear both fields without the full drawer", async () => {
+    mocks.serversMap = {
+      alpha: makeServer("alpha", { notes: "Old", tags: ["Docs"] }),
+    };
+    mocks.updateMetadata.mockRejectedValueOnce(new Error("locked"));
+    renderPanel();
+    await userEvent.click(
+      screen.getByRole("button", { name: "mcpPage.rowMoreAria" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "personalMetadata.edit" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    const notes = dialog.getByLabelText("personalMetadata.notes");
+    await userEvent.type(notes, " note");
+    const save = dialog.getByRole("button", { name: "common.save" });
+    await userEvent.click(save);
+    expect(mocks.toastError).toHaveBeenCalledWith(
+      "personalMetadata.saveFailed",
+      { description: "locked" },
+    );
+    expect(notes).toHaveValue("Old note");
+    expect(mocks.updateMetadata).toHaveBeenCalledWith({
+      id: "alpha",
+      notes: "Old note",
+      tags: ["Docs"],
+    });
+    await userEvent.clear(notes);
+    await userEvent.click(dialog.getByRole("button", { name: "common.clear" }));
+    await userEvent.click(save);
+    expect(mocks.updateMetadata).toHaveBeenLastCalledWith({
+      id: "alpha",
+      notes: null,
+      tags: [],
+    });
+    expect(screen.queryByTestId("mcp-drawer")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("lists unreadable servers apart from the table", async () => {

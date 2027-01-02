@@ -1,5 +1,6 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { McpServer, McpServersMap, UnreadableEntry } from "@/types";
+import type { PersonalMetadataUpdate } from "@/utils/personalMetadata";
 import type { AppId } from "./types";
 
 /** 还没纳入 CC Switch 的本机 MCP：名字和在哪些应用里找到（连接定义和凭据不出后端） */
@@ -48,6 +49,12 @@ export const mcpApi = {
    */
   async getAllServers(): Promise<McpServersMap> {
     return await invoke("get_mcp_servers");
+  },
+
+  async updatePersonalMetadata(
+    data: PersonalMetadataUpdate,
+  ): Promise<McpServer> {
+    return await invoke("update_mcp_personal_metadata", data);
   },
 
   /** 库里读不出来的 MCP 服务器：不在 getAllServers 里，只能删除 */

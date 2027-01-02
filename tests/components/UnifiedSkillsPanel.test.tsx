@@ -30,6 +30,7 @@ const m = vi.hoisted(() => ({
   checkUpdates: vi.fn(),
   checkSelectedUpdates: vi.fn(),
   updateSkill: vi.fn(),
+  updateMetadata: vi.fn(),
   resync: vi.fn(),
   refetchBackups: vi.fn(),
   toastError: vi.fn(),
@@ -64,6 +65,10 @@ vi.mock("@/components/skills/SkillsStorageSheet", () => ({
 }));
 
 vi.mock("@/hooks/useSkills", () => ({
+  useUpdateSkillPersonalMetadata: () => ({
+    mutateAsync: m.updateMetadata,
+    isPending: false,
+  }),
   useInstalledSkills: () => ({
     data: m.installed,
     isLoading: false,
@@ -202,6 +207,7 @@ describe("UnifiedSkillsPanel", () => {
     m.discoverableMounted.mockReset();
     m.reposMounted.mockReset();
     m.installed = [];
+    m.updateMetadata.mockReset().mockResolvedValue(undefined);
     m.missing = [];
     m.backups = [];
     m.updates = [];
@@ -320,6 +326,112 @@ describe("UnifiedSkillsPanel", () => {
     expect(
       screen.getByRole("button", { name: "skillsPage.searchInDiscover" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows notes alongside the description and scopes column actions to the tag and keyword", async () => {
+    m.installed = [
+      makeSkill({
+        id: "a",
+        notes: "Review weekly",
+        tags: ["Local", "Docs", "internal"],
+      }),
+      makeSkill({
+        id: "b",
+        name: "Beta",
+        notes: "Review weekly",
+        tags: ["local"],
+      }),
+      makeSkill({ id: "c", name: "Gamma", tags: ["Local"] }),
+    ];
+    renderPanel();
+    const row = within(screen.getByText("Alpha Skill").closest("li")!);
+    expect(row.getByText("Alpha description")).toBeInTheDocument();
+    expect(row.getByTitle("Review weekly")).toBeInTheDocument();
+    expect(row.getByText("+1")).toHaveAttribute("title", "internal");
+    const search = screen.getByRole("textbox", {
+      name: "skills.installedSearchAriaLabel",
+    });
+    await userEvent.type(search, "INTERNAL");
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+    expect(row.getByText("Docs")).toBeInTheDocument();
+    await userEvent.clear(search);
+    await userEvent.click(row.getByRole("button", { name: "Local" }));
+    expect(screen.queryByText("Beta")).not.toBeInTheDocument();
+    expect(screen.getByText("Gamma")).toBeInTheDocument();
+    await userEvent.type(search, "weekly");
+    expect(screen.queryByText("Gamma")).not.toBeInTheDocument();
+    await userEvent.click(columns()[1]);
+    expect(screen.getByText("appMatrix.pop.scopeFilter")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "appMatrix.pop.enableRest" }),
+    );
+    await waitFor(() =>
+      expect(m.bulkToggle).toHaveBeenCalledWith({
+        ids: ["a"],
+        app: "codex",
+        enabled: true,
+      }),
+    );
+  });
+
+  it("clears the tag and search together from empty results", async () => {
+    m.installed = [
+      makeSkill({ tags: ["Docs"] }),
+      makeSkill({ id: "b", name: "Beta" }),
+    ];
+    renderPanel();
+    await openMenu("personalMetadata.filter", "Docs");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "skills.installedSearchAriaLabel" }),
+      "Beta",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "skillsPage.clearFilters" }),
+    );
+    expect(screen.getByText("Alpha Skill")).toBeInTheDocument();
+    expect(screen.getByText("Beta")).toBeInTheDocument();
+  });
+
+  it("edits notes, previews typed tags and toggles existing tags without updating the Skill", async () => {
+    m.installed = [
+      makeSkill({ id: "a", notes: "Keep", tags: ["Old"] }),
+      makeSkill({ id: "b", name: "Beta", tags: ["Docs"] }),
+    ];
+    renderPanel();
+    await userEvent.click(
+      screen.getAllByRole("button", { name: "skillsPage.rowMoreAria" })[0],
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "personalMetadata.edit" }),
+    );
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText("personalMetadata.localOnly")).toBeInTheDocument();
+    await userEvent.type(
+      dialog.getByLabelText("personalMetadata.notes"),
+      " this  ",
+    );
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Old", pressed: true }),
+    );
+    await userEvent.type(
+      dialog.getByLabelText("personalMetadata.tags"),
+      "New，New",
+    );
+    expect(
+      dialog.getByRole("button", { name: "New", pressed: true }),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      dialog.getByRole("button", { name: "Docs", pressed: false }),
+    );
+    await userEvent.click(dialog.getByRole("button", { name: "common.save" }));
+    expect(m.updateMetadata).toHaveBeenCalledWith({
+      id: "a",
+      notes: "Keep this",
+      tags: ["New", "Docs"],
+    });
+    expect(m.updateSkill).not.toHaveBeenCalled();
+    expect(m.toastSuccess).toHaveBeenCalledWith("personalMetadata.saved");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("bulk-enables only the disabled Skills in a column and offers undo", async () => {

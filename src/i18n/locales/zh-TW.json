@@ -4938,7 +4938,19 @@
       "docsLink": "怎樣讓 Oh My Pi 不讀取其他 Agent 的設定"
     }
   },
+  "personalMetadata": {
+    "edit": "編輯備註和標籤",
+    "title": "{{name}} 的備註和標籤",
+    "localOnly": "備註和標籤儲存在 CC Switch 資料庫中，啟用資料同步後會隨資料庫同步，不會寫入 SKILL.md 或用戶端的 MCP 設定。",
+    "notes": "個人備註",
+    "tags": "自訂標籤",
+    "filter": "依標籤篩選",
+    "clearFilter": "清除標籤篩選",
+    "saved": "已儲存備註和標籤",
+    "saveFailed": "無法儲存備註和標籤"
+  },
   "mcpPage": {
+    "noFilterMatch": "沒有符合篩選條件的伺服器",
     "discovery": {
       "available": "本機有 {{count}} 個 MCP 尚未納入 CC Switch 管理。",
       "review": "查看並匯入",
@@ -4973,7 +4985,7 @@
     "add": "新增 MCP",
     "moreActions": "MCP 的更多操作",
     "copyAll": "複製全部為 mcpServers JSON",
-    "searchPlaceholder": "搜尋名稱、指令或位址",
+    "searchPlaceholder": "搜尋名稱、備註、標籤、指令或位址",
     "count": "{{count}} 個 MCP",
     "countFiltered": "{{shown}} / {{count}} 個 MCP",
     "overwriteNote": "直接改應用設定裡的同名項會被覆蓋",
@@ -5124,7 +5136,7 @@
       "authIgnoredTitle": "{{apps}} 會忽略部分驗證欄位",
       "authIgnoredBody": "{{fields}} 在那裡不會生效，其餘設定照常寫入。伺服器需要驗證的話，請在該應用裡登入，或設定靜態 headers。",
       "meta": "說明與連結",
-      "metaHint": "顯示名稱、描述、標籤、首頁、文件",
+      "metaHint": "顯示名稱、描述、備註、標籤、首頁、文件",
       "displayName": "顯示名稱",
       "displayNameHelpTitle": "顯示名稱用在哪",
       "displayNameHelp": "只在 CC Switch 裡顯示，不寫進應用的設定。",
@@ -5157,7 +5169,7 @@
     "countOne": "{{count}} 個 Skill",
     "count": "{{count}} 個 Skill",
     "countFiltered": "{{shown}} / {{count}}",
-    "searchPlaceholder": "搜尋名稱、目錄、描述或倉庫",
+    "searchPlaceholder": "搜尋名稱、備註、標籤、目錄、描述或倉庫",
     "lastChecked": "上次檢查：{{when}}",
     "justNow": "剛剛",
     "banner": {
@@ -5216,7 +5228,7 @@
     "confirm": {
       "uninstallOne": "解除安裝 {{name}}？",
       "uninstallMany": "解除安裝 {{count}} 個 Skill？",
-      "uninstallBody": "會從所有應用中移除，並刪除 CC Switch 裡的主副本。解除安裝前會自動備份到 {{path}}。",
+      "uninstallBody": "會從所有應用中移除，並刪除 CC Switch 裡的主副本。解除安裝前會自動備份到 {{path}}。自動備份不包含個人備註和標籤，解除安裝後這些資訊將被刪除。",
       "uninstallManyButton": "解除安裝 {{count}} 個",
       "updateAll": "更新 {{count}} 個 Skill？",
       "updateBody": "更新會用倉庫裡的內容取代本機目錄。本機改過的地方只保留在備份裡（{{path}}）。",

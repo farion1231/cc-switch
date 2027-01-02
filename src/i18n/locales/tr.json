@@ -4870,7 +4870,19 @@
       "docsLink": "Oh My Pi'nin diğer ajanların yapılandırmasını yüklemesi nasıl engellenir"
     }
   },
+  "personalMetadata": {
+    "edit": "Notları ve etiketleri düzenle",
+    "title": "{{name}} için notlar ve etiketler",
+    "localOnly": "Notlar ve etiketler CC Switch veritabanında saklanır ve veri eşitleme etkinleştirildiğinde veritabanıyla birlikte eşitlenir. SKILL.md dosyasına veya uygulamalarınızın MCP yapılandırmalarına hiçbir zaman yazılmaz.",
+    "notes": "Kişisel notlar",
+    "tags": "Özel etiketler",
+    "filter": "Etikete göre filtrele",
+    "clearFilter": "Etiket filtresini temizle",
+    "saved": "Notlar ve etiketler kaydedildi",
+    "saveFailed": "Notlar ve etiketler kaydedilemedi"
+  },
   "mcpPage": {
+    "noFilterMatch": "Filtrelerle eşleşen sunucu yok",
     "discovery": {
       "available": "Yönetilmeyen yerel MCP sunucusu sayısı: {{count}}.",
       "review": "İnceleyin ve içe aktarın",
@@ -4905,7 +4917,7 @@
     "add": "MCP'yi ekleyin",
     "moreActions": "Daha fazla MCP eylemi",
     "copyAll": "Tümünü mcpServers JSON olarak kopyalayın",
-    "searchPlaceholder": "Adı, komutu veya URL'yi arayın",
+    "searchPlaceholder": "Ad, not, etiket, komut veya URL ara",
     "count": "{{count}} MCP sunucuları",
     "countFiltered": "{{count}} MCP sunucularının {{shown}}'si",
     "overwriteNote": "Doğrudan uygulama yapılandırmalarında aynı girişlerde yapılan düzenlemelerin üzerine yazılır",
@@ -5056,7 +5068,7 @@
       "authIgnoredTitle": "{{apps}} bazı kimlik doğrulama alanlarını yok sayar",
       "authIgnoredBody": "{{fields}} orada kullanılmaz; diğer her şey yine yazılır. Sunucu kimlik doğrulama istiyorsa uygulamada oturum açın veya statik headers ekleyin.",
       "meta": "Açıklama ve bağlantılar",
-      "metaHint": "Görünen ad, açıklama, etiketler, ana sayfa, dokümanlar",
+      "metaHint": "Görünen ad, açıklama, notlar, etiketler, ana sayfa, dokümanlar",
       "displayName": "Görünen ad",
       "displayNameHelpTitle": "Görünen adın gösterildiği yer",
       "displayNameHelp": "Yalnızca CC Switch’te gösterilir; uygulama yapılandırmalarına yazılmaz.",
@@ -5089,7 +5101,7 @@
     "countOne": "{{count}} Beceri",
     "count": "{{count}} Beceri",
     "countFiltered": "{{shown}} / {{count}}",
-    "searchPlaceholder": "Ad, klasör, açıklama veya repoyu arayın",
+    "searchPlaceholder": "Ad, not, etiket, klasör, açıklama veya depo ara",
     "lastChecked": "Son kontrol: {{when}}",
     "justNow": "şimdi",
     "banner": {
@@ -5148,7 +5160,7 @@
     "confirm": {
       "uninstallOne": "{{name}} kaldırılsın mı?",
       "uninstallMany": "{{count}} Skills kaldırılsın mı?",
-      "uninstallBody": "Her uygulamadan kaldırılır ve CC Switch’teki ana kopya silinir. Önce {{path}}'ye bir yedekleme kaydedilir.",
+      "uninstallBody": "Her uygulamadan kaldırılır ve CC Switch’teki ana kopya silinir. Önce {{path}}'ye bir yedekleme kaydedilir. Kişisel notlar ve etiketler otomatik yedeklemeye dahil edilmez ve beceri kaldırıldığında silinir.",
       "uninstallManyButton": "{{count}}'yi kaldırın",
       "updateAll": "{{count}} Becerileri güncellensin mi?",
       "updateBody": "Güncelleme, yerel klasörü depo içeriğiyle değiştirir. Yerel düzenlemeler yalnızca yedeklemede ({{path}}) tutulur.",

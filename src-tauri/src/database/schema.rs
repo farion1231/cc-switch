@@ -94,7 +94,7 @@ impl Database {
         conn.execute(
             "CREATE TABLE IF NOT EXISTS mcp_servers (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, server_config TEXT NOT NULL,
-            description TEXT, homepage TEXT, docs TEXT, tags TEXT NOT NULL DEFAULT '[]',
+            description TEXT, homepage TEXT, docs TEXT, notes TEXT, tags TEXT NOT NULL DEFAULT '[]',
             enabled_claude BOOLEAN NOT NULL DEFAULT 0, enabled_codex BOOLEAN NOT NULL DEFAULT 0,
             enabled_gemini BOOLEAN NOT NULL DEFAULT 0, enabled_grokbuild BOOLEAN NOT NULL DEFAULT 0,
             enabled_opencode BOOLEAN NOT NULL DEFAULT 0,
@@ -129,6 +129,8 @@ impl Database {
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             description TEXT,
+            notes TEXT,
+            tags TEXT NOT NULL DEFAULT '[]',
             directory TEXT NOT NULL,
             repo_owner TEXT,
             repo_name TEXT,
@@ -864,6 +866,15 @@ impl Database {
                     }
                 }
                 version = Self::get_user_version(conn)?;
+            }
+
+            // v2 → v3 会重建 skills。所有迁移结束后再补列，也覆盖已是当前版本的旧库。
+            if Self::table_exists(conn, "skills")? {
+                Self::add_column_if_missing(conn, "skills", "notes", "TEXT")?;
+                Self::add_column_if_missing(conn, "skills", "tags", "TEXT NOT NULL DEFAULT '[]'")?;
+            }
+            if Self::table_exists(conn, "mcp_servers")? {
+                Self::add_column_if_missing(conn, "mcp_servers", "notes", "TEXT")?;
             }
             Ok(())
         })();

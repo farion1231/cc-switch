@@ -23,8 +23,22 @@ pub use profiles::Profile;
 
 use crate::app_config::AppType;
 use crate::error::AppError;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use rusqlite::types::{ToSql, ToSqlOutput};
+
+/// MCP 与 Skill 共享存储格式。标签保留原大小写，按首次出现顺序去重。
+pub(super) fn personal_metadata_params<'a>(
+    notes: Option<&'a str>,
+    tags: &[String],
+) -> Result<(Option<&'a str>, String), AppError> {
+    let notes = notes.map(str::trim).filter(|s| !s.is_empty());
+    let tags: IndexSet<_> = tags
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    Ok((notes, super::to_json_string(&tags)?))
+}
 
 /// 解析一行里存的 JSON 列。解析失败就报错并点名是哪一行哪一列：不能换成默认值，
 /// 否则下一次保存会把默认值写回去，盖掉库里原来的数据（比如新版本写入、旧版本认不出的字段）。

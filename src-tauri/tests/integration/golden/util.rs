@@ -118,6 +118,7 @@ pub fn mcp_server(id: &str, server: Value, apps: &[AppType]) -> McpServer {
         description: None,
         homepage: None,
         docs: None,
+        notes: None,
         tags: Vec::new(),
     }
 }

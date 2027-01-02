@@ -960,6 +960,7 @@ command = "say"
             description: None,
             homepage: None,
             docs: None,
+            notes: None,
             tags: Vec::new(),
         },
     );

@@ -378,6 +378,52 @@ fn migration_v26_to_v27_adds_skill_repo_host() {
 }
 
 #[test]
+fn personal_metadata_columns_on_fresh_and_current_databases() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    let conn = db.conn.lock().unwrap();
+    conn.execute_batch(
+        "INSERT INTO skills (id, name, directory) VALUES ('s', 'demo', 'demo');
+         INSERT INTO mcp_servers (id, name, server_config, tags) VALUES ('m', 'demo', '{}', '[\"old\"]');",
+    )?;
+    let read = || -> rusqlite::Result<(Option<String>, String, Option<String>, String)> {
+        conn.query_row(
+            "SELECT s.notes, s.tags, m.notes, m.tags FROM skills s CROSS JOIN mcp_servers m",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+    };
+    let defaults = (None, "[]".into(), None, r#"["old"]"#.into());
+    assert_eq!(read()?, defaults);
+
+    conn.execute_batch(
+        "ALTER TABLE skills DROP COLUMN notes;
+         ALTER TABLE skills DROP COLUMN tags;
+         ALTER TABLE mcp_servers DROP COLUMN notes;",
+    )?;
+    Database::set_user_version(&conn, SCHEMA_VERSION)?;
+    Database::create_tables_on_conn(&conn)?;
+    Database::apply_schema_migrations_on_conn(&conn)?;
+    assert_eq!(read()?, defaults);
+
+    conn.execute_batch(
+        "UPDATE skills SET notes = 'keep', tags = '[\"new\"]';
+                        UPDATE mcp_servers SET notes = 'saved';",
+    )?;
+    Database::apply_schema_migrations_on_conn(&conn)?;
+    assert_eq!(
+        read()?,
+        (
+            Some("keep".into()),
+            r#"["new"]"#.into(),
+            Some("saved".into()),
+            r#"["old"]"#.into()
+        )
+    );
+    assert_eq!(Database::get_user_version(&conn)?, SCHEMA_VERSION);
+    Ok(())
+}
+
+#[test]
 fn schema_migration_sets_user_version_when_missing() {
     let conn = Connection::open_in_memory().expect("open memory db");
 
@@ -843,6 +889,8 @@ fn migration_from_v3_8_schema_v1_to_current_schema_v3() {
         Database::has_column(&conn, "skills", "enabled_claude").expect("check skills v3 column"),
         "skills table should be migrated to v3 structure"
     );
+    assert!(Database::has_column(&conn, "skills", "notes").unwrap());
+    assert!(Database::has_column(&conn, "skills", "tags").unwrap());
     let skills_count: i64 = conn
         .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
         .expect("count skills");

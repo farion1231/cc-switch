@@ -14,6 +14,16 @@ export function useAllMcpServers() {
   });
 }
 
+export function useUpdateMcpPersonalMetadata() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: MCP_UPSERT_MUTATION_KEY,
+    mutationFn: mcpApi.updatePersonalMetadata,
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["mcp", "all"], exact: true }),
+  });
+}
+
 /** Only mounted on the MCP page; no background polling or automatic import. */
 export function useMcpDiscovery(enabled = true) {
   return useQuery({

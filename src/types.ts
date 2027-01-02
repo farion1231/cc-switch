@@ -962,6 +962,7 @@ export interface McpServer {
   server: McpServerSpec;
   apps: McpApps; // v3.7.0: 标记应用到哪些客户端
   description?: string;
+  notes?: string;
   tags?: string[];
   homepage?: string;
   docs?: string;

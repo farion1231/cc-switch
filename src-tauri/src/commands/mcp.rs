@@ -68,6 +68,19 @@ pub async fn scan_unmanaged_mcp_servers(
 }
 
 #[tauri::command]
+pub async fn update_mcp_personal_metadata(
+    state: State<'_, AppState>,
+    id: String,
+    notes: Option<String>,
+    tags: Vec<String>,
+) -> Result<McpServer, String> {
+    run_db_task(&state, move |state| {
+        McpService::update_personal_metadata(state, &id, notes, tags)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn upsert_mcp_server(
     state: State<'_, AppState>,
     server: McpServer,
