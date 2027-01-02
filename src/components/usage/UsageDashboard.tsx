@@ -79,8 +79,10 @@ import { useAppSpotlight } from "./useAppSpotlight";
 import {
   LOG_PAGE_SIZES,
   type LogPageSize,
+  USAGE_BREAKDOWNS,
   USAGE_CHOICE_KEYS,
   USAGE_METRICS,
+  type UsageBreakdown,
   type UsageMetric,
   readRememberedChoice,
   useRememberedChoice,
@@ -350,6 +352,12 @@ export function UsageDashboard({
     USAGE_CHOICE_KEYS.trendMetric,
     USAGE_METRICS,
     "tokens",
+  );
+  // 趋势图和热力图共用一个拆分方式
+  const [breakdown, setBreakdown] = useRememberedChoice<UsageBreakdown>(
+    USAGE_CHOICE_KEYS.breakdown,
+    USAGE_BREAKDOWNS,
+    "total",
   );
   // 请求日志每页几条：记在本机；页签计数的查询也用它，和表格合并成一次请求
   const [logPageSizeChoice, setLogPageSizeChoice] =
@@ -996,21 +1004,25 @@ export function UsageDashboard({
       {range.preset === "all" ? (
         <UsageHeatmap
           metric={metric}
-          appType={appType}
+          appType={scopedAppType}
           providerName={providerName}
           model={model}
           refreshIntervalMs={0}
           onApplyRange={applyRange}
+          breakdown={breakdown}
+          onBreakdownChange={setBreakdown}
           spotlight={spotlight}
         />
       ) : (
         <UsageTrendChart
           range={range}
           metric={metric}
-          appType={appType}
+          appType={scopedAppType}
           providerName={providerName}
           model={model}
           refreshIntervalMs={0}
+          breakdown={breakdown}
+          onBreakdownChange={setBreakdown}
           spotlight={spotlight}
         />
       )}

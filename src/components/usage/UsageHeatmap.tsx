@@ -36,14 +36,14 @@ import {
 import { buildHeatThresholds, heatLevelOf, weekdayIndex } from "./heatLevels";
 import { UsageTooltipCard } from "./UsageTooltipCard";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
-import type { UsageMetric } from "./rememberedChoice";
+import type { UsageBreakdown, UsageMetric } from "./rememberedChoice";
 import { runtimeColor, runtimeName } from "./runtimePalette";
 import { UsageAppLegend } from "./UsageAppLegend";
 import type { AppSpotlight } from "./useAppSpotlight";
 import { buildModelTrendSeries, modelTrendMetric } from "./modelTrendSeries";
 import {
   UsageBreakdownControl,
-  type UsageBreakdown,
+  effectiveBreakdown,
 } from "./UsageBreakdownControl";
 
 type HeatModel = ReturnType<typeof buildModelTrendSeries>[number] & {
@@ -72,6 +72,9 @@ interface UsageHeatmapProps {
   refreshIntervalMs: number;
   /** 可选：把热力图当前选中的单日或连续区间同步应用到主仪表盘筛选器 */
   onApplyRange?: (selection: UsageRangeSelection) => void;
+  /** 拆分方式；不传 onBreakdownChange 就不显示切换 */
+  breakdown?: UsageBreakdown;
+  onBreakdownChange?: (breakdown: UsageBreakdown) => void;
   spotlight?: AppSpotlight;
 }
 
@@ -415,7 +418,6 @@ function heatFillStyle(level: number, color?: string): CSSProperties {
 function useAllSpansDailyTrends(
   filters: { appType?: string; providerName?: string; model?: string },
   refreshIntervalMs: number,
-  includeModels: boolean,
 ) {
   const refetchInterval = refreshIntervalMs > 0 ? refreshIntervalMs : false;
   const firstDateQuery = useUsageFirstDate(filters, { refetchInterval });
@@ -438,16 +440,12 @@ function useAllSpansDailyTrends(
   );
   const trendsQuery = useUsageTrends(selection, filters, {
     enabled: spanCount != null,
-    includeModels,
     refetchInterval,
   });
   return {
     spanCount: spanCount ?? 1,
-    trends: trendsQuery.isPlaceholderData ? undefined : trendsQuery.data,
-    isLoading:
-      firstDateQuery.isPending ||
-      trendsQuery.isLoading ||
-      trendsQuery.isPlaceholderData,
+    trends: trendsQuery.data,
+    isLoading: firstDateQuery.isPending || trendsQuery.isLoading,
   };
 }
 
@@ -547,16 +545,16 @@ export function UsageHeatmap({
   model,
   refreshIntervalMs,
   onApplyRange,
+  breakdown = "total",
+  onBreakdownChange,
   spotlight,
 }: UsageHeatmapProps) {
   const { t, i18n } = useTranslation();
   const { money } = useMoneyFormat();
   const tooltipRef = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
-  const [breakdownMode, setBreakdownMode] = useState<UsageBreakdown>("app");
   const selectedModelMetric = modelTrendMetric[metric];
-  const mode =
-    breakdownMode === "model" && !selectedModelMetric ? "total" : breakdownMode;
+  const mode = effectiveBreakdown(breakdown, metric, appType);
   // 默认只画最近 53 周，点「显示更多」才把更早的段全部展开；不记住，每次进来都是收起
   const [showEarlier, setShowEarlier] = useState(false);
   // 行内详情与连续区间选择：点击单日展开，按住 Shift 点击可划定连续日期区间
@@ -658,7 +656,6 @@ export function UsageHeatmap({
   const { spanCount, trends, isLoading } = useAllSpansDailyTrends(
     { appType, providerName, model },
     refreshIntervalMs,
-    mode === "model",
   );
 
   const heat = useMemo(() => {
@@ -820,7 +817,7 @@ export function UsageHeatmap({
           color: runtimeColor(runtime.appType),
           value: trendMetricsOf(runtime)[metric],
         }));
-  const breakdown = rows?.map(({ app, label, color, value }) => ({
+  const tooltipRows = rows?.map(({ app, label, color, value }) => ({
     app,
     label,
     color,
@@ -858,14 +855,17 @@ export function UsageHeatmap({
             {t("usage.heatmap.help")}
           </HelpTip>
         </div>
-        <UsageBreakdownControl
-          value={mode}
-          onValueChange={(next) => {
-            setHover(null);
-            setBreakdownMode(next);
-          }}
-          canBreakDownByModel={selectedModelMetric != null}
-        />
+        {onBreakdownChange && (
+          <UsageBreakdownControl
+            value={mode}
+            onValueChange={(next) => {
+              setHover(null);
+              onBreakdownChange(next);
+            }}
+            metric={metric}
+            appType={appType}
+          />
+        )}
       </div>
       {!isLoading && mode === "app" && (
         <UsageAppLegend apps={visibleApps} spotlight={spotlight} />
@@ -1065,7 +1065,7 @@ export function UsageHeatmap({
               requests={activeCell.requests}
               cost={activeCell.cost}
               hitRate={metric === "hitRate" ? activeCell.hitRate : undefined}
-              breakdown={breakdown}
+              breakdown={tooltipRows}
             />
           </div>,
           document.body,
@@ -1103,7 +1103,12 @@ export function UsageHeatmap({
             )}
             aria-hidden="true"
             style={
-              level === 0 ? undefined : heatFillStyle(level, "var(--text-2)")
+              level === 0
+                ? undefined
+                : heatFillStyle(
+                    level,
+                    mode === "total" ? undefined : "var(--text-2)",
+                  )
             }
           />
         ))}
@@ -1241,6 +1246,7 @@ export function UsageHeatmap({
                   providerName={providerName}
                   model={model}
                   refreshIntervalMs={refreshIntervalMs}
+                  breakdown={breakdown}
                   spotlight={spotlight}
                 />
               )}

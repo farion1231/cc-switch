@@ -2768,7 +2768,7 @@
     },
     "heatmap": {
       "title": "用量熱力圖",
-      "help": "每格是一天的用量，預設顯示最近 53 週。展開後每 53 週一段往前排，各段顏色深淺可以直接比較。按住 Shift 點擊可選連續日期。",
+      "help": "每格是一天的用量，預設顯示最近 53 週。展開後每 53 週一段往前排，各段顏色深淺可以直接比較。按住 Shift 點擊可選連續日期。按模型 / 按應用時，顏色表示當天占比最高的一項。",
       "spanSummary": "{{tokens}} Token · {{requests}} 次請求 · {{cost}}",
       "showMore": "顯示更多",
       "showLess": "收起",
@@ -2790,6 +2790,7 @@
       "requestsLegend": "請求數",
       "titleMetric": "{{metric}} · {{granularity}}",
       "breakdown": "趨勢拆分",
+      "total": "合計",
       "byModel": "按模型",
       "unknownModel": "未知模型",
       "otherModels": "其他模型",

@@ -110,6 +110,13 @@ describe("UsageTrendChart (single metric)", () => {
   });
 });
 
+/** 颜色里有 calc()，jsdom 的属性选择器匹配不了，逐个比 */
+function barOf(container: HTMLElement, color: string): Element {
+  return Array.from(container.querySelectorAll(".recharts-rectangle")).find(
+    (bar) => bar.getAttribute("fill") === color,
+  )!;
+}
+
 describe("UsageTrendChart styles", () => {
   // 样式在用量「设置」里选，存在 settings.usageDisplay.trendChartType
   const renderWithChartType = (
@@ -121,6 +128,7 @@ describe("UsageTrendChart styles", () => {
         preset: fixture.days === 30 ? ("30d" as const) : ("7d" as const),
       },
       metric,
+      breakdown: "app" as const,
       refreshIntervalMs: 0,
     };
     const client = createTestQueryClient();
@@ -166,10 +174,7 @@ describe("UsageTrendChart styles", () => {
       expect(legend).toHaveTextContent("Claude Code");
       expect(legend).toHaveTextContent("DeepSeek Harness");
       const colors = [runtimeColor("claude"), runtimeColor("dsh")];
-      const bars = colors.map(
-        (color) =>
-          container.querySelector(`.recharts-rectangle[fill="${color}"]`)!,
-      );
+      const bars = colors.map((color) => barOf(container, color));
       const [claude, dsh] = bars.map((bar) =>
         Number(bar.getAttribute("height")),
       );
@@ -186,12 +191,8 @@ describe("UsageTrendChart styles", () => {
     fixture.days = 30;
     try {
       const { container } = renderWithChartType(undefined, "hitRate");
-      const claude = container.querySelector(
-        `.recharts-rectangle[fill="${runtimeColor("claude")}"]`,
-      )!;
-      const dsh = container.querySelector(
-        `.recharts-rectangle[fill="${runtimeColor("dsh")}"]`,
-      )!;
+      const claude = barOf(container, runtimeColor("claude"));
+      const dsh = barOf(container, runtimeColor("dsh"));
       // Keep dense groups adjacent while sharing the same baseline.
       const claudeX = Number(claude.getAttribute("x"));
       const claudeWidth = Number(claude.getAttribute("width"));

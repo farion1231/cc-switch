@@ -1,3 +1,4 @@
+import { useState, type ComponentProps } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UsageHeatmap } from "@/components/usage/UsageHeatmap";
@@ -53,6 +54,21 @@ function fills(cell: HTMLElement) {
   );
 }
 
+/** 拆分方式由用量页持有，这里用一个有状态的外壳代替 */
+function Heatmap({
+  breakdown: initial = "app",
+  ...props
+}: ComponentProps<typeof UsageHeatmap>) {
+  const [breakdown, setBreakdown] = useState(initial);
+  return (
+    <UsageHeatmap
+      {...props}
+      breakdown={breakdown}
+      onBreakdownChange={setBreakdown}
+    />
+  );
+}
+
 describe("UsageHeatmap runtime colors", () => {
   beforeEach(() => {
     vi.setSystemTime(new Date(2025, 5, 8, 12));
@@ -77,7 +93,7 @@ describe("UsageHeatmap runtime colors", () => {
       ],
     });
     const { container } = render(
-      <UsageHeatmap metric="requests" refreshIntervalMs={0} />,
+      <Heatmap metric="requests" refreshIntervalMs={0} />,
     );
     expect(fills(screen.getByRole("button", { name: /Claude Code$/ }))).toEqual(
       [
@@ -139,7 +155,7 @@ describe("UsageHeatmap runtime colors", () => {
     function HeatmapWithSpotlight() {
       const spotlight = useAppSpotlight();
       return (
-        <UsageHeatmap
+        <Heatmap
           metric="requests"
           refreshIntervalMs={0}
           spotlight={spotlight}
@@ -176,7 +192,7 @@ describe("UsageHeatmap runtime colors", () => {
         ]),
       ],
     });
-    render(<UsageHeatmap metric="cost" refreshIntervalMs={0} />);
+    render(<Heatmap metric="cost" refreshIntervalMs={0} />);
     const mixed = screen.getByRole("button", { name: /Claude Code.*Codex/ });
     expect(fills(mixed)).toEqual([
       expect.stringContaining(
@@ -216,20 +232,9 @@ describe("UsageHeatmap runtime colors", () => {
         },
       ],
     });
-    render(<UsageHeatmap metric="requests" refreshIntervalMs={0} />);
-    expect(trends).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ includeModels: false }),
-    );
-
+    render(<Heatmap metric="requests" refreshIntervalMs={0} />);
     fireEvent.click(
       screen.getByRole("button", { name: "usage.trend.byModel" }),
-    );
-    expect(trends).toHaveBeenLastCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ includeModels: true }),
     );
     const modelCell = screen.getByRole("button", {
       name: /claude-sonnet-4-6.*gpt-5.4/,
@@ -246,7 +251,7 @@ describe("UsageHeatmap runtime colors", () => {
       within(screen.getByRole("tooltip")).getByText("claude-sonnet-4-6"),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "common.all" }));
+    fireEvent.click(screen.getByRole("button", { name: "usage.trend.total" }));
     expect(fills(modelCell)).toEqual(["var(--heat-1)"]);
     expect(screen.queryByText("claude-sonnet-4-6")).not.toBeInTheDocument();
 
@@ -259,7 +264,7 @@ describe("UsageHeatmap runtime colors", () => {
   it("keeps the selected runtime, provider and model filters on the trend query", () => {
     trends.mockReturnValue({ data: [day(2, [["codex", 1]])] });
     render(
-      <UsageHeatmap
+      <Heatmap
         metric="hitRate"
         appType="codex"
         providerName="Example"
@@ -276,10 +281,37 @@ describe("UsageHeatmap runtime colors", () => {
       },
       expect.anything(),
     );
-    expect(fills(screen.getByRole("button", { name: /Codex$/ }))).toEqual([
-      expect.stringContaining(
-        `${runtimeColor("codex")} var(--heat-strength-1)`,
-      ),
-    ]);
+    // 只看一个应用时不用再按应用拆，按合计的颜色画
+    expect(
+      screen.queryByRole("button", { name: "usage.trend.byApp" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "usage.trend.total" }),
+    ).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("shows plain daily totals and no switch unless a breakdown is chosen", () => {
+    trends.mockReturnValue({ data: [day(2, [["codex", 1]])] });
+    const { container } = render(
+      <UsageHeatmap metric="requests" refreshIntervalMs={0} />,
+    );
+    expect(container.querySelector('[style*="--text-2"]')).toBeNull();
+    expect(
+      container.querySelector('.usage-heat-fill.flex-1[style*="--heat-1"]'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Codex")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "usage.trend.byModel" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the previous cells while a new selection is loading", () => {
+    trends.mockReturnValue({
+      data: [day(2, [["codex", 1]])],
+      isLoading: false,
+      isPlaceholderData: true,
+    });
+    render(<Heatmap metric="requests" refreshIntervalMs={0} />);
+    expect(screen.getByRole("button", { name: /Codex$/ })).toBeInTheDocument();
   });
 });

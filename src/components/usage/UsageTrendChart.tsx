@@ -36,14 +36,14 @@ import type {
 } from "@/types/usage";
 import { useMoneyFormat } from "@/hooks/useMoneyFormat";
 import { useSettingsQuery } from "@/lib/query/settings";
-import type { UsageMetric } from "./rememberedChoice";
+import type { UsageBreakdown, UsageMetric } from "./rememberedChoice";
 import { runtimeColor, runtimeName } from "./runtimePalette";
 import { UsageAppLabel, UsageAppLegend } from "./UsageAppLegend";
 import type { AppSpotlight } from "./useAppSpotlight";
 import { buildModelTrendSeries, modelTrendMetric } from "./modelTrendSeries";
 import {
   UsageBreakdownControl,
-  type UsageBreakdown,
+  effectiveBreakdown,
 } from "./UsageBreakdownControl";
 
 interface UsageTrendChartProps {
@@ -56,6 +56,9 @@ interface UsageTrendChartProps {
   refreshIntervalMs: number;
   /** 嵌在热力图折叠抽屉里时收紧外边距，避免与外层卡片留白叠加 */
   embedded?: boolean;
+  /** 拆分方式；不传 onBreakdownChange 就不显示切换（嵌在热力图详情里时跟着外面走） */
+  breakdown?: UsageBreakdown;
+  onBreakdownChange?: (breakdown: UsageBreakdown) => void;
   spotlight?: AppSpotlight;
 }
 
@@ -388,6 +391,8 @@ export function UsageTrendChart({
   model,
   refreshIntervalMs,
   embedded = false,
+  breakdown = "total",
+  onBreakdownChange,
   spotlight,
 }: UsageTrendChartProps) {
   const { t, i18n } = useTranslation();
@@ -396,19 +401,12 @@ export function UsageTrendChart({
   const { data: settings } = useSettingsQuery();
   const chartType = resolveTrendChartType(settings?.usageDisplay);
   const { startDate, endDate } = resolveUsageRange(range);
-  const [breakdown, setBreakdown] = useState<UsageBreakdown>("app");
   const selectedModelMetric = modelTrendMetric[metric];
-  const mode =
-    breakdown === "model" && !selectedModelMetric ? "total" : breakdown;
-  const {
-    data: trends,
-    isLoading,
-    isPlaceholderData,
-  } = useUsageTrends(
+  const mode = effectiveBreakdown(breakdown, metric, appType);
+  const { data: trends, isLoading } = useUsageTrends(
     range,
     { appType, providerName, model },
     {
-      includeModels: mode === "model",
       refetchInterval: refreshIntervalMs > 0 ? refreshIntervalMs : false,
     },
   );
@@ -424,13 +422,13 @@ export function UsageTrendChart({
 
   const chartData = useMemo(
     () =>
-      buildUsageTrendChartData(isPlaceholderData ? undefined : trends, {
+      buildUsageTrendChartData(trends, {
         isHourly,
         dateLocale,
         startDate,
         endDate,
       }),
-    [trends, isPlaceholderData, isHourly, dateLocale, startDate, endDate],
+    [trends, isHourly, dateLocale, startDate, endDate],
   );
 
   // 单指标：图只画指标条选中的那一个，单 Y 轴，标题和 tooltip 跟着走。
@@ -595,11 +593,14 @@ export function UsageTrendChart({
               : t("usage.trend.daily"),
           })}
         </h2>
-        <UsageBreakdownControl
-          value={mode}
-          onValueChange={setBreakdown}
-          canBreakDownByModel={selectedModelMetric != null}
-        />
+        {onBreakdownChange && (
+          <UsageBreakdownControl
+            value={mode}
+            onValueChange={onBreakdownChange}
+            metric={metric}
+            appType={appType}
+          />
+        )}
       </div>
 
       {mode === "app" && (
@@ -627,7 +628,7 @@ export function UsageTrendChart({
         </ul>
       )}
       <div ref={chartBoxRef} className="mt-1 h-[132px] w-full">
-        {isLoading || isPlaceholderData ? (
+        {isLoading ? (
           <div className="flex h-full items-center justify-center">
             <Loader2 className="h-5 w-5 animate-spin text-fg-3" />
           </div>

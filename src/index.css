@@ -134,8 +134,6 @@
     --heat-2: color-mix(in srgb, var(--chart-usage) 62%, transparent);
     --heat-3: var(--chart-usage);
     --heat-4: #0e7490;
-    --usage-app-lightness: 55%;
-    --usage-app-chroma: 0.095;
     --chart-model-amber: #97650c;
     --chart-model-green: #487021;
     --chart-2: #db2777;
@@ -236,8 +234,6 @@
     --heat-2: color-mix(in srgb, var(--chart-usage) 50%, transparent);
     --heat-3: color-mix(in srgb, var(--chart-usage) 75%, transparent);
     --heat-4: var(--chart-usage);
-    --usage-app-lightness: 75%;
-    --usage-app-chroma: 0.12;
     --chart-model-amber: #facc15;
     --chart-model-green: #a3e635;
     --chart-2: #f472b6;

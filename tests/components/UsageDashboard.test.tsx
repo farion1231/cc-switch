@@ -82,11 +82,33 @@ vi.mock("@/components/usage/UsageHero", () => ({
 }));
 
 vi.mock("@/components/usage/UsageTrendChart", () => ({
-  UsageTrendChart: () => <div data-testid="usage-trend" />,
+  UsageTrendChart: (props: {
+    breakdown: string;
+    onBreakdownChange: (next: "model") => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="usage-trend"
+      onClick={() => props.onBreakdownChange("model")}
+    >
+      {props.breakdown}
+    </button>
+  ),
 }));
 
 vi.mock("@/components/usage/UsageHeatmap", () => ({
-  UsageHeatmap: () => <div data-testid="usage-heatmap" />,
+  UsageHeatmap: (props: {
+    breakdown: string;
+    onBreakdownChange: (next: "model") => void;
+  }) => (
+    <button
+      type="button"
+      data-testid="usage-heatmap"
+      onClick={() => props.onBreakdownChange("model")}
+    >
+      {props.breakdown}
+    </button>
+  ),
 }));
 
 vi.mock("@/components/usage/RequestLogTable", () => ({
@@ -271,6 +293,19 @@ describe("UsageDashboard", () => {
     expect(usageHeroMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ range: { preset: "all" } }),
     );
+  });
+
+  it("starts with totals, remembers the breakdown and shares it with the heatmap", async () => {
+    const user = userEvent.setup();
+    const first = renderDashboard();
+    expect(screen.getByTestId("usage-trend")).toHaveTextContent("total");
+    await user.click(screen.getByTestId("usage-trend"));
+    expect(screen.getByTestId("usage-trend")).toHaveTextContent("model");
+    first.unmount();
+
+    localStorage.setItem("cc-switch.usage.rangePreset", "all");
+    renderDashboard();
+    expect(screen.getByTestId("usage-heatmap")).toHaveTextContent("model");
   });
 
   it("ignores a remembered tab or range it does not recognise", () => {

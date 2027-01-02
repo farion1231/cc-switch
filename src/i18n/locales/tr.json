@@ -2701,7 +2701,7 @@
     },
     "heatmap": {
       "title": "Kullanım ısı haritası",
-      "help": "Her kare bir günün kullanımıdır; varsayılan olarak son 53 hafta gösterilir. Daha önceki kullanım 53 haftalık aralıklarla devam eder ve gölgeleme aralıklar arasında karşılaştırılabilir. Aralık seçmek için Shift+tıklayın.",
+      "help": "Her kare bir günün kullanımıdır; varsayılan olarak son 53 hafta gösterilir. Daha önceki kullanım 53 haftalık aralıklarla devam eder ve gölgeleme aralıklar arasında karşılaştırılabilir. Aralık seçmek için Shift+tıklayın. Modele veya uygulamaya göre görünümde renk, o günün en büyük payını gösterir.",
       "spanSummary": "{{tokens}} tokenleri · {{requests}} istekleri · {{cost}}",
       "showMore": "Daha fazlasını göster",
       "showLess": "Daha az göster",
@@ -2723,6 +2723,7 @@
       "requestsLegend": "İstekler",
       "titleMetric": "{{metric}} · {{granularity}}",
       "breakdown": "Trend dökümü",
+      "total": "Toplam",
       "byModel": "Modele göre",
       "unknownModel": "Bilinmeyen model",
       "otherModels": "Diğer modeller",

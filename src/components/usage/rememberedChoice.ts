@@ -9,6 +9,8 @@ export const USAGE_CHOICE_KEYS = {
   range: "cc-switch.usage.rangePreset",
   /** 指标条选中的指标（趋势图和热力图共用） */
   trendMetric: "cc-switch.usage.trendMetric",
+  /** 趋势图和热力图怎么拆分 */
+  breakdown: "cc-switch.usage.breakdown",
   /** 请求日志每页几条 */
   logPageSize: "cc-switch.usage.logPageSize",
 } as const;
@@ -20,6 +22,10 @@ export type LogPageSize = (typeof LOG_PAGE_SIZES)[number];
 /** 指标条上的 4 个指标，也是趋势图 / 热力图能画的指标 */
 export const USAGE_METRICS = ["cost", "requests", "tokens", "hitRate"] as const;
 export type UsageMetric = (typeof USAGE_METRICS)[number];
+
+/** 趋势图 / 热力图的拆分方式：合计、按模型、按应用 */
+export const USAGE_BREAKDOWNS = ["total", "model", "app"] as const;
+export type UsageBreakdown = (typeof USAGE_BREAKDOWNS)[number];
 
 export function readRememberedChoice<T extends string>(
   key: string,

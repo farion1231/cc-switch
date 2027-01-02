@@ -2749,7 +2749,7 @@
     },
     "heatmap": {
       "title": "Mapa de calor de uso",
-      "help": "Cada célula é o uso de um dia; por padrão aparecem as últimas 53 semanas. O uso anterior continua em blocos de 53 semanas, com tons comparáveis entre os blocos. Shift+clique para selecionar um intervalo.",
+      "help": "Cada célula é o uso de um dia; por padrão aparecem as últimas 53 semanas. O uso anterior continua em blocos de 53 semanas, com tons comparáveis entre os blocos. Shift+clique para selecionar um intervalo. Por modelo ou por app, a cor mostra a maior parcela do dia.",
       "spanSummary": "{{tokens}} tokens · {{requests}} solicitações · {{cost}}",
       "showMore": "Mostrar mais",
       "showLess": "Mostrar menos",
@@ -2771,6 +2771,7 @@
       "requestsLegend": "Solicitações",
       "titleMetric": "{{metric}} · {{granularity}}",
       "breakdown": "Divisão do uso",
+      "total": "Total",
       "byModel": "Por modelo",
       "unknownModel": "Modelo desconhecido",
       "otherModels": "Outros modelos",
