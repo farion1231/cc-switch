@@ -4651,6 +4651,8 @@
       "autoReviewRestartNote": "변경 후 Codex를 다시 시작하세요.",
       "autoReviewDefaultOfficial": "공식 Auto Review (기본값)",
       "autoReviewDefaultMain": "주 모델이 직접 승인 (기본값)",
+      "autoReviewFollowProvider": "주 모델과 같은 공급자",
+      "autoReviewFollowProviderNote": "승인 요청을 주 모델의 공급자로 보냅니다. codex-auto-review가 있으면 사용하고, 없으면 주 모델이 직접 승인합니다.",
       "autoReviewUnavailable": "선택한 모델이 통합 목록에서 제외되었습니다. 공급자가 제거되었거나 모델 제공을 중단했으므로 일시적으로 기본 승인 모델을 사용합니다. 다시 추가하면 기존 설정이 복원됩니다.",
       "saveFailed": "저장 실패: {{error}}"
     },

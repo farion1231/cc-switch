@@ -5859,6 +5859,60 @@ async fn codex_stack_auto_review_setting_follows_the_merged_catalog() {
     assert!(catalog_auto_review().iter().all(Option::is_none));
 }
 
+/// 合并目录里 slug → `auto_review_model_override`。
+fn catalog_reviewers() -> std::collections::HashMap<String, Option<String>> {
+    catalog_slugs()
+        .into_iter()
+        .zip(catalog_auto_review())
+        .collect()
+}
+
+/// 自动审批「跟随主模型的供应商」：成员发布了 `codex-auto-review` 就用它的，没有就由主模型
+/// 自己审批；默认那家的行不写，用 Codex 的默认（#11289）。
+#[tokio::test]
+#[serial]
+async fn codex_stack_auto_review_can_follow_the_main_models_provider() {
+    let _home = Home::new();
+    seed_codex("", Some(&chatgpt("ws", "alice")));
+    let _fake = fake_models(vec![official_list(&[])], CodexKeychainLogin::Missing, None);
+    let official = crate::database::CODEX_OFFICIAL_PROVIDER_ID;
+    let mut rows = codex_official_stack_rows();
+    rows.push(codex_native(
+        "relay",
+        "https://relay.example/v1",
+        "",
+        Some(json!({ "models": [
+            { "model": "vendor/gpt-relay" },
+            { "model": "codex-auto-review" }
+        ]})),
+    ));
+    let state = state_with(AppType::Codex, &rows, official).await;
+    enter(&state, &AppType::Codex, true).await.expect("enter");
+    set_codex_member(&state, "deepseek", true).await;
+    set_codex_member(&state, "relay", true).await;
+    let native = catalog_reviewers()["gpt-6-sol"].clone();
+
+    set_stack_auto_review(Some(
+        crate::codex_config::CODEX_STACK_REVIEW_FOLLOWS_PROVIDER,
+    ));
+    resync_codex_stack_catalog(&state).await.expect("follow");
+    let reviewers = catalog_reviewers();
+    for (main, reviewer) in [
+        ("ccs-relay/vendor/gpt-relay", "ccs-relay/codex-auto-review"),
+        (
+            "ccs-deepseek/deepseek-v4-pro",
+            "ccs-deepseek/deepseek-v4-pro",
+        ),
+    ] {
+        assert_eq!(reviewers[main].as_deref(), Some(reviewer), "{main}");
+    }
+    assert_eq!(reviewers["gpt-6-sol"], native);
+
+    set_stack_auto_review(None);
+    resync_codex_stack_catalog(&state).await.expect("unset");
+    assert_eq!(catalog_reviewers()["ccs-relay/vendor/gpt-relay"], None);
+}
+
 fn set_classic_subagents(enabled: bool) {
     crate::settings::update_settings(crate::settings::AppSettings {
         codex_stack_classic_tools: enabled,

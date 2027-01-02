@@ -33,6 +33,8 @@ import { CodexPauseOfficialLoginSection } from "./CodexPauseOfficialLogin";
 
 // Radix Select 不收空值：代表「不写覆盖、用 Codex 的默认审批模型」。
 const CODEX_DEFAULT_REVIEWER = "__codex_default__";
+// 审批和主模型用同一家。和后端 `CODEX_STACK_REVIEW_FOLLOWS_PROVIDER` 一致。
+const FOLLOW_MAIN_PROVIDER = "follow-main-provider";
 
 const warningClass =
   "rounded-control bg-warning-soft px-3 py-2 text-caption text-warning-text";
@@ -93,8 +95,11 @@ export function StackSettingsSheet({
     (candidate) => candidate.id === autoReviewModel,
   );
   // 选过的模型不在名单里了：后端不写，用 Codex 的默认审批模型
+  const autoReviewFollows = autoReviewModel === FOLLOW_MAIN_PROVIDER;
   const autoReviewUnavailable =
-    autoReviewModel !== undefined && autoReviewSelected === undefined;
+    autoReviewModel !== undefined &&
+    !autoReviewFollows &&
+    autoReviewSelected === undefined;
   const autoReviewLabel = t("mode.stackSettings.autoReviewModel");
 
   return (
@@ -144,6 +149,9 @@ export function StackSettingsSheet({
                     ? t("mode.stackSettings.autoReviewDefaultOfficial")
                     : t("mode.stackSettings.autoReviewDefaultMain")}
                 </SelectItem>
+                <SelectItem value={FOLLOW_MAIN_PROVIDER}>
+                  {t("mode.stackSettings.autoReviewFollowProvider")}
+                </SelectItem>
                 {autoReviewModels.map((candidate) => (
                   <SelectItem key={candidate.id} value={candidate.id}>
                     {candidate.displayName}
@@ -158,6 +166,11 @@ export function StackSettingsSheet({
                 )}
               </SelectContent>
             </Select>
+            {autoReviewFollows && (
+              <p className="text-caption text-fg-2">
+                {t("mode.stackSettings.autoReviewFollowProviderNote")}
+              </p>
+            )}
             {autoReviewUnavailable && (
               <p
                 data-testid="stack-auto-review-unavailable"

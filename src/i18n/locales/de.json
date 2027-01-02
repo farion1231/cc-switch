@@ -4651,6 +4651,8 @@
       "autoReviewRestartNote": "Nach Änderungen Codex neu starten.",
       "autoReviewDefaultOfficial": "Offizielles Auto Review (Standard)",
       "autoReviewDefaultMain": "Hauptmodell prüft sich selbst (Standard)",
+      "autoReviewFollowProvider": "Gleicher Anbieter wie das Hauptmodell",
+      "autoReviewFollowProviderNote": "Genehmigungen gehen an den Anbieter des Hauptmodells: an dessen codex-auto-review, falls vorhanden; sonst prüft sich das Hauptmodell selbst.",
       "autoReviewUnavailable": "Das ausgewählte Modell ist nicht mehr in der Aggregation (der Anbieter wurde entfernt oder veröffentlicht es nicht mehr), daher verwenden Genehmigungen vorerst den Standard-Prüfer. Es kehrt zurück, sobald Sie es erneut hinzufügen.",
       "saveFailed": "Speichern fehlgeschlagen: {{error}}"
     },

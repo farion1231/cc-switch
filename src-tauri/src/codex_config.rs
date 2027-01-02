@@ -3257,6 +3257,41 @@ pub(crate) fn apply_codex_auto_review_model(catalog: &mut Value, model: &str) ->
     true
 }
 
+/// 聚合设置「自动审批模型」选「跟随主模型的供应商」时存的值，和前端
+/// `StackSettingsSheet.tsx` 的 `FOLLOW_MAIN_PROVIDER` 一致。
+pub(crate) const CODEX_STACK_REVIEW_FOLLOWS_PROVIDER: &str = "follow-main-provider";
+
+/// 让每个聚合成员的主模型都由同一家审批：这家发布了 `codex-auto-review` 就用它，没有就由
+/// 主模型自己审批。默认那家的行不写：Codex 的默认审批模型不带 `ccs-` 前缀，本来就发给它。
+pub(crate) fn apply_codex_auto_review_per_provider(catalog: &mut Value) {
+    use crate::app_config::AppType;
+    use crate::mode::stack::{decode, encode, Decoded};
+
+    let Some(entries) = catalog.get_mut("models").and_then(Value::as_array_mut) else {
+        return;
+    };
+    let slugs: std::collections::HashSet<String> = entries
+        .iter()
+        .filter_map(|entry| entry.get("slug").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    for obj in entries.iter_mut().filter_map(Value::as_object_mut) {
+        let Some(slug) = obj.get("slug").and_then(Value::as_str).map(str::to_string) else {
+            continue;
+        };
+        let Decoded::Stack { key, .. } = decode(&AppType::Codex, &slug) else {
+            continue;
+        };
+        let reviewer = encode(&AppType::Codex, key, "codex-auto-review", false);
+        let reviewer = if slugs.contains(&reviewer) {
+            reviewer
+        } else {
+            slug
+        };
+        obj.insert("auto_review_model_override".to_string(), json!(reviewer));
+    }
+}
+
 /// Codex 自带的 OpenAI 官方模型列表（`codex debug models --bundled`），给第三方的 GPT
 /// 行按模型名找官方条目用。只缓存成功读到的列表。CC Switch 启动后、在应用页升级 Codex
 /// 后重读一次（`codex_official_models::reload_bundled`）；在别处升级的，重启 CC Switch 才换新。

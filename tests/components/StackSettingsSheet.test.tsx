@@ -279,6 +279,34 @@ describe("StackSettingsSheet", () => {
     expect("codexStackAutoReviewModel" in saved.at(-1)!).toBe(false);
   });
 
+  it("lets Auto Review follow the main model's provider", async () => {
+    const user = userEvent.setup();
+    renderSheet({}, { routeOfficial: true });
+
+    await user.click(
+      await screen.findByRole("combobox", { name: AUTO_REVIEW }),
+    );
+    await user.click(
+      await screen.findByRole("option", {
+        name: "mode.stackSettings.autoReviewFollowProvider",
+      }),
+    );
+
+    await waitFor(() =>
+      expect(saved.at(-1)?.codexStackAutoReviewModel).toBe(
+        "follow-main-provider",
+      ),
+    );
+    expect(
+      await screen.findByText(
+        "mode.stackSettings.autoReviewFollowProviderNote",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("stack-auto-review-unavailable"),
+    ).not.toBeInTheDocument();
+  });
+
   it("explains a saved Auto Review model that is no longer aggregated", async () => {
     renderSheet({ codexStackAutoReviewModel: "ccs-gone/old-model" });
 

@@ -4651,6 +4651,8 @@
       "autoReviewRestartNote": "修改後需要重新啟動 Codex。",
       "autoReviewDefaultOfficial": "官方 Auto Review（預設）",
       "autoReviewDefaultMain": "主模型自己審批（預設）",
+      "autoReviewFollowProvider": "跟隨主模型的供應商",
+      "autoReviewFollowProviderNote": "審批發給主模型那一家：有 codex-auto-review 就用它，沒有就由主模型自己審批。",
       "autoReviewUnavailable": "所選模型已不在聚合名單裡（成員被移除或模型不再發布），審批暫時使用預設模型；加回來後自動恢復。",
       "saveFailed": "儲存失敗：{{error}}"
     },

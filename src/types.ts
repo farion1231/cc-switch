@@ -514,7 +514,8 @@ export interface Settings {
   codexStackSubagentModel?: string;
   codexStackSubagentReasoningEffort?: string;
   // Codex aggregation: Auto Review (approval reviewer) model, a published
-  // `ccs-<key>/<model>` id. Unset = Codex's default reviewer.
+  // `ccs-<key>/<model>` id, or `follow-main-provider` to review each conversation
+  // with its own provider. Unset = Codex's default reviewer.
   codexStackAutoReviewModel?: string;
   // User has confirmed the failover toggle first-run notice
   failoverConfirmed?: boolean;

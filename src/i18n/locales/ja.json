@@ -4651,6 +4651,8 @@
       "autoReviewRestartNote": "変更後は Codex を再起動してください。",
       "autoReviewDefaultOfficial": "公式 Auto Review（既定）",
       "autoReviewDefaultMain": "メインモデル自身が承認（既定）",
+      "autoReviewFollowProvider": "メインモデルと同じプロバイダー",
+      "autoReviewFollowProviderNote": "承認はメインモデルのプロバイダーに送られます。codex-auto-review があればそれを使い、なければメインモデル自身が承認します。",
       "autoReviewUnavailable": "選択したモデルは集約に含まれなくなったため（プロバイダーの削除またはモデルの公開停止）、承認は一時的に既定のモデルを使います。再び追加すると自動で戻ります。",
       "saveFailed": "保存に失敗しました：{{error}}"
     },

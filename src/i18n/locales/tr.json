@@ -4591,6 +4591,8 @@
       "autoReviewRestartNote": "Değişikliklerden sonra Codex'i yeniden başlatın.",
       "autoReviewDefaultOfficial": "Resmî Otomatik İnceleme (varsayılan)",
       "autoReviewDefaultMain": "Ana model kendini inceler (varsayılan)",
+      "autoReviewFollowProvider": "Ana modelle aynı sağlayıcı",
+      "autoReviewFollowProviderNote": "Onaylar ana modelin sağlayıcısına gider: codex-auto-review sunuyorsa o kullanılır, sunmuyorsa ana model kendini inceler.",
       "autoReviewUnavailable": "Seçilen model artık birleştirmede bulunmuyor (sağlayıcı kaldırıldı veya modeli yayımlamayı durdurdu); bu nedenle onaylarda şimdilik varsayılan inceleyici kullanılıyor. Modeli yeniden eklediğinizde tekrar kullanılabilir.",
       "saveFailed": "Kaydetme başarısız: {{error}}"
     },

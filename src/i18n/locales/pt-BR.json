@@ -4651,6 +4651,8 @@
       "autoReviewRestartNote": "Reinicie o Codex após as alterações.",
       "autoReviewDefaultOfficial": "Auto Review oficial (padrão)",
       "autoReviewDefaultMain": "O modelo principal revisa a si mesmo (padrão)",
+      "autoReviewFollowProvider": "Mesmo provedor do modelo principal",
+      "autoReviewFollowProviderNote": "As aprovações vão para o provedor do modelo principal: usa o codex-auto-review dele, se houver; caso contrário, o modelo principal revisa a si mesmo.",
       "autoReviewUnavailable": "O modelo selecionado não está mais na agregação (o provedor foi removido ou parou de publicá-lo), então as aprovações usam o revisor padrão por enquanto. Ele volta quando você o adicionar novamente.",
       "saveFailed": "Falha ao salvar: {{error}}"
     },

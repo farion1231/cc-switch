@@ -4651,6 +4651,8 @@
       "autoReviewRestartNote": "Restart Codex after changes.",
       "autoReviewDefaultOfficial": "Official Auto Review (default)",
       "autoReviewDefaultMain": "Main model reviews itself (default)",
+      "autoReviewFollowProvider": "Same provider as the main model",
+      "autoReviewFollowProviderNote": "Approvals go to the main model's provider: its codex-auto-review if it publishes one, otherwise the main model reviews itself.",
       "autoReviewUnavailable": "The selected model is no longer in the aggregation (the provider was removed or stopped publishing it), so approvals use the default reviewer for now. It comes back once you add it again.",
       "saveFailed": "Failed to save: {{error}}"
     },

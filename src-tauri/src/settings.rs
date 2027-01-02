@@ -650,6 +650,7 @@ pub struct AppSettings {
     /// Codex 聚合模式下自动审批（Auto Review）用的模型（合并目录里的 slug）。不设时用 Codex
     /// 的默认：官方做默认那家时是官方的 `codex-auto-review`，否则由主模型自己审批。只在这个
     /// slug 还在合并目录里时写进目录行，规则同子 agent 模型。
+    /// 存 `codex_config::CODEX_STACK_REVIEW_FOLLOWS_PROVIDER` 时跟随主模型的供应商。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub codex_stack_auto_review_model: Option<String>,
     /// User has confirmed the failover toggle first-run notice

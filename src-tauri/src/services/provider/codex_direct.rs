@@ -19,8 +19,9 @@ use toml_edit::{Item, Table, Value as TomlValue};
 
 use crate::app_config::AppType;
 use crate::codex_config::{
-    apply_codex_auto_review_model, codex_bundled_models_loaded, codex_stack_third_party_rows,
-    plan_codex_stack_catalog, CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute,
+    apply_codex_auto_review_model, apply_codex_auto_review_per_provider,
+    codex_bundled_models_loaded, codex_stack_third_party_rows, plan_codex_stack_catalog,
+    CodexCatalogRow, CodexStackCatalogMember, CodexStackRoute, CODEX_STACK_REVIEW_FOLLOWS_PROVIDER,
 };
 use crate::codex_config::{
     codex_auth_has_credential_login_material, codex_config_auth_store_mode,
@@ -826,7 +827,11 @@ pub(crate) fn plan(
         // 聚合下的自动审批模型用聚合设置里的（卡上的只在直连、路由下用），不在合并目录里就
         // 不写，用 Codex 的默认。
         if let Some(model) = crate::settings::codex_stack_auto_review_model() {
-            apply_codex_auto_review_model(catalog, &model);
+            if model == CODEX_STACK_REVIEW_FOLLOWS_PROVIDER {
+                apply_codex_auto_review_per_provider(catalog);
+            } else {
+                apply_codex_auto_review_model(catalog, &model);
+            }
         }
     }
     if let Some(catalog) = &stack_catalog {
