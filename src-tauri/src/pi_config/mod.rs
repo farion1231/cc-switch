@@ -138,9 +138,11 @@ pub(crate) fn read_pi_auth_provider_ids() -> Result<IndexSet<String>, AppError> 
         )));
     }
 
+    // Windows editors may save the file with a UTF-8 BOM, which serde_json rejects.
+    let json = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     // Option<IgnoredAny> skips every credential payload without materializing
     // it, while also letting us ignore null placeholders.
-    let providers: IndexMap<String, Option<IgnoredAny>> = serde_json::from_slice(&bytes)
+    let providers: IndexMap<String, Option<IgnoredAny>> = serde_json::from_slice(json)
         .map_err(|_| AppError::Config("Pi auth must be a valid JSON object".to_string()))?;
     Ok(providers
         .into_iter()
@@ -153,12 +155,15 @@ pub(crate) fn pi_provider_display_name(provider_id: &str) -> &str {
     match provider_id {
         "anthropic" => "Anthropic",
         "ant-ling" => "Ant Ling",
+        "azure" => "Azure",
         "azure-openai-responses" => "Azure OpenAI Responses",
         "openai" => "OpenAI",
         "openai-codex" | "codex" => "OpenAI Codex",
         "deepseek" => "DeepSeek",
         "nvidia" => "NVIDIA NIM",
+        "github-copilot" => "GitHub Copilot",
         "google" => "Google Gemini",
+        "google-ai-ultra" => "Google AI Ultra",
         "google-vertex" => "Google Vertex",
         "amazon-bedrock" => "Amazon Bedrock",
         "mistral" => "Mistral",
@@ -179,11 +184,16 @@ pub(crate) fn pi_provider_display_name(provider_id: &str) -> &str {
         "together" => "Together AI",
         "baseten" => "Baseten",
         "kimi-coding" => "Kimi For Coding",
+        "meta" => "Meta",
         "minimax" => "MiniMax",
         "minimax-cn" => "MiniMax (China)",
+        "moonshotai" => "Moonshot AI",
+        "moonshotai-cn" => "Moonshot AI (China)",
         "qwen-token-plan" => "Qwen Token Plan",
         "qwen-token-plan-individual" => "Qwen Token Plan (Individual)",
+        "qwen-token-plan-individual-cn" => "Qwen Token Plan (Individual, China)",
         "qwen-token-plan-cn" => "Qwen Token Plan (China)",
+        "typesafe" => "TypeSafe",
         "xiaomi" => "Xiaomi MiMo",
         "xiaomi-token-plan-cn" => "Xiaomi MiMo Token Plan (China)",
         "xiaomi-token-plan-ams" => "Xiaomi MiMo Token Plan (Amsterdam)",
@@ -791,6 +801,20 @@ mod tests {
         assert!(read_pi_auth_provider_ids()
             .expect("missing auth is empty")
             .is_empty());
+    }
+
+    #[test]
+    #[serial]
+    fn auth_provider_ids_accept_a_utf8_bom() {
+        let _agent = test_support::TestAgentDir::new();
+        let path = get_pi_auth_path().expect("auth path");
+        fs::create_dir_all(path.parent().expect("agent directory"))
+            .expect("create agent directory");
+        fs::write(&path, "\u{feff}{\"deepseek\":{\"type\":\"api_key\"}}").expect("write auth");
+
+        assert!(read_pi_auth_provider_ids()
+            .expect("read provider ids")
+            .contains("deepseek"));
     }
 
     #[test]

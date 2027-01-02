@@ -11,8 +11,7 @@ describe("PiLoginProviderCard", () => {
     expect(
       screen.getByRole("heading", { name: "DeepSeek" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("pi.login.configured")).toBeInTheDocument();
-    expect(screen.getAllByText("pi.login.managedHint")).not.toHaveLength(0);
+    expect(screen.getByText("pi.login.managedHint")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(
       screen.queryByText("provider.notConfigured"),

@@ -415,14 +415,13 @@ export function ProviderList({
   );
   const filteredPiLoginProviders = useMemo(() => {
     if (!searchKeyword) return piLoginProviders;
-    const managedHint = t("pi.login.managedHint").toLowerCase();
     return piLoginProviders.filter((provider) =>
-      [provider.id, provider.name, managedHint]
+      [provider.id, provider.name]
         .join("\n")
         .toLowerCase()
         .includes(searchKeyword),
     );
-  }, [piLoginProviders, searchKeyword, t]);
+  }, [piLoginProviders, searchKeyword]);
   const showPiLoginProviderCards = filteredPiLoginProviders.length > 0;
   const showExtraAddedCards = showDshAccountCard || showPiLoginProviderCards;
 

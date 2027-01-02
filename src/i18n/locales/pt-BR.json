@@ -1512,7 +1512,6 @@
       "stateUnavailableHint": "As alterações de provedores estão desativadas até que o CC Switch possa ler a configuração de provedores do Pi."
     },
     "login": {
-      "configured": "Configurado via /login",
       "managedHint": "Gerenciado pelo /login do Pi. Para alterar, use /login ou /logout no Pi."
     },
     "prompts": {

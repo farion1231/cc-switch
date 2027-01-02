@@ -1,4 +1,3 @@
-import { Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ProviderIconBox } from "@/components/ProviderIconBox";
 import type { PiLoginProvider } from "@/lib/api/pi";
@@ -14,7 +13,6 @@ export function PiLoginProviderCard({
   provider: PiLoginProvider;
 }) {
   const { t } = useTranslation();
-  const managedHint = t("pi.login.managedHint");
 
   return (
     <div
@@ -35,16 +33,9 @@ export function PiLoginProviderCard({
             {provider.name}
           </h3>
           <div className="mt-0.5 truncate text-caption text-fg-2">
-            {managedHint}
+            {t("pi.login.managedHint")}
           </div>
         </div>
-        <span
-          className="flex shrink-0 items-center gap-1.5 text-caption text-fg-2"
-          title={managedHint}
-        >
-          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-          {t("pi.login.configured")}
-        </span>
       </div>
     </div>
   );
