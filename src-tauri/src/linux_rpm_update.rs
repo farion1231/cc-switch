@@ -8,10 +8,12 @@
 //! 这里在 minisign 校验之后自行调用 `rpm -U --nosignature`：`--nosignature` 只跳过
 //! RPM 自身的 OpenPGP 校验，Header/Payload 摘要校验仍然保留。只有 pkexec 无法取得
 //! 授权时才回退到一次图形化 sudo；rpm 已经执行后返回的错误会直接透传，不再重试。
+//! RPM 临时文件先写系统临时目录，失败时回退用户缓存目录；图形化 sudo 优先使用
+//! zenity，zenity 自身运行失败时再尝试 kdialog，只有用户主动取消才停止。
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 use tauri::utils::config::BundleType;
@@ -56,21 +58,65 @@ impl Default for RpmInstallTools {
 }
 
 fn install_rpm_update_with_tools(bytes: &[u8], tools: &RpmInstallTools) -> Result<(), String> {
+    install_rpm_update_with_dirs(bytes, tools, &default_temp_dirs())
+}
+
+fn default_temp_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    push_unique_dir(&mut dirs, std::env::temp_dir());
+    if let Some(cache_dir) = dirs::cache_dir() {
+        push_unique_dir(&mut dirs, cache_dir);
+    }
+    dirs
+}
+
+fn push_unique_dir(dirs: &mut Vec<PathBuf>, dir: PathBuf) {
+    if !dirs.contains(&dir) {
+        dirs.push(dir);
+    }
+}
+
+fn install_rpm_update_with_dirs(
+    bytes: &[u8],
+    tools: &RpmInstallTools,
+    temp_dirs: &[PathBuf],
+) -> Result<(), String> {
     if !bytes.starts_with(&RPM_MAGIC) {
         return Err("更新包不是有效的 RPM 文件".to_string());
     }
 
-    let mut package = tempfile::Builder::new()
-        .prefix("cc-switch-update-")
-        .suffix(".rpm")
-        .tempfile()
-        .map_err(|e| format!("创建临时 RPM 文件失败: {e}"))?;
-    package
-        .write_all(bytes)
-        .and_then(|_| package.flush())
-        .map_err(|e| format!("写入 RPM 更新包失败: {e}"))?;
-
+    let package = write_temp_rpm(bytes, temp_dirs)?;
     install_rpm_file(package.path(), tools)
+}
+
+fn write_temp_rpm(bytes: &[u8], temp_dirs: &[PathBuf]) -> Result<tempfile::NamedTempFile, String> {
+    if temp_dirs.is_empty() {
+        return Err("创建临时 RPM 文件失败: 没有可用的临时目录".to_string());
+    }
+
+    let mut failures = Vec::with_capacity(temp_dirs.len());
+    for dir in temp_dirs {
+        let mut package = match tempfile::Builder::new()
+            .prefix("cc-switch-update-")
+            .suffix(".rpm")
+            .tempfile_in(dir)
+        {
+            Ok(package) => package,
+            Err(error) => {
+                failures.push(format!("{}: {error}", dir.display()));
+                continue;
+            }
+        };
+
+        if let Err(error) = package.write_all(bytes).and_then(|_| package.flush()) {
+            failures.push(format!("{}: {error}", dir.display()));
+            continue;
+        }
+
+        return Ok(package);
+    }
+
+    Err(format!("创建临时 RPM 文件失败: {}", failures.join("; ")))
 }
 
 fn install_rpm_file(package_path: &Path, tools: &RpmInstallTools) -> Result<(), String> {
@@ -101,44 +147,82 @@ fn install_rpm_file(package_path: &Path, tools: &RpmInstallTools) -> Result<(), 
     run_sudo_rpm(package_path, &password, tools)
 }
 
-fn prompt_sudo_password(tools: &RpmInstallTools) -> Result<String, String> {
-    match Command::new(&tools.zenity)
-        .args([
-            "--password",
-            "--title=Authentication Required",
-            "--text=Enter your password to install the update:",
-        ])
-        .output()
-    {
-        Ok(output) => return password_from_dialog("zenity", output),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(format!("启动 zenity 失败: {error}")),
-    }
+#[derive(Debug, PartialEq, Eq)]
+enum PasswordPromptError {
+    Cancelled,
+    EmptyPassword,
+    Unavailable(String),
+}
 
-    match Command::new(&tools.kdialog)
-        .args(["--password", "Enter your password to install the update:"])
-        .output()
-    {
-        Ok(output) => password_from_dialog("kdialog", output),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Err("未找到 zenity 或 kdialog，无法弹出管理员密码输入框".to_string())
+fn prompt_sudo_password(tools: &RpmInstallTools) -> Result<String, String> {
+    let zenity_failure = match prompt_zenity_password(tools) {
+        Ok(password) => return Ok(password),
+        Err(PasswordPromptError::Cancelled) => {
+            return Err("已取消管理员密码输入（zenity）".to_string())
         }
-        Err(error) => Err(format!("启动 kdialog 失败: {error}")),
+        Err(PasswordPromptError::EmptyPassword) => return Err("未输入管理员密码".to_string()),
+        Err(PasswordPromptError::Unavailable(reason)) => reason,
+    };
+
+    log::warn!("zenity 密码输入框不可用，尝试 kdialog: {zenity_failure}");
+    match prompt_kdialog_password(tools) {
+        Ok(password) => Ok(password),
+        Err(PasswordPromptError::Cancelled) => Err("已取消管理员密码输入（kdialog）".to_string()),
+        Err(PasswordPromptError::EmptyPassword) => Err("未输入管理员密码".to_string()),
+        Err(PasswordPromptError::Unavailable(kdialog_failure)) => Err(format!(
+            "无法弹出管理员密码输入框（zenity: {zenity_failure}; kdialog: {kdialog_failure}）"
+        )),
     }
 }
 
-fn password_from_dialog(program: &str, output: Output) -> Result<String, String> {
-    if !output.status.success() {
-        return Err(format!("已取消管理员密码输入（{program}）"));
+fn prompt_zenity_password(tools: &RpmInstallTools) -> Result<String, PasswordPromptError> {
+    run_password_dialog(
+        tools.zenity.as_os_str(),
+        &[
+            "--password",
+            "--title=Authentication Required",
+            "--text=Enter your password to install the update:",
+        ],
+    )
+}
+
+fn prompt_kdialog_password(tools: &RpmInstallTools) -> Result<String, PasswordPromptError> {
+    run_password_dialog(
+        tools.kdialog.as_os_str(),
+        &["--password", "Enter your password to install the update:"],
+    )
+}
+
+fn run_password_dialog(program: &OsStr, args: &[&str]) -> Result<String, PasswordPromptError> {
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|error| PasswordPromptError::Unavailable(format!("启动失败: {error}")))?;
+
+    if output.status.success() {
+        let password = String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches(['\r', '\n'])
+            .to_string();
+        return if password.is_empty() {
+            Err(PasswordPromptError::EmptyPassword)
+        } else {
+            Ok(password)
+        };
     }
 
-    let password = String::from_utf8_lossy(&output.stdout)
-        .trim_end_matches(['\r', '\n'])
-        .to_string();
-    if password.is_empty() {
-        return Err("未输入管理员密码".to_string());
+    // 用户主动取消时通常返回 1 且没有错误输出；无显示、缺少 GTK/Qt 依赖等启动失败
+    // 也可能返回 1，但会带 stderr，此时应让上层继续尝试另一个密码输入工具。
+    let details = command_error_details(&output);
+    if output.status.code() == Some(1) && details.is_empty() {
+        return Err(PasswordPromptError::Cancelled);
     }
-    Ok(password)
+
+    let reason = if details.is_empty() {
+        format!("退出码 {:?}", output.status.code())
+    } else {
+        details
+    };
+    Err(PasswordPromptError::Unavailable(reason))
 }
 
 fn run_sudo_rpm(
@@ -225,6 +309,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn only_rpm_bundles_use_the_custom_installer() {
         assert!(should_use_custom_installer(Some(BundleType::Rpm)));
         for bundle_type in [
@@ -245,6 +330,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn rejects_non_rpm_payload_before_running_any_command() {
         let dir = tempfile::tempdir().expect("tempdir");
         let marker = dir.path().join("called");
@@ -264,6 +350,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn pkexec_success_runs_rpm_with_nosignature_without_second_prompt() {
         let dir = tempfile::tempdir().expect("tempdir");
         let log = dir.path().join("pkexec.log");
@@ -293,6 +380,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn pkexec_rpm_failure_returns_error_without_second_prompt() {
         let dir = tempfile::tempdir().expect("tempdir");
         let prompt_marker = dir.path().join("prompted");
@@ -319,6 +407,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn dismissed_pkexec_prompt_does_not_try_another_dialog() {
         let dir = tempfile::tempdir().expect("tempdir");
         let prompt_marker = dir.path().join("prompted");
@@ -337,6 +426,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn unavailable_pkexec_falls_back_to_one_graphical_sudo_attempt() {
         let dir = tempfile::tempdir().expect("tempdir");
         let sudo_log = dir.path().join("sudo.log");
@@ -368,6 +458,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn missing_pkexec_falls_back_to_graphical_sudo() {
         let dir = tempfile::tempdir().expect("tempdir");
         let sudo_marker = dir.path().join("sudo-called");
@@ -388,5 +479,146 @@ mod tests {
         install_rpm_update_with_tools(&valid_rpm_bytes(), &tools).unwrap();
 
         assert!(sudo_marker.exists());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn temp_file_creation_falls_back_to_next_directory() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let unavailable = dir.path().join("missing");
+        let cache = dir.path().join("cache");
+        fs::create_dir_all(&cache).expect("create cache dir");
+        let log = dir.path().join("pkexec.log");
+        let pkexec = script(
+            dir.path(),
+            "pkexec",
+            &format!("printf '%s\\n' \"$*\" > '{}'\nexit 0", log.display()),
+        );
+        let tools = RpmInstallTools {
+            rpm: "rpm".into(),
+            pkexec,
+            zenity: script(dir.path(), "zenity", "exit 1"),
+            kdialog: script(dir.path(), "kdialog", "exit 1"),
+            sudo: script(dir.path(), "sudo", "exit 1"),
+        };
+
+        install_rpm_update_with_dirs(&valid_rpm_bytes(), &tools, &[unavailable, cache.clone()])
+            .expect("fallback directory should be used");
+
+        let args = fs::read_to_string(&log).expect("read pkexec log");
+        assert!(
+            args.contains(cache.to_str().expect("utf-8 path")),
+            "expected temp file under cache dir, got: {args}"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn temp_file_failure_reports_all_candidate_directories() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let first = dir.path().join("missing-one");
+        let second = dir.path().join("missing-two");
+        let marker = dir.path().join("pkexec-called");
+        let command = marker_script(dir.path(), "command", &marker);
+        let tools = RpmInstallTools {
+            rpm: "rpm".into(),
+            pkexec: command.clone(),
+            zenity: command.clone(),
+            kdialog: command.clone(),
+            sudo: command,
+        };
+
+        let error = install_rpm_update_with_dirs(
+            &valid_rpm_bytes(),
+            &tools,
+            &[first.clone(), second.clone()],
+        )
+        .unwrap_err();
+
+        assert!(error.contains(&first.display().to_string()), "{error}");
+        assert!(error.contains(&second.display().to_string()), "{error}");
+        assert!(
+            !marker.exists(),
+            "no installer should run without a temp file"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn zenity_cancel_does_not_fall_back_to_kdialog() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let kdialog_marker = dir.path().join("kdialog-called");
+        let sudo_marker = dir.path().join("sudo-called");
+        let tools = RpmInstallTools {
+            rpm: "rpm".into(),
+            pkexec: script(dir.path(), "pkexec", "exit 127"),
+            zenity: script(dir.path(), "zenity", "exit 1"),
+            kdialog: marker_script(dir.path(), "kdialog", &kdialog_marker),
+            sudo: marker_script(dir.path(), "sudo", &sudo_marker),
+        };
+
+        let error = install_rpm_update_with_tools(&valid_rpm_bytes(), &tools).unwrap_err();
+
+        assert!(error.contains("取消"), "{error}");
+        assert!(!kdialog_marker.exists(), "cancel must not try kdialog");
+        assert!(!sudo_marker.exists(), "cancel must not invoke sudo");
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn zenity_runtime_error_falls_back_to_kdialog() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sudo_log = dir.path().join("sudo.log");
+        let sudo = script(
+            dir.path(),
+            "sudo",
+            &format!(
+                "read -r password\nprintf '%s\\n' \"$*\" > '{}'\nprintf '%s\\n' \"$password\" >> '{}'",
+                sudo_log.display(),
+                sudo_log.display()
+            ),
+        );
+        let tools = RpmInstallTools {
+            rpm: "rpm".into(),
+            pkexec: script(dir.path(), "pkexec", "exit 127"),
+            zenity: script(
+                dir.path(),
+                "zenity",
+                "echo 'Failed to open display' >&2\nexit 1",
+            ),
+            kdialog: script(dir.path(), "kdialog", "printf 'secret\\n'"),
+            sudo,
+        };
+
+        install_rpm_update_with_tools(&valid_rpm_bytes(), &tools).unwrap();
+
+        let log = fs::read_to_string(&sudo_log).expect("read sudo log");
+        let mut lines = log.lines();
+        let args = lines.next().expect("sudo args");
+        assert!(args.starts_with("-S rpm -U --nosignature "), "{args}");
+        assert_eq!(lines.next(), Some("secret"));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn reports_both_password_dialog_failures() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let absent_kdialog = PathBuf::from("/definitely/not/a/real/kdialog");
+        let tools = RpmInstallTools {
+            rpm: "rpm".into(),
+            pkexec: script(dir.path(), "pkexec", "exit 127"),
+            zenity: script(
+                dir.path(),
+                "zenity",
+                "echo 'zenity failed to open display' >&2\nexit 1",
+            ),
+            kdialog: absent_kdialog.into_os_string(),
+            sudo: script(dir.path(), "sudo", "exit 1"),
+        };
+
+        let error = install_rpm_update_with_tools(&valid_rpm_bytes(), &tools).unwrap_err();
+
+        assert!(error.contains("zenity failed to open display"), "{error}");
+        assert!(error.contains("kdialog"), "{error}");
     }
 }
