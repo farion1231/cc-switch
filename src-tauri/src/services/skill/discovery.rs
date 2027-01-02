@@ -488,7 +488,7 @@ impl SkillService {
 
         let root_name = {
             let first = archive.by_index(0)?;
-            first.name().split('/').next().unwrap_or("").to_string()
+            first.name()?.split('/').next().unwrap_or("").to_string()
         };
 
         let mut regular_candidates: Vec<(String, String, SkillMetadata)> = Vec::new();
@@ -499,6 +499,12 @@ impl SkillService {
         for i in 0..archive.len() {
             let mut file = archive.by_index(i)?;
             if file.is_dir() {
+                continue;
+            }
+            let Ok(raw_name) = file.name().map(|name| name.into_owned()) else {
+                continue;
+            };
+            if archive_entry_has_parent_dir(&raw_name) {
                 continue;
             }
             let Some(safe_path) = file.enclosed_name() else {

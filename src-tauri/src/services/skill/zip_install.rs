@@ -212,21 +212,31 @@ impl SkillService {
 
         for i in 0..archive.len() {
             let mut file = archive.by_index(i)?;
+            let raw_name = match file.name() {
+                Ok(name) => name.into_owned(),
+                Err(_) => {
+                    log::warn!("跳过文件名无法解码的压缩包条目");
+                    continue;
+                }
+            };
+            if archive_entry_has_parent_dir(&raw_name) {
+                log::warn!("跳过越界的压缩包条目: {raw_name}");
+                continue;
+            }
             let file_path = match file.enclosed_name() {
                 Some(path) => path.to_owned(),
                 None => continue,
             };
 
-            // `enclosed_name()` 只保证净深度非负，**不消解** `..`。这里没有
-            // `strip_prefix` 吃掉深度预算，所以逃不出 temp_path；但留着未消解的
-            // 路径会让后面的 symlink 自包含检查失去可比性（`e/../d/self` 与 `d`
-            // 逐组件比在第一段就错开）。在入口就把它们挡掉，保证落进 symlinks
-            // 表里的路径都是规范形状。
+            // `zip` 9 的 `enclosed_name()` 会折叠 `..`，所以上方已对原始条目名
+            // 拒绝任何 ParentDir，避免 `e/../d/self` 被悄悄重定位后逃过入口
+            // 检查；这里保留对最终路径的校验，保证落进 symlinks 表里的路径始终
+            // 是规范形状。
             if file_path
                 .components()
                 .any(|c| matches!(c, Component::ParentDir))
             {
-                log::warn!("跳过越界的压缩包条目: {}", file.name());
+                log::warn!("跳过越界的压缩包条目: {raw_name}");
                 continue;
             }
 
@@ -234,7 +244,7 @@ impl SkillService {
 
             if file.is_symlink() {
                 let Some(target) = Self::read_symlink_target(&mut file, &mut total_bytes)? else {
-                    log::warn!("跳过目标不合法的 symlink 条目: {}", file.name());
+                    log::warn!("跳过目标不合法的 symlink 条目: {raw_name}");
                     continue;
                 };
                 symlinks.push((outpath, target));
