@@ -1254,7 +1254,7 @@ describe("ProviderList Component", () => {
 
     const loginCard = await screen.findByTestId("pi-login-provider-deepseek");
     expect(within(loginCard).queryByRole("button")).not.toBeInTheDocument();
-    const enable = await screen.findByTestId("add-deepseek");
+    const enable = await screen.findByTestId("enable-deepseek");
     await waitFor(() => expect(enable).toBeEnabled());
     fireEvent.click(enable);
     expect(onSwitch).toHaveBeenCalledWith(provider);
