@@ -1137,6 +1137,114 @@ fn existing_provider_node(text: &str, id: &str) -> Result<Option<Yaml>, AppError
         .cloned())
 }
 
+/// Built-in `@deepseek-ai/dsh-llm-pi-ai` catalog provider IDs (`catalogProviderIds()`).
+///
+/// For these routes, omitting `models[].input` inherits the catalog model's default modalities
+/// (often `["text", "image"]`), so an explicit `input: ["text"]` can be a deliberate narrowing
+/// rather than a no-op default. Without a per-model catalog modality table, fail closed and skip
+/// agreement normalization for these IDs.
+const DSH_PI_AI_CATALOG_PROVIDERS: &[&str] = &[
+    "amazon-bedrock",
+    "ant-ling",
+    "anthropic",
+    "azure",
+    "baseten",
+    "cerebras",
+    "cloudflare-ai-gateway",
+    "cloudflare-workers-ai",
+    "deepseek",
+    "fireworks",
+    "github-copilot",
+    "google",
+    "google-vertex",
+    "groq",
+    "huggingface",
+    "kimi-coding",
+    "meta",
+    "minimax",
+    "minimax-cn",
+    "mistral",
+    "moonshotai",
+    "moonshotai-cn",
+    "nvidia",
+    "openai",
+    "openai-codex",
+    "opencode",
+    "opencode-go",
+    "openrouter",
+    "qwen-token-plan",
+    "qwen-token-plan-cn",
+    "qwen-token-plan-individual",
+    "qwen-token-plan-individual-cn",
+    "radius",
+    "together",
+    "vercel-ai-gateway",
+    "xai",
+    "xiaomi",
+    "xiaomi-token-plan-ams",
+    "xiaomi-token-plan-cn",
+    "xiaomi-token-plan-sgp",
+    "zai",
+    "zai-coding-cn",
+];
+
+/// Resolve the fallback `models[].input` sequence for a custom `llm-pi-ai` route.
+///
+/// Returns `["text"]` when `defaultInput` is absent, clones it when set to a non-empty sequence
+/// of non-empty strings, and returns `None` (skipping normalization) otherwise.
+fn route_default_input(node: &Yaml) -> Option<Yaml> {
+    let map = node.as_mapping()?;
+    match map.get(Yaml::from("defaultInput")) {
+        None => Some(Yaml::Sequence(vec![Yaml::String("text".into())])),
+        Some(Yaml::Sequence(seq))
+            if !seq.is_empty()
+                && seq
+                    .iter()
+                    .all(|item| item.as_str().is_some_and(|s| !s.is_empty())) =>
+        {
+            Some(Yaml::Sequence(seq.clone()))
+        }
+        Some(_) => None,
+    }
+}
+
+/// Normalize a native `llm-pi-ai` provider node solely for cross-profile equality checks.
+///
+/// For non-catalog routes, `llm-pi-ai` treats omitted `models[].input` and empty `input: []` as
+/// undeclared and falls back to the route's `defaultInput` (or `["text"]` when unset). Built-in
+/// catalog providers and invalid `defaultInput` values are left untouched so genuine changes
+/// still diverge. Explicit non-empty values (such as `["text", "image"]`, `["image"]`, or `null`)
+/// also stay untouched.
+fn normalize_provider_for_agreement(id: &str, node: &Yaml) -> Yaml {
+    let mut normalized = node.clone();
+    if DSH_PI_AI_CATALOG_PROVIDERS.contains(&id) {
+        return normalized;
+    }
+    let Some(fallback) = route_default_input(&normalized) else {
+        return normalized;
+    };
+    if let Some(models) = normalized
+        .as_mapping_mut()
+        .and_then(|map| map.get_mut(Yaml::from("models")))
+        .and_then(Yaml::as_sequence_mut)
+    {
+        let input_key = Yaml::from("input");
+        for model in models {
+            if let Some(model_map) = model.as_mapping_mut() {
+                let undeclared = match model_map.get(&input_key) {
+                    None => true,
+                    Some(Yaml::Sequence(seq)) => seq.is_empty(),
+                    Some(_) => false,
+                };
+                if undeclared {
+                    model_map.insert(input_key.clone(), fallback.clone());
+                }
+            }
+        }
+    }
+    normalized
+}
+
 /// Refuse to write when another profile holds a *different* version of the same provider.
 ///
 /// CC Switch only knows the authoritative copy, so rewriting the others would silently discard
@@ -1153,6 +1261,7 @@ fn ensure_provider_copies_agree(
         .map(|text| existing_provider_node(text, id))
         .transpose()?
         .flatten()
+        .map(|node| normalize_provider_for_agreement(id, &node))
     else {
         return Ok(());
     };
@@ -1160,7 +1269,9 @@ fn ensure_provider_copies_agree(
         if index == authoritative {
             continue;
         }
-        if existing_provider_node(text, id)?.is_some_and(|copy| copy != source) {
+        if existing_provider_node(text, id)?
+            .is_some_and(|copy| normalize_provider_for_agreement(id, &copy) != source)
+        {
             return Err(diverged_provider_error(
                 id,
                 paths.get(index),
@@ -2945,6 +3056,284 @@ mod tests {
         // 把两边改回一致后照常可写
         fs::write(&desktop_path, &web_before).unwrap();
         set_provider("gateway", editor_config()).unwrap();
+    }
+
+    fn set_profile_model_input(
+        root: &Path,
+        profile: &str,
+        provider_id: &str,
+        input: Option<Value>,
+    ) {
+        let path = root.join(format!("profiles/{profile}/cordis.patch.yml"));
+        let text = profile_text(root, profile).unwrap();
+        let mut entry = provider_entry(&text).unwrap();
+        let model = entry["config"]["providers"][provider_id]["models"][0]
+            .as_mapping_mut()
+            .unwrap();
+        let key = Yaml::from("input");
+        match input {
+            Some(value) => {
+                model.insert(key, serde_yaml::to_value(value).unwrap());
+            }
+            None => {
+                model.remove(&key);
+            }
+        }
+        let updated = replace_entry(&text, "llm-pi-ai", Some(entry)).unwrap();
+        fs::write(path, updated).unwrap();
+    }
+
+    fn set_profile_default_input(
+        root: &Path,
+        profile: &str,
+        provider_id: &str,
+        default_input: Option<Value>,
+    ) {
+        let path = root.join(format!("profiles/{profile}/cordis.patch.yml"));
+        let text = profile_text(root, profile).unwrap();
+        let mut entry = provider_entry(&text).unwrap();
+        let provider = entry["config"]["providers"][provider_id]
+            .as_mapping_mut()
+            .unwrap();
+        let key = Yaml::from("defaultInput");
+        match default_input {
+            Some(value) => {
+                provider.insert(key, serde_yaml::to_value(value).unwrap());
+            }
+            None => {
+                provider.remove(&key);
+            }
+        }
+        let updated = replace_entry(&text, "llm-pi-ai", Some(entry)).unwrap();
+        fs::write(path, updated).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn editing_and_deleting_a_provider_treats_omitted_input_as_default_text() {
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+
+        let mut base = editor_config();
+        base["models"]["test-model"]
+            .as_object_mut()
+            .unwrap()
+            .remove("modalities");
+        set_provider("gateway", base.clone()).unwrap();
+
+        assert!(
+            provider_entry(&profile_text(root, "web").unwrap()).unwrap()["config"]["providers"]
+                ["gateway"]["models"][0]
+                .get("input")
+                .is_none()
+        );
+        assert!(
+            provider_entry(&profile_text(root, "desktop").unwrap()).unwrap()["config"]["providers"]
+                ["gateway"]["models"][0]
+                .get("input")
+                .is_none()
+        );
+
+        // desktop 显式写出默认 input: ["text"]，web 省略 input
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["text"])));
+        let mut renamed = base.clone();
+        renamed["name"] = json!("Renamed");
+        set_provider("gateway", renamed).unwrap();
+        for profile in ["web", "desktop"] {
+            let entry = provider_entry(&profile_text(root, profile).unwrap()).unwrap();
+            assert_eq!(
+                entry["config"]["providers"]["gateway"]["displayName"],
+                "Renamed"
+            );
+        }
+
+        // 反向：web 显式写出默认 input: ["text"]，desktop 省略 input
+        set_profile_model_input(root, "web", "gateway", Some(json!(["text"])));
+        set_profile_model_input(root, "desktop", "gateway", None);
+        let mut renamed_again = base.clone();
+        renamed_again["name"] = json!("Renamed Again");
+        set_provider("gateway", renamed_again).unwrap();
+
+        // 显式空列表 input: [] 与省略或 ["text"] 同义，编辑放行
+        set_profile_model_input(root, "web", "gateway", Some(json!([])));
+        set_profile_model_input(root, "desktop", "gateway", None);
+        let mut renamed_empty_vs_omitted = base.clone();
+        renamed_empty_vs_omitted["name"] = json!("Renamed Empty Omitted");
+        set_provider("gateway", renamed_empty_vs_omitted).unwrap();
+
+        set_profile_model_input(root, "web", "gateway", Some(json!(["text"])));
+        set_profile_model_input(root, "desktop", "gateway", Some(json!([])));
+        let mut renamed_text_vs_empty = base;
+        renamed_text_vs_empty["name"] = json!("Renamed Text Empty");
+        set_provider("gateway", renamed_text_vs_empty).unwrap();
+
+        // 再次构造 web 有 ["text"]、desktop 省略，验证删除也放行
+        set_profile_model_input(root, "web", "gateway", Some(json!(["text"])));
+        set_profile_model_input(root, "desktop", "gateway", None);
+        save_and_commit("gateway", None, false, || Ok(())).unwrap();
+        for profile in ["web", "desktop"] {
+            let entry = provider_entry(&profile_text(root, profile).unwrap()).unwrap();
+            assert!(entry["config"]["providers"].get("gateway").is_none());
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn editing_a_provider_still_refuses_non_default_input_divergence() {
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+
+        let mut base = editor_config();
+        base["models"]["test-model"]
+            .as_object_mut()
+            .unwrap()
+            .remove("modalities");
+        set_provider("gateway", base.clone()).unwrap();
+        let web_before = profile_text(root, "web").unwrap();
+
+        // 显式非默认 ["text", "image"] 仍须拦截
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["text", "image"])));
+        let desktop_text_image = profile_text(root, "desktop").unwrap();
+        let mut renamed = base.clone();
+        renamed["name"] = json!("Should Fail");
+        let message = set_provider("gateway", renamed.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("desktop"), "{message}");
+        assert!(message.contains("gateway"), "{message}");
+        assert_eq!(profile_text(root, "web").unwrap(), web_before);
+        assert_eq!(profile_text(root, "desktop").unwrap(), desktop_text_image);
+
+        // 显式非默认 ["image"] 同样不同于默认 ["text"]，仍须拦截
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["image"])));
+        let desktop_image = profile_text(root, "desktop").unwrap();
+        let message = set_provider("gateway", renamed).unwrap_err().to_string();
+        assert!(message.contains("desktop"), "{message}");
+        assert!(message.contains("gateway"), "{message}");
+        assert_eq!(profile_text(root, "web").unwrap(), web_before);
+        assert_eq!(profile_text(root, "desktop").unwrap(), desktop_image);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn editing_builtin_catalog_provider_refuses_omitted_vs_text_input_divergence() {
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+
+        let mut base = editor_config();
+        base["models"]["test-model"]
+            .as_object_mut()
+            .unwrap()
+            .remove("modalities");
+        set_provider("openai", base.clone()).unwrap();
+        let web_before = profile_text(root, "web").unwrap();
+
+        set_profile_model_input(root, "desktop", "openai", Some(json!(["text"])));
+        let desktop_before = profile_text(root, "desktop").unwrap();
+
+        let mut renamed = base;
+        renamed["name"] = json!("Should Fail");
+        let message = set_provider("openai", renamed).unwrap_err().to_string();
+        assert!(message.contains("desktop"), "{message}");
+        assert!(message.contains("openai"), "{message}");
+        assert_eq!(profile_text(root, "web").unwrap(), web_before);
+        assert_eq!(profile_text(root, "desktop").unwrap(), desktop_before);
+
+        let message = save_and_commit("openai", None, false, || Ok(()))
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("desktop"), "{message}");
+        assert!(message.contains("openai"), "{message}");
+        assert_eq!(profile_text(root, "web").unwrap(), web_before);
+        assert_eq!(profile_text(root, "desktop").unwrap(), desktop_before);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn editing_custom_provider_respects_route_default_input_fallback() {
+        let home = DshHome::new();
+        let root = home.dir.path();
+        init_profiles(root, &["web", "desktop"]);
+
+        let mut base = editor_config();
+        base["models"]["test-model"]
+            .as_object_mut()
+            .unwrap()
+            .remove("modalities");
+        set_provider("gateway", base.clone()).unwrap();
+
+        // A: defaultInput: ["text", "image"]，desktop 显式匹配、web 省略 -> 放行
+        for profile in ["web", "desktop"] {
+            set_profile_default_input(root, profile, "gateway", Some(json!(["text", "image"])));
+        }
+        set_profile_model_input(root, "web", "gateway", None);
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["text", "image"])));
+        let mut renamed_a = base.clone();
+        renamed_a["name"] = json!("Renamed A");
+        set_provider("gateway", renamed_a).unwrap();
+
+        // B: defaultInput: ["text", "image"]，web 为 []、desktop 为 ["text", "image"] -> 放行
+        for profile in ["web", "desktop"] {
+            set_profile_default_input(root, profile, "gateway", Some(json!(["text", "image"])));
+        }
+        set_profile_model_input(root, "web", "gateway", Some(json!([])));
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["text", "image"])));
+        let mut renamed_b = base.clone();
+        renamed_b["name"] = json!("Renamed B");
+        set_provider("gateway", renamed_b).unwrap();
+
+        // C: defaultInput: ["text", "image"]，desktop 收窄为 ["text"]、web 省略 -> 拦截
+        for profile in ["web", "desktop"] {
+            set_profile_default_input(root, profile, "gateway", Some(json!(["text", "image"])));
+        }
+        set_profile_model_input(root, "web", "gateway", None);
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["text"])));
+        let web_before = profile_text(root, "web").unwrap();
+        let desktop_before = profile_text(root, "desktop").unwrap();
+        let mut should_fail = base;
+        should_fail["name"] = json!("Should Fail");
+        let message = set_provider("gateway", should_fail.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("desktop"), "{message}");
+        assert!(message.contains("gateway"), "{message}");
+        assert_eq!(profile_text(root, "web").unwrap(), web_before);
+        assert_eq!(profile_text(root, "desktop").unwrap(), desktop_before);
+
+        // D: defaultInput: [] 无效/为空，fail closed 拦截省略 vs ["text"]
+        for profile in ["web", "desktop"] {
+            set_profile_default_input(root, profile, "gateway", Some(json!([])));
+        }
+        set_profile_model_input(root, "web", "gateway", None);
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["text"])));
+        let web_before = profile_text(root, "web").unwrap();
+        let desktop_before = profile_text(root, "desktop").unwrap();
+        let message = set_provider("gateway", should_fail.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("desktop"), "{message}");
+        assert!(message.contains("gateway"), "{message}");
+        assert_eq!(profile_text(root, "web").unwrap(), web_before);
+        assert_eq!(profile_text(root, "desktop").unwrap(), desktop_before);
+
+        // E: defaultInput: "text" 非序列，fail closed 拦截省略 vs ["text"]
+        for profile in ["web", "desktop"] {
+            set_profile_default_input(root, profile, "gateway", Some(json!("text")));
+        }
+        set_profile_model_input(root, "web", "gateway", None);
+        set_profile_model_input(root, "desktop", "gateway", Some(json!(["text"])));
+        let web_before = profile_text(root, "web").unwrap();
+        let desktop_before = profile_text(root, "desktop").unwrap();
+        let message = set_provider("gateway", should_fail)
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("desktop"), "{message}");
+        assert!(message.contains("gateway"), "{message}");
+        assert_eq!(profile_text(root, "web").unwrap(), web_before);
+        assert_eq!(profile_text(root, "desktop").unwrap(), desktop_before);
     }
 
     /// 添加时若 key 已被别的 profile 占用，报错要指名是哪个 profile。
