@@ -365,18 +365,6 @@ export function ClaudeDesktopProviderForm({
   const [imageCap, setImageCap] = useState(
     () => initialData?.meta?.imageCap?.toString() ?? "",
   );
-  // 已经填过才默认展开
-  const [advancedExpanded, setAdvancedExpanded] = useState(
-    Boolean(
-      customUserAgent ||
-        billingMultiplier ||
-        peakPricing !== undefined ||
-        headersOverride ||
-        bodyOverride ||
-        imageCap ||
-        upstreamStreamMode !== "auto",
-    ),
-  );
   const [selectedGitHubAccountId, setSelectedGitHubAccountId] = useState<
     string | null
   >(() => resolveManagedAccountId(initialData?.meta, "github_copilot"));
@@ -508,6 +496,19 @@ export function ClaudeDesktopProviderForm({
   const needsModelMapping = effectiveMode === "proxy";
   // 直连卡也能当路由、进聚合，所以不看接入方式；Copilot 的转发会跳过 UA 和请求覆盖。
   const supportsRequestOverrides = !isOfficial && !usesAutomaticCopilotFormat;
+  // 只在当前卡片可编辑的高级选项已有值时默认展开。
+  const [advancedExpanded, setAdvancedExpanded] = useState(
+    Boolean(
+      imageCap ||
+        (supportsRequestOverrides &&
+          (customUserAgent ||
+            billingMultiplier ||
+            peakPricing !== undefined ||
+            headersOverride ||
+            bodyOverride ||
+            upstreamStreamMode !== "auto")),
+    ),
+  );
   const routes = needsModelMapping ? proxyRoutes : directRoutes;
   const setRoutes = needsModelMapping ? setProxyRoutes : setDirectRoutes;
 
@@ -1706,74 +1707,78 @@ export function ClaudeDesktopProviderForm({
               directOnly={effectiveMode !== "proxy"}
             />
 
-            {supportsRequestOverrides ? (
-              <Collapsible
-                open={advancedExpanded}
-                onOpenChange={setAdvancedExpanded}
-                className="rounded-lg border border-border p-4"
-              >
-                <CollapsibleTrigger asChild>
-                  <Button
-                    type="button"
-                    variant={null}
-                    size="sm"
-                    className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
-                  >
-                    {advancedExpanded ? (
-                      <ChevronDown className="h-4 w-4" />
-                    ) : (
-                      <ChevronRight className="h-4 w-4" />
-                    )}
-                    {t("providerForm.advancedOptionsToggle")}
-                  </Button>
-                </CollapsibleTrigger>
-                <CollapsibleContent className="space-y-4 pt-2">
+            <Collapsible
+              open={advancedExpanded}
+              onOpenChange={setAdvancedExpanded}
+              className="rounded-lg border border-border p-4"
+            >
+              <CollapsibleTrigger asChild>
+                <Button
+                  type="button"
+                  variant={null}
+                  size="sm"
+                  className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+                >
+                  {advancedExpanded ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                  {t("providerForm.advancedOptionsToggle")}
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="space-y-4 pt-2">
+                {supportsRequestOverrides && (
                   <PeakPricingField
                     id="claude-desktop-peak-pricing"
                     value={peakPricing}
                     baseUrl={baseUrl}
                     onChange={setPeakPricing}
                   />
-                  <p className="text-xs leading-relaxed text-fg-2">
-                    {t("codexConfig.routeOnlySettingsHint", {
-                      defaultValue: "以下设置只在路由、聚合模式下生效。",
-                    })}
-                  </p>
-                  <BillingMultiplierField
-                    id={BILLING_MULTIPLIER_FIELD}
-                    value={billingMultiplier}
-                    onChange={setBillingMultiplier}
-                  />
-                  <CustomUserAgentField
-                    id="claude-desktop-custom-user-agent"
-                    value={customUserAgent}
-                    onChange={setCustomUserAgent}
-                    help={t("providerForm.customUserAgentHelp", {
-                      defaultValue: "替换转发到供应商的请求里的 User-Agent。",
-                    })}
-                  />
-                  <div className="space-y-3 border-t border-border pt-3">
-                    <UpstreamStreamModeField
-                      id="claude-desktop-upstream-stream-mode"
-                      value={upstreamStreamMode}
-                      onChange={setUpstreamStreamMode}
+                )}
+                <p className="text-xs leading-relaxed text-fg-2">
+                  {t("codexConfig.routeOnlySettingsHint", {
+                    defaultValue: "以下设置只在路由、聚合模式下生效。",
+                  })}
+                </p>
+                {supportsRequestOverrides ? (
+                  <>
+                    <BillingMultiplierField
+                      id={BILLING_MULTIPLIER_FIELD}
+                      value={billingMultiplier}
+                      onChange={setBillingMultiplier}
                     />
-                    {imageCapField}
-                    <LocalProxyRequestOverridesField
-                      headersJson={headersOverride}
-                      bodyJson={bodyOverride}
-                      onHeadersJsonChange={setHeadersOverride}
-                      onBodyJsonChange={setBodyOverride}
-                      help={t("providerForm.localProxyRequestOverridesHelp", {
-                        defaultValue: "作用于格式转换后发给上游的请求。",
+                    <CustomUserAgentField
+                      id="claude-desktop-custom-user-agent"
+                      value={customUserAgent}
+                      onChange={setCustomUserAgent}
+                      help={t("providerForm.customUserAgentHelp", {
+                        defaultValue: "替换转发到供应商的请求里的 User-Agent。",
                       })}
                     />
-                  </div>
-                </CollapsibleContent>
-              </Collapsible>
-            ) : (
-              imageCapField
-            )}
+                    <div className="space-y-3 border-t border-border pt-3">
+                      <UpstreamStreamModeField
+                        id="claude-desktop-upstream-stream-mode"
+                        value={upstreamStreamMode}
+                        onChange={setUpstreamStreamMode}
+                      />
+                      {imageCapField}
+                      <LocalProxyRequestOverridesField
+                        headersJson={headersOverride}
+                        bodyJson={bodyOverride}
+                        onHeadersJsonChange={setHeadersOverride}
+                        onBodyJsonChange={setBodyOverride}
+                        help={t("providerForm.localProxyRequestOverridesHelp", {
+                          defaultValue: "作用于格式转换后发给上游的请求。",
+                        })}
+                      />
+                    </div>
+                  </>
+                ) : (
+                  imageCapField
+                )}
+              </CollapsibleContent>
+            </Collapsible>
 
             <FormField
               control={form.control}

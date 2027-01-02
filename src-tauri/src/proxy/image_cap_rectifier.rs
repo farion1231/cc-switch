@@ -5,7 +5,10 @@
 use super::media_sanitizer::{
     gemini_media_payload_is_image, is_image_block_type, replace_block_with_text_marker,
 };
-use super::tool_media::{is_tool_image, loose_image_url_mut, walk_tool_value, ToolEdit};
+use super::tool_media::{
+    chat_media_part_from_tool_part, is_tool_image, loose_image_url_mut, walk_tool_value, ToolEdit,
+    ToolMediaScope,
+};
 use crate::provider::Provider;
 use serde_json::Value;
 
@@ -103,8 +106,8 @@ impl Walk {
 
     fn tool_payload(&mut self, payload: &mut Value, text_type: &str, allow_file_refs: bool) {
         let limit = self.budget.unwrap_or(usize::MAX);
-        walk_tool_value(payload, limit, false, &mut |part| {
-            if part.get("type").and_then(Value::as_str) == Some("document") {
+        walk_tool_value(payload, limit, false, &mut |part, in_json_string| {
+            if !in_json_string && part.get("type").and_then(Value::as_str) == Some("document") {
                 return Some(ToolEdit::Handled(self.document(part, text_type)));
             }
             if part.is_object() && part.get("type").is_none() {
@@ -115,16 +118,32 @@ impl Walk {
                 }
                 return None;
             }
-            if !is_tool_image(part, allow_file_refs) {
+            // Serialized tool text can describe a remote image or file without
+            // sending one. Only count images embedded in the text itself.
+            if in_json_string && part.is_object() {
+                chat_media_part_from_tool_part(part, ToolMediaScope::InlineImagesOnly)?;
+            } else if !is_tool_image(part, allow_file_refs) {
                 return None;
             }
             if !self.take() {
                 return Some(ToolEdit::Handled(0));
             }
-            if let Value::String(text) = part {
-                *text = IMAGE_DROPPED_MARKER.to_string();
-            } else {
-                replace_block_with_text_marker(part, text_type, IMAGE_DROPPED_MARKER);
+            match part {
+                Value::String(text) => *text = IMAGE_DROPPED_MARKER.to_string(),
+                Value::Object(fields) if in_json_string => {
+                    // Tool JSON can carry unrelated fields such as a license.
+                    let payload = match fields["type"].as_str() {
+                        Some("image") if fields.contains_key("source") => "source",
+                        Some("image") => "data",
+                        _ => "image_url",
+                    };
+                    fields.remove(payload);
+                    fields.insert("type".into(), Value::from(text_type));
+                    fields
+                        .entry("text")
+                        .or_insert_with(|| Value::from(IMAGE_DROPPED_MARKER));
+                }
+                _ => replace_block_with_text_marker(part, text_type, IMAGE_DROPPED_MARKER),
             }
             Some(ToolEdit::Handled(1))
         });
@@ -520,9 +539,9 @@ mod tests {
     #[test]
     fn tool_json_is_rewritten_only_when_an_image_is_dropped() {
         let payload = r#" { "content": [
-            {"type":"image","name":"cover"},
-            {"type":"image","source":{"type":"url","url":"https://example.com/old.png"},"cache_control":{"type":"ephemeral"}},
-            {"type":"image_url","image_url":{"url":"https://example.com/new.png"}}
+            {"type":"image","source":{"url":"https://example.com/cover.png"},"license":"CC0"},
+            {"type":"image","source":{"type":"base64","media_type":"image/png","data":"YQ=="},"cache_control":{"type":"ephemeral"},"license":"CC0"},
+            {"type":"image_url","image_url":{"url":"data:image/png;base64,Yg=="}}
         ] } "#;
         let mut body =
             json!({"messages": [{"role":"tool","tool_call_id":"call_1","content":payload}]});
@@ -532,10 +551,30 @@ mod tests {
 
         let mut expected: Value = serde_json::from_str(payload).unwrap();
         expected["content"][1] = json!({
-            "type": "text", "text": IMAGE_DROPPED_MARKER, "cache_control": { "type": "ephemeral" }
+            "type": "text", "text": IMAGE_DROPPED_MARKER, "cache_control": { "type": "ephemeral" }, "license":"CC0"
         });
         let text = body["messages"][0]["content"].as_str().unwrap();
         assert_eq!(serde_json::from_str::<Value>(text).unwrap(), expected);
+    }
+
+    #[test]
+    fn only_native_tool_outputs_count_remote_images_and_file_ids() {
+        let images = json!([
+            {"type":"input_image","image_url":"https://example.com/cover.png"},
+            {"type":"input_image","file_id":"file_1"}
+        ]);
+        let mut body = json!({"input":[
+            {"type":"function_call_output","call_id":"a","output":images.to_string()},
+            {"type":"function_call_output","call_id":"b","output":images},
+            {"role":"user","content":[input_image("new")]}
+        ]});
+        assert_eq!(prune_excess_images(&mut body, 1), 2);
+        assert_eq!(body["input"][0]["output"], images.to_string());
+        assert_eq!(
+            body["input"][1]["output"],
+            json!([marker("input_text"), marker("input_text")])
+        );
+        assert_eq!(body["input"][2]["content"][0], input_image("new"));
     }
 
     #[test]

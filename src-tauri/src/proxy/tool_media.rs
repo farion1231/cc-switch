@@ -358,7 +358,7 @@ fn strip_tool_media(
     replacement_text: &str,
     clamp_parsed_strings: bool,
 ) -> usize {
-    walk_tool_value(value, usize::MAX, clamp_parsed_strings, &mut |part| {
+    walk_tool_value(value, usize::MAX, clamp_parsed_strings, &mut |part, _| {
         match part {
             Value::String(text) if scope.allows(ToolMediaKind::Image) => {
                 media_parts.push(whole_string_image_data_url(text)?);
@@ -381,28 +381,30 @@ pub(super) enum ToolEdit {
     ReplacedField,
 }
 
-/// Visit tool output in wire order. None descends into a container. Only
-/// replacements spend the limit or cause a JSON string to be serialized again.
+/// Visit tool output in wire order. The visitor's second argument indicates
+/// JSON decoded from a string. None descends into a container. Only replacements
+/// spend the limit or cause a JSON string to be serialized again.
 pub(super) fn walk_tool_value(
     value: &mut Value,
     limit: usize,
     clamp_parsed_strings: bool,
-    visit: &mut impl FnMut(&mut Value) -> Option<ToolEdit>,
+    visit: &mut impl FnMut(&mut Value, bool) -> Option<ToolEdit>,
 ) -> usize {
-    walk_tool_value_at_depth(value, limit, clamp_parsed_strings, visit, 0)
+    walk_tool_value_at_depth(value, limit, clamp_parsed_strings, visit, 0, false)
 }
 
 fn walk_tool_value_at_depth(
     value: &mut Value,
     limit: usize,
     clamp_parsed_strings: bool,
-    visit: &mut impl FnMut(&mut Value) -> Option<ToolEdit>,
+    visit: &mut impl FnMut(&mut Value, bool) -> Option<ToolEdit>,
     depth: usize,
+    in_json_string: bool,
 ) -> usize {
     if depth > MAX_MEDIA_TRAVERSAL_DEPTH || limit == 0 {
         return 0;
     }
-    let replaced_field = match visit(value) {
+    let replaced_field = match visit(value, in_json_string) {
         Some(ToolEdit::Handled(replaced)) => return replaced,
         Some(ToolEdit::ReplacedField) => 1,
         None => 0,
@@ -423,6 +425,7 @@ fn walk_tool_value_at_depth(
                 clamp_parsed_strings,
                 visit,
                 depth + 1,
+                true,
             );
             if replaced > 0 {
                 if clamp_parsed_strings {
@@ -444,6 +447,7 @@ fn walk_tool_value_at_depth(
                     clamp_parsed_strings,
                     visit,
                     depth + 1,
+                    in_json_string,
                 );
             }
             replaced
@@ -457,6 +461,7 @@ fn walk_tool_value_at_depth(
                         clamp_parsed_strings,
                         visit,
                         depth + 1,
+                        in_json_string,
                     )
                 })
         }
