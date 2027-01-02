@@ -5,6 +5,69 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.68] - 2027-01-02
+
+Shared prompts keep one text in sync across several apps, and the usage trend chart and heatmap can be split by model or app. Codex can update a provider's model list on its own in direct mode, and Auto Review can follow the main model's provider in aggregation. The Linux AppImage no longer freezes on Chinese systems, parallel tool calls with reused indices are kept apart, and Claude Code presets state their context window.
+
+**Stats**: 67 commits | 322 files changed | +18591 insertions | -3717 deletions
+
+### Added
+
+- **Shared Prompts** (#11001, fixes #9595, refs #10107, reported by @fengkaiii and @MegaWall3; 39f3bfb8e): The Prompts page has a "Shared" entry. A shared prompt has a name, a text and a place (start or end of the file) and is ticked per app; saving updates every ticked app next to the prompt it has enabled. The text sits between two `cc-switch:shared` comment lines. Edits made elsewhere ask whether to keep or restore, and a file with a damaged comment line is left alone. Stored in the settings table, so the schema is unchanged. Tried by the author on macOS only.
+- **Usage by Model or App** (#9973, fixes #9970, reported by @BeamusWayne, with details from @wwwaker and @FrankArin; 85a075ac3, 4e99d36f6): The trend chart and heatmap can be split by model or app. The choice is remembered and shared by both. The heatmap colors a day by its largest share. The eight most used models are shown and the rest grouped; the cache hit rate can't be split by model.
+- **Codex Updates the Model List in Direct Mode** (#10514, fixes #10515, refs #7694, reported by @BingZi-233 and @Sterbennicht; 4ab6bcb3f): An opt-in switch on third-party cards writes `model_catalog_url` instead of a local catalog. It can only be turned on when the provider answers with a Codex catalog. Routing and aggregation still publish the list on the card.
+- **Auto Review With the Main Model's Provider** (refs #11289, reported by @YRApril; 49e33e223): An option in the aggregation settings gives each aggregated row its own reviewer: the provider's `codex-auto-review` when it publishes one, otherwise the main model. The default is unchanged. Checked with codex-cli 0.180.0 against a mock upstream.
+- **Grok Build 2.x Sessions** (#11066, fixes #11065, reported by @caochong01; 4cccc9df3): Sessions of the 2.x command line and desktop app are listed and searchable next to 1.x ones. Command-line sessions can be resumed and deleted together with their sub-agent sessions; desktop sessions are read-only.
+- **Pi Channels Signed In With /login** (#9654, fixes #6799, reported by @Caho1, with details from @CyraZm; 78142fac4): Shown as read-only cards. Only the provider IDs are read from `auth.json`, and nothing is stored.
+- **Responses Format for WorkBuddy** (refs #11254, reported by @cooper1x; b0c0f07ec): An API format picker converts the URL along with the format. Not tested against a real upstream.
+- **Replacing Retired ChatGPT Models** (c6082241d): Claude Code and Claude Desktop cards that use a ChatGPT login and still name gpt-5.6-sol or gpt-5.6-terra offer to replace them with gpt-6.2-sol and gpt-6.1-terra.
+- **Gemini-Protocol Providers** (77c8dc4ff): Existing providers of this kind in MiniMax Code, DeepSeek Harness, Qoder and ZCode can be edited. Qoder and ZCode list the option only for providers that already use it.
+- **Hints for Claude Code** (464f9de3c, b0e7a9f4f): The auth field help covers 401 errors with gateways that only accept `x-api-key`, and a switch back to an official card says what open sessions need. Observed on Claude Code 2.1.353 with a mock endpoint, not against the official API.
+
+### Changed
+
+- **Token Units** (#8642, fixes #8625, reported by @xiajialiang, with details from @minimote; d76c111e6): Compact token counts use ten-thousand units in Chinese, Japanese and Korean, including the tray panel.
+- **Annual Report** (2fbe46c28, b57b4ac4a, febb84663): The report waits for the activity scan for up to 60 seconds before opening. Its shortcut in the update summary is shown after every update until the report has been opened or the shortcut is closed.
+- **Gemini Flash Prices** (ff661e6c3): Gemini 3.6, 3.7 and 3.8 Flash return to 1.50 / 7.50 / 0.15 per million input, output and cached tokens. Rows still at the old built-in values are updated; edited prices are kept.
+- **Unified Codex Session History** (refs #11210, #8317, reported by @904908915-eng and @TensorFace; 00af48e0f, cb651305a): The dialog says that these sessions don't get next-message predictions in the Codex desktop app. The guide and FAQ explain why old sessions are hidden after changing ChatGPT accounts.
+- **Cloud Sync Details** (#11244, fixes #11243, reported by @zydo; c2eb84bcd): File sizes are shown before a download from WebDAV or S3, and the manual lists what triggers an automatic upload.
+- **Defaults** (a41d1f8c1, 988983702): The custom Codex template uses gpt-6.2-sol, and gpt-6-luna is recommended for the Slim Explorer agent.
+
+### Fixed
+
+- **Linux AppImage Freeze** (#8619, fixes #7746, reported by @Ma0xFly; 07a79a04f): GTK no longer falls back to XIM on Chinese, Japanese and Korean locales, which hung the window when a text field got focus. Tested on Ubuntu 22.04 and 24.04. On 24.04 the host input method module needs a newer GLib than the bundled one, so only direct input is available there.
+- **Parallel Tool Calls** (#6461, fixes #6449, reported by @htk-be; 29f77b9f9, 167e58280): Calls that an OpenAI Chat upstream sends under one reused index are told apart by ID, in both the Codex and the Claude Code converters. Frames without an index are accepted for Claude Code.
+- **Context Window of Claude Code Presets** (b7e1a5bf7): Recent Claude Code versions assume 1M for unknown models. 20 presets now set `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, and aggregation always writes it while a non-1M model is in the list.
+- **Web Search on Gemini Native** (#9156, fixes #9059, reported by @stone-zhang-22, with details from @ixonya; da19bdb01): Claude Code's hosted web search is no longer sent as an ordinary function. A request that only offers or forces it gets a clear 400 error.
+- **Sub-Agent Tasks Rejected by Position** (refs #11253, reported by @macon6888; 9d30067a9, f77367339): A rejection that only names the position of the encrypted task is explained too. The explanation and the docs now say that classic sub-agent tools take effect in new conversations without a restart.
+- **Settings Left Behind by Claude Code Cards** (7e0db4203, ec46515ce, f2ebde147): `customHeadersHelper` and the auto mode and web search models leave with the card that brought them, and newer account caches are cleared when switching accounts.
+- **Codex Config and Logins** (cb2d54492, 9b15e2885): Remote-only MCP fields are not written to stdio entries, which made Codex reject the whole config. Managed logins are recognized when `auth.json` also holds a second ChatGPT session.
+- **Codex Desktop on Windows** (refs #11277, reported by @parisvacation, with details from @eugenewang5425; 7750cb9ef): The Apps page detects the desktop app when it is the only Codex installed. Not tested by hand on Windows.
+- **Antigravity and Pi Usage** (refs #11208, reported by @yjt0907; 1f2463eba, 2159c7ff6): Antigravity context compactions, and Pi usage entries outside assistant messages, are imported. Sessions that were already read are not backfilled.
+- **Claude Models in Pi Presets** (a2f3e67a5): Claude Sonnet 5.5 and Haiku 5.5 use adaptive thinking. Existing cards are not changed.
+- **Kimi Code** (refs #11256, reported by @iblueer; ab9bdea4e, 9fc3b774a, 93c31301a, fff4b9de5): The only account can be deleted while it is in use, and a new sign-in reuses an empty default login. Bedrock and incomplete providers open for editing. The connection of registry providers is left to Kimi Code, and the last provider that offers sub-agent models can't be removed.
+- **Hermes** (0d47be248, c2f0bd2b1, 21c9cc3b9): The Web UI opens through `hermes webapp`, sessions with gateway records can be deleted, and MCP fields that CC Switch does not manage are kept.
+- **OpenClaw** (0f00362f9, 95bf58d55, 98a6092e6): `agents.defaults.contextTokens` is no longer written and is removed when the Agents panel is saved, new models are added to an existing allowlist, and saving next to comments keeps the file valid.
+- **Copilot CLI** (cc575a195, 7f8608fee): Unknown provider types no longer block other cards, and re-enabling an MCP server restores all of its options.
+- **DeepSeek Harness** (refs #11248, reported by @ywsldxk; 7588dbe30): The extra options editor, which had no effect there, is hidden.
+- **MiniMax Code, ZCode, OpenCode and Oh My Pi** (0b6075dec, f29882134, 4e8d44823, 6d8b54198, fd5beef42): The API key in use is the one edited when there are several, MCP options set in ZCode are kept, and newer OpenCode V2 and Oh My Pi 19.8 config formats are accepted.
+- **Unreadable Prompt Files** (#11228, fixes #11227, reported by @zydo; 661338bb3): Enabling a prompt stops instead of overwriting a file that can't be read, such as UTF-16 text.
+- **Custom Data Directory Cleared** (#11232, fixes #11231, reported by @zydo; 08dd8603d): A failed directory lookup for one tool no longer clears the CC Switch data directory on save.
+- **Confirmations Across App Changes** (#11226, fixes #11225, reported by @zydo; 034798bca): Remove, delete and open-terminal dialogs close when the app changes.
+- **Skills After a Failed Cloud Download** (#11234, fixes #11233, reported by @zydo; 1c0988e99): The original directory, including symlinks, is moved back.
+- **Switching During a Save** (#11236, fixes #11235, reported by @zydo; 39a86ea78): The provider is read after the operation lock is taken.
+- **Failover After a Corrected Request** (#11238, fixes #11237, reported by @zydo; 43bde9d3f): Rate limits, exhausted quota and rejected keys on the retry move on to the next provider.
+- **Stale Pages After an SQL Import** (#11240, fixes #11239, reported by @zydo; bf61b76fe): Every query is refreshed.
+- **Broken Directory Links on Windows** (#6037, refs #6030, reported by @xyzxiaoma; 43674eb74): The error names the directory and says what to do.
+- **App Names on the Provider Page** (2b80fd906): Help text shows product names instead of keys such as `apps.kimi`.
+
+### Upgrade Notes
+
+- Claude Code cards added earlier are not changed. If a card uses a model with less than 1M of context in direct or routing mode, add `CLAUDE_CODE_MAX_CONTEXT_TOKENS` to its `env`.
+- Pi and Step Code cards added earlier with Claude Sonnet 5.5 or Haiku 5.5 should be added from the preset again.
+- If OpenClaw shows a warning about `agents.defaults.contextTokens`, open and save the Agents panel once.
+- The database schema version is unchanged.
+
 ## [4.0.67] - 2026-12-31
 
 An annual report looks back on a year of coding with AI and can be saved as a poster. Third-party providers can have their own proxy. Qoder cache tokens are no longer counted twice, Codex requests are priced as the model that ran them, and failed Skill imports and backups no longer lose or leave behind files.
