@@ -2,9 +2,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+import { appOrSourceDisplayName } from "@/components/shell/AppGlyph";
 import type { UnmanagedMcpServer } from "@/lib/api/mcp";
-import { appHas } from "@/config/appSpecs";
 import { cn } from "@/lib/utils";
 import { MatrixSearch } from "./AppMatrix";
 import { CHECKBOX_CLASS, V7Dialog } from "./formBits";
@@ -32,8 +31,7 @@ export function McpDiscoveryImportDialog({
     () => new Set(servers.map((server) => server.id)),
   );
 
-  const appLabel = (app: string) =>
-    appHas(app, "mcp") ? APP_DISPLAY_NAME[app] : app;
+  const appLabel = (app: string) => appOrSourceDisplayName(app);
   const normalized = query.trim().toLowerCase();
   const visible = servers.filter(
     (server) =>

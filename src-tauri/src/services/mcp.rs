@@ -125,6 +125,23 @@ impl McpService {
                 }
             }
         }
+        // VS Code 不是 AppType（没有开关位，只作导入源），不进上面的循环；
+        // MCP 功能关闭或尚未完成初始设置时同样跳过。
+        if Feature::Mcp.enabled() && !crate::scope::initial_setup_pending() {
+            match mcp::vscode::discover_ids() {
+                Ok(ids) => {
+                    for id in ids {
+                        if !managed.contains(id.as_str()) {
+                            found.entry(id).or_default().push("vscode".to_string());
+                        }
+                    }
+                }
+                Err(err) => {
+                    log::warn!("扫描 vscode 的 MCP 配置失败: {err}");
+                    failed_apps.push("vscode".to_string());
+                }
+            }
+        }
         found.sort_keys();
         Ok(McpDiscoveryResult {
             servers: found
@@ -995,6 +1012,18 @@ impl McpService {
             }
         }
 
+        // VS Code 不是 AppType（没有开关位，只作导入源），不进上面的循环；
+        // MCP 功能关闭或尚未完成初始设置时同样跳过。
+        if Feature::Mcp.enabled() && !crate::scope::initial_setup_pending() {
+            match mcp::vscode::import(state, selection) {
+                Ok(count) => total += count,
+                Err(err) => {
+                    log::warn!("从 vscode 导入 MCP 失败: {err}");
+                    failures.push(format!("vscode: {err}"));
+                }
+            }
+        }
+
         if failures.is_empty() {
             Ok(total)
         } else {
@@ -1205,7 +1234,9 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let _env = crate::test_support::EnvVars::new()
             .set("CC_SWITCH_TEST_HOME", home.path())
-            .set("HOME", home.path());
+            .set("HOME", home.path())
+            .set("APPDATA", home.path().join("AppData").join("Roaming"))
+            .set("XDG_CONFIG_HOME", home.path().join(".config"));
         crate::settings::reload_settings().unwrap();
         let state = AppState::new(Arc::new(Database::memory().unwrap()));
         std::fs::write(
@@ -1234,9 +1265,17 @@ mod tests {
             let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
             assert_eq!(ids(&state), ["from-claude"]);
         }
+        let vscode = mcp::vscode::user_config_path().unwrap();
+        std::fs::create_dir_all(vscode.parent().unwrap()).unwrap();
+        std::fs::write(
+            &vscode,
+            r#"{"servers":{"from-vscode":{"type":"stdio","command":"npx"}}}"#,
+        )
+        .unwrap();
         {
             let _features = crate::scope::disable_features_for_test(&[Feature::Mcp]);
             assert!(ids(&state).is_empty());
+            assert_eq!(McpService::import_from_all_apps(&state).unwrap(), 0);
         }
     }
 
