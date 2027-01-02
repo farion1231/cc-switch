@@ -4803,6 +4803,12 @@
     },
     "chip": {
       "official": "공식",
+      "nativeLogin": "로컬 로그인",
+      "loginHint": {
+        "native_login": "이 기기의 {{client}} 로그인 상태를 따릅니다.",
+        "managed_account": "이 카드는 인증 센터의 계정에 연결되어 있습니다.",
+        "api_key": "이 공급자에 설정된 API 키를 사용합니다."
+      },
       "needsRoute": "라우팅 필요",
       "directWhenDirect": "직접 연결 시 사용",
       "default": "기본값",

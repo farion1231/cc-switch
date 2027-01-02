@@ -580,7 +580,13 @@ export function ProviderCard({
         />
 
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
+          <div
+            className={cn(
+              "flex min-w-0 items-center gap-1.5",
+              presentation.chips.some((chip) => chip.key === "official") &&
+                "flex-wrap",
+            )}
+          >
             <h3
               className={cn(
                 "m-0 min-w-0 truncate text-strong",
