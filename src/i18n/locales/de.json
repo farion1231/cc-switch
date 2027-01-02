@@ -4650,6 +4650,8 @@
     "routeSettingsTitle": "Routing-Einstellungen",
     "moreRouteSettings": "Weitere Routing-Einstellungen",
     "stackSettings": {
+      "modelIds": "Modell-IDs",
+      "modelIdCopied": "Modell-ID kopiert",
       "title": "Aggregations-Einstellungen",
       "subagentDescription": "Kein Neustart von Codex nötig: Neue Konversationen übernehmen die Änderung.",
       "subagentModel": "Sub-Agent-Modell",

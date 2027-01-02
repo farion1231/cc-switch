@@ -4650,6 +4650,8 @@
     "routeSettingsTitle": "ルーティング設定",
     "moreRouteSettings": "その他のルーティング設定",
     "stackSettings": {
+      "modelIds": "モデル ID",
+      "modelIdCopied": "モデル ID をコピーしました",
       "title": "集約設定",
       "subagentDescription": "Codex の再起動は不要で、新しく開いた会話から反映されます。",
       "subagentModel": "サブエージェントのモデル",

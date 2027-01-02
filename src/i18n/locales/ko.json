@@ -4650,6 +4650,8 @@
     "routeSettingsTitle": "라우팅 설정",
     "moreRouteSettings": "라우팅 설정 더보기",
     "stackSettings": {
+      "modelIds": "모델 ID",
+      "modelIdCopied": "모델 ID를 복사했습니다",
       "title": "통합 설정",
       "subagentDescription": "Codex를 다시 시작할 필요 없이 새 대화부터 적용됩니다.",
       "subagentModel": "서브에이전트 모델",

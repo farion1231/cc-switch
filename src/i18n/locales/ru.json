@@ -4650,6 +4650,8 @@
     "routeSettingsTitle": "Настройки маршрутизации",
     "moreRouteSettings": "Другие настройки маршрутизации",
     "stackSettings": {
+      "modelIds": "Идентификаторы моделей",
+      "modelIdCopied": "Идентификатор модели скопирован",
       "title": "Настройки агрегации",
       "subagentDescription": "Перезапуск Codex не нужен: изменение подхватят новые диалоги.",
       "subagentModel": "Модель подагентов",
