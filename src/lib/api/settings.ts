@@ -520,6 +520,14 @@ export const settingsApi = {
     return await invoke("set_rectifier_config", { config });
   },
 
+  async getRedactionConfig(): Promise<RedactionConfig> {
+    return await invoke("get_redaction_config");
+  },
+
+  async setRedactionConfig(config: RedactionConfig): Promise<boolean> {
+    return await invoke("set_redaction_config", { config });
+  },
+
   async getOptimizerConfig(): Promise<OptimizerConfig> {
     return await invoke("get_optimizer_config");
   },
@@ -738,6 +746,20 @@ export interface PrivacyFilterConfig {
   filterToolResults: boolean;
   customRules?: PrivacyCustomRule[];
   builtinOverrides?: Record<string, PrivacyBuiltinOverride>;
+}
+
+export interface RedactionConfig {
+  enabled: boolean;
+  idCard: boolean;
+  phone: boolean;
+  bankCard: boolean;
+  passport: boolean;
+  apiKey: boolean;
+  privateKey: boolean;
+  jwt: boolean;
+  secretAssignment: boolean;
+  connectionString: boolean;
+  customPatterns: string[];
 }
 
 export interface LogConfig {

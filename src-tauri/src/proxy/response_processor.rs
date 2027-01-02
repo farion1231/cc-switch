@@ -8,6 +8,7 @@ use super::{
     handler_config::{StreamUsageEventFilter, UsageParserConfig},
     handler_context::{RequestContext, StreamingTimeoutConfig},
     hyper_client::{ProxyResponse, MAX_RESPONSE_BODY_BYTES},
+    redaction::TokenRestorer,
     server::ProxyState,
     sse::{strip_sse_field, SseBuffer},
     usage::parser::TokenUsage,
@@ -220,7 +221,8 @@ pub async fn handle_streaming(
     // 获取流式超时配置
     let timeout_config = ctx.streaming_timeout_config();
 
-    // 创建带日志、超时与可选 model 回写的透传流
+    // 创建带日志、超时与可选 model 回写的透传流（启用敏感内容替换时，
+    // 发往客户端前把占位符换回明文）
     let logged_stream = create_logged_passthrough_stream_with_model_rewrite(
         stream,
         ctx.tag,
@@ -229,6 +231,7 @@ pub async fn handle_streaming(
         connection_guard,
         terminal_hook,
         force_response_model,
+        ctx.redaction_config.enabled,
     );
 
     let body = axum::body::Body::from_stream(logged_stream);
@@ -268,6 +271,12 @@ pub async fn handle_non_streaming(
             hook().await;
         }
     }
+    // 把出站前换掉的占位符换回明文（见 proxy::redaction）。
+    let body_bytes = if ctx.redaction_config.enabled {
+        super::redaction::restore_bytes(&body_bytes, true)
+    } else {
+        body_bytes
+    };
     strip_hop_by_hop_response_headers(&mut response_headers);
 
     log::debug!(
@@ -1364,6 +1373,7 @@ pub(crate) fn create_logged_passthrough_stream_with_terminal_hook(
     timeout_config: StreamingTimeoutConfig,
     connection_guard: Option<ActiveConnectionGuard>,
     terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
+    restore_redactions: bool,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     create_logged_passthrough_stream_with_model_rewrite(
         stream,
@@ -1373,10 +1383,17 @@ pub(crate) fn create_logged_passthrough_stream_with_terminal_hook(
         connection_guard,
         terminal_hook,
         None,
+        restore_redactions,
     )
 }
 
-/// 创建带日志记录、超时控制及可选 Claude 响应 `model` 回写的透传流
+/// 创建带日志记录、超时控制及可选 Claude 响应 `model` 回写的透传流。
+///
+/// `restore_redactions` 为真时，发往客户端前把出站前换掉的占位符换回明文。
+/// 流式回包会把占位符切在两个 chunk 之间，所以回填走 [`TokenRestorer`] 的
+/// 携带缓冲；usage 采集仍看上游原始事件（占位符出现时那里本来就没有 usage 字段，
+/// 两种顺序结果一致）。
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn create_logged_passthrough_stream_with_model_rewrite(
     stream: impl Stream<Item = Result<Bytes, std::io::Error>> + Send + 'static,
     tag: &'static str,
@@ -1385,6 +1402,7 @@ pub(crate) fn create_logged_passthrough_stream_with_model_rewrite(
     connection_guard: Option<ActiveConnectionGuard>,
     terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
     force_response_model: Option<String>,
+    restore_redactions: bool,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     create_logged_passthrough_stream_with_max_pending_bytes(
         stream,
@@ -1395,6 +1413,7 @@ pub(crate) fn create_logged_passthrough_stream_with_model_rewrite(
         terminal_hook,
         force_response_model,
         MAX_PENDING_SSE_BYTES,
+        restore_redactions,
     )
 }
 
@@ -1408,6 +1427,7 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
     terminal_hook: Option<crate::proxy::hyper_client::SuccessTerminalHook>,
     force_response_model: Option<String>,
     max_pending_sse_bytes: usize,
+    restore_redactions: bool,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
         let _conn_guard = connection_guard;
@@ -1424,6 +1444,7 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
             collector.is_some() || terminal_hook.is_some() || log::log_enabled!(log::Level::Debug);
         let mut sse_overflow_warned = false;
         let mut is_first_chunk = true;
+        let mut restorer = restore_redactions.then(|| TokenRestorer::new(true));
 
         // 超时配置
         let first_byte_timeout = if timeout_config.first_byte_timeout > 0 {
@@ -1504,7 +1525,10 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                 client_model,
                             );
                             out.push_str("\n\n");
-                            yield Ok(Bytes::from(out));
+                            yield Ok(match restorer.as_mut() {
+                                Some(restorer) => Bytes::from(restorer.push(out.as_bytes())),
+                                None => Bytes::from(out),
+                            });
                             if is_message_start {
                                 rewrite_active = false;
                                 break;
@@ -1533,7 +1557,11 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                         .await;
                                     }
                                 }
-                                yield Ok(Bytes::from(remainder));
+                                yield Ok(match restorer.as_mut() {
+                                    Some(restorer) =>
+                                        Bytes::from(restorer.push(&remainder)),
+                                    None => Bytes::from(remainder),
+                                });
                             }
                         }
                     } else {
@@ -1560,7 +1588,10 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                             }
                         }
 
-                        yield Ok(bytes);
+                        yield Ok(match restorer.as_mut() {
+                            Some(restorer) => Bytes::from(restorer.push(&bytes)),
+                            None => bytes,
+                        });
                     }
                 }
                 Some(Err(e)) => {
@@ -1617,10 +1648,17 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                                         client_model,
                                     );
                                 out.push_str(trailing);
-                                yield Ok(Bytes::from(out));
+                                yield Ok(match restorer.as_mut() {
+                                    Some(restorer) =>
+                                        Bytes::from(restorer.push(out.as_bytes())),
+                                    None => Bytes::from(out),
+                                });
                             }
                         } else if rewrite_active && !tail.is_empty() {
-                            yield Ok(Bytes::from(tail));
+                            yield Ok(match restorer.as_mut() {
+                                Some(restorer) => Bytes::from(restorer.push(tail.as_bytes())),
+                                None => Bytes::from(tail),
+                            });
                         }
                     }
                     // Chat gateways can close cleanly after finish_reason without [DONE].
@@ -1632,6 +1670,14 @@ fn create_logged_passthrough_stream_with_max_pending_bytes(
                     // 流正常结束
                     break;
                 }
+            }
+        }
+
+        // 压住的尾巴（可能是不完整的占位符）原样放出，否则客户端会少一截。
+        if let Some(restorer) = restorer.take() {
+            let tail = restorer.finish();
+            if !tail.is_empty() {
+                yield Ok(Bytes::from(tail));
             }
         }
 
@@ -1977,6 +2023,7 @@ mod tests {
             },
             None,
             None,
+            false,
         );
         futures::pin_mut!(stream);
         while stream.next().await.is_some() {}
@@ -2022,6 +2069,7 @@ mod tests {
             },
             None,
             None,
+            false,
         );
         futures::pin_mut!(stream);
         while stream.next().await.is_some() {}
@@ -2158,6 +2206,7 @@ mod tests {
             },
             None,
             None,
+            false,
         );
         futures::pin_mut!(stream);
         while stream.next().await.is_some() {}
@@ -2896,6 +2945,7 @@ mod tests {
             },
             None,
             None,
+            false,
         );
         futures::pin_mut!(passthrough);
         while let Some(chunk) = passthrough.next().await {
@@ -3010,6 +3060,7 @@ mod tests {
             None,
             None,
             1024,
+            false,
         );
         futures::pin_mut!(passthrough);
         let mut client_bytes = 0usize;
@@ -3063,6 +3114,7 @@ mod tests {
             },
             None,
             None,
+            false,
         );
         futures::pin_mut!(passthrough);
         let mut client_bytes = 0usize;
@@ -3118,6 +3170,7 @@ mod tests {
             None,
             None,
             Some("claude-fable-5".to_string()),
+            false,
         );
         futures::pin_mut!(stream);
         let mut out = Vec::new();
@@ -3360,6 +3413,7 @@ mod tests {
             None,
             None,
             Some("claude-fable-5".to_string()),
+            false,
         );
         futures::pin_mut!(stream);
 
@@ -3410,6 +3464,7 @@ mod tests {
             None,
             None,
             Some("claude-fable-5".to_string()),
+            false,
         );
         futures::pin_mut!(stream);
         let mut out = Vec::new();
