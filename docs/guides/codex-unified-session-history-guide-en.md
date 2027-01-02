@@ -122,7 +122,7 @@ The moment you flip the switch on, CC Switch **does not save immediately**; inst
   >
   > You can also migrate your existing official sessions; if you do, CC Switch also moves any official sessions left behind on every launch (backed up to ~/.cc-switch/backups first; you can restore them when turning this off). Sessions you don't migrate keep using the official subscription when continued. Restart Codex after the migration.
   >
-  > Note: resuming an old session across providers may fail because the other backend cannot decrypt its encrypted_content reasoning.
+  > Note: resuming an old session across providers may fail because the other backend cannot decrypt its encrypted_content reasoning. Sessions in this group don't get next-message predictions in the Codex desktop app.
 
 - **Checkbox**: Also migrate existing official session history
 - **Confirm button**: I understand, enable
