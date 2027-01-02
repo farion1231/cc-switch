@@ -676,6 +676,17 @@
           "discardConfirm": "Änderungen verwerfen"
         }
       },
+      "usageApi": {
+        "title": "Usage-Abruf-API",
+        "help": "Ermöglicht anderen lokalen Programmen (Statusleisten, Editor-Plugins, Dashboards), die Nutzungszahlen dieser App zu lesen. Im Routing-Modus laufen alle Anfragen über den lokalen Proxy, daher gibt es nur hier die echten Summen.",
+        "description": "Die Endpunkte liegen am lokalen Proxy-Port und benötigen das unten stehende Bearer-Token. Es ist dasselbe Token wie beim Claude Desktop Gateway und bleibt über Neustarts erhalten.",
+        "snapshotUrl": "Snapshot-Endpunkt",
+        "logsUrl": "Anfrageprotokoll-Endpunkt",
+        "token": "Bearer-Token",
+        "copy": "Kopieren",
+        "copied": "{{label}} kopiert",
+        "authHint": "Senden Sie Authorization: Bearer <token>. Unterstützte Query-Parameter: startDate / endDate (Millisekunden-Zeitstempel), appType, providerName, model."
+      },
       "optimizer": {
         "title": "Bedrock-Anfrageoptimierer",
         "enabled": "Optimierer aktivieren",

@@ -676,6 +676,17 @@
           "discardConfirm": "放弃修改"
         }
       },
+      "usageApi": {
+        "title": "用量拉取接口",
+        "help": "给本机其他程序（状态栏、编辑器插件、统计面板等）读取应用内用量。路由模式下请求都经过本地代理，只有这里的数据是真实用量。",
+        "description": "接口挂在本地代理端口上，需要下面这枚 Bearer 令牌；令牌与 Claude Desktop gateway 共用，不会随重启变化。",
+        "snapshotUrl": "快照端点",
+        "logsUrl": "请求日志端点",
+        "token": "Bearer 令牌",
+        "copy": "复制",
+        "copied": "已复制{{label}}",
+        "authHint": "请求时带上 Authorization: Bearer <令牌>。支持 startDate / endDate（毫秒时间戳）、appType、providerName、model 四个查询参数。"
+      },
       "optimizer": {
         "title": "Bedrock 请求优化器",
         "enabled": "启用优化器",

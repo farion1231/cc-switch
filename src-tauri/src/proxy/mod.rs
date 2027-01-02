@@ -47,6 +47,7 @@ pub(crate) mod upstream_guard;
 pub(crate) mod upstream_pool;
 pub(crate) mod upstream_stream_mode;
 pub mod usage;
+pub mod usage_api;
 
 #[cfg(test)]
 mod tests_issue_7271;

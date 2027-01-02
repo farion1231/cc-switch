@@ -676,6 +676,17 @@
           "discardConfirm": "変更を破棄"
         }
       },
+      "usageApi": {
+        "title": "使用量取得 API",
+        "help": "ステータスバーやエディタ拡張、統計パネルなど、本機の他のプログラムがアプリ内の使用量を読むための API です。ルーティングモードではすべてのリクエストがローカルプロキシを通るため、実測値はここにしかありません。",
+        "description": "エンドポイントはローカルプロキシのポートにあり、下の Bearer トークンが必要です。Claude Desktop gateway と同じトークンで、再起動しても変わりません。",
+        "snapshotUrl": "スナップショット",
+        "logsUrl": "リクエストログ",
+        "token": "Bearer トークン",
+        "copy": "コピー",
+        "copied": "{{label}} をコピーしました",
+        "authHint": "Authorization: Bearer <token> を付けてください。クエリは startDate / endDate（ミリ秒）、appType、providerName、model に対応しています。"
+      },
       "optimizer": {
         "title": "Bedrock リクエストオプティマイザー",
         "enabled": "オプティマイザーを有効化",

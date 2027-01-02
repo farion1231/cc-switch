@@ -1824,6 +1824,7 @@ pub fn run() {
             commands::get_session_usage_last_sync,
             commands::get_agent_activity_summary,
             commands::fetch_exchange_rates,
+            commands::get_usage_api_info,
             // Stream health check
             commands::stream_check_provider,
             // Session manager
