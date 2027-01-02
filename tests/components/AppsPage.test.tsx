@@ -418,7 +418,11 @@ describe("AppsPage layout, grouping and diagnostics", () => {
           dialog.getByRole("heading", { name: "Claude Desktop" }),
         ).toBeVisible();
         fireEvent.click(
-          dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+          dialog.getByRole("button", {
+            name: userAgent.includes("Linux")
+              ? "appsPage.installDownload"
+              : "appsPage.installDownloadPage",
+          }),
         );
         expect(mocks.openExternal).toHaveBeenLastCalledWith(downloadUrl);
         expect(mocks.runToolLifecycleAction).not.toHaveBeenCalled();

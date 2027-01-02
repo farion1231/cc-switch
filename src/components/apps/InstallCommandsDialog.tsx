@@ -29,7 +29,7 @@ import { isPrereleaseVersion } from "@/lib/version";
 import {
   getInstallChannels,
   isDesktopInstallApp,
-  OFFICIAL_INSTALL_PAGES,
+  getOfficialInstallPage,
   OPENCODE_V2_MIGRATION_URL,
   type InstallApp,
 } from "./installCommands";
@@ -324,26 +324,34 @@ export function InstallCommandsDialog({
       cancelled = true;
     };
   }, [tool, platform, isWsl, activeTerminal]);
-  const pages =
-    tool === "claude-desktop" && platform === "linux"
-      ? "https://code.claude.com/docs/en/desktop-linux#install"
-      : OFFICIAL_INSTALL_PAGES[tool];
+  const pages = getOfficialInstallPage(tool, platform);
   const wslSetupRequired =
     canSelectEnvironment && isWsl && environment?.env_type !== "wsl";
-  const downloadLinks =
-    typeof pages === "string"
-      ? [{ url: pages, label: t("appsPage.installOfficialSite") }]
-      : tool === "workbuddy"
+  const pageLabels = {
+    official: t("appsPage.installOfficialSite"),
+    docs: t("appsPage.installDownload"),
+    download: t("appsPage.installDownloadPage"),
+    release: t("appsPage.installReleasePage"),
+  };
+  const downloadLinks = (
+    "url" in pages
+      ? [{ url: pages.url, label: pageLabels[pages.destination] }]
+      : pages.destination === "edition"
         ? [
             {
               url: pages[downloadEdition === "cn" ? "china" : "global"],
-              label: t("appsPage.installOfficialSite"),
+              label: pageLabels.official,
             },
           ]
         : [
             { url: pages.china, label: t("appsPage.installDownloadChina") },
             { url: pages.global, label: t("appsPage.installDownloadGlobal") },
-          ];
+          ]
+  ).filter(
+    ({ url }) =>
+      waitingForEnvironment ||
+      !channels.some((channel) => channel.guide === url),
+  );
 
   const openInstallPage = (url: string) =>
     void settingsApi
@@ -602,12 +610,7 @@ export function InstallCommandsDialog({
                       : channel.name;
                     if (channel.command === undefined) {
                       const { guide, name, destination } = channel;
-                      const action =
-                        destination === "download"
-                          ? t("appsPage.installDownloadPage")
-                          : destination === "release"
-                            ? t("appsPage.installReleasePage")
-                            : t("appsPage.installDownload");
+                      const action = pageLabels[destination ?? "docs"];
                       return (
                         <li
                           key={name}

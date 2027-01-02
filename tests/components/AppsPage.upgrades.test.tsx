@@ -1080,7 +1080,7 @@ describe("AppsPage concurrent CLI upgrades", () => {
     ).toBeVisible();
     expect(mocks.runToolLifecycleAction).toHaveBeenCalledTimes(1);
     fireEvent.click(
-      dialog.getByRole("button", { name: "appsPage.installOfficialSite" }),
+      dialog.getByRole("button", { name: "appsPage.installReleasePage" }),
     );
     expect(mocks.openExternal).toHaveBeenLastCalledWith(
       "https://github.com/openai/codex/releases/latest",
