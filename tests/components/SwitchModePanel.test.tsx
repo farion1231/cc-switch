@@ -96,6 +96,7 @@ function renderPanel(
 ) {
   const queryClient = createTestQueryClient();
   const statusSlot = document.createElement("div");
+  const onEdit = vi.fn();
   const view = render(
     <QueryClientProvider client={queryClient}>
       <div
@@ -112,14 +113,14 @@ function renderPanel(
         isLoading={false}
         onSwitch={onSwitch}
         onOpenRoutingSettings={vi.fn()}
-        onEdit={vi.fn()}
+        onEdit={onEdit}
         onDelete={vi.fn()}
         onDuplicate={vi.fn()}
         onOpenWebsite={vi.fn()}
       />
     </QueryClientProvider>,
   );
-  return { ...view, queryClient };
+  return { ...view, queryClient, onEdit };
 }
 
 beforeEach(() => {
@@ -1478,6 +1479,114 @@ describe("SwitchModePanel — mode layer", () => {
       ).toBeNull();
     },
   );
+
+  it.each(["direct", "route"] as const)(
+    "edits the active %s provider from the header even while viewing another mode",
+    async (mode) => {
+      const user = userEvent.setup();
+      mockMode(mode, "routed", "local");
+      const providers = {
+        local: provider("local"),
+        routed: provider("routed"),
+      };
+      const { onEdit } = renderPanel("gemini", providers);
+      const header = within(screen.getByTestId("connection-header"));
+      const target = mode === "route" ? providers.routed : providers.local;
+      const button = await header.findByRole("button", {
+        name: new RegExp(target.name),
+      });
+      await user.click(
+        screen.getByRole("button", {
+          name: mode === "direct" ? "mode.names.route" : "mode.names.direct",
+        }),
+      );
+      if (mode === "direct") {
+        button.focus();
+        await user.keyboard("{Enter}");
+      } else {
+        await user.click(button);
+      }
+      expect(onEdit).toHaveBeenCalledTimes(1);
+      expect(onEdit).toHaveBeenCalledWith(target, mode);
+    },
+  );
+
+  it("keeps the route read-only while failover loads and when the queue is active", async () => {
+    const user = userEvent.setup();
+    mockMode("route", "routed");
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_auto_failover_enabled`, async () => {
+        await pending;
+        return HttpResponse.json(true);
+      }),
+    );
+    const { queryClient, onEdit } = renderPanel("gemini", {
+      routed: provider("routed"),
+    });
+    const header = within(screen.getByTestId("connection-header"));
+    const expectReadOnly = async (target: string) => {
+      const badge = await header.findByLabelText(
+        `mode.status.routeLead ${target}`,
+      );
+      await user.click(badge);
+      badge.focus();
+      await user.keyboard("{Enter}");
+      expect(onEdit).not.toHaveBeenCalled();
+      expect(header.queryByRole("button")).toBeNull();
+    };
+    try {
+      await waitFor(() =>
+        expect(queryClient.getQueryData(["proxyStatus"])).toMatchObject({
+          running: true,
+        }),
+      );
+      await expectReadOnly("routed");
+    } finally {
+      release();
+    }
+    await expectReadOnly("mode.status.byQueue");
+  });
+
+  it("allows route edits after failover is confirmed off but not after a failed refresh", async () => {
+    const user = userEvent.setup();
+    mockMode("route", "routed");
+    const routed = provider("routed");
+    const { queryClient, onEdit } = renderPanel("gemini", { routed });
+    const header = within(screen.getByTestId("connection-header"));
+    const button = await header.findByRole("button", { name: /routed/ });
+    await user.click(button);
+    await user.keyboard("{Enter}");
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(onEdit).toHaveBeenCalledWith(routed, "route");
+
+    // A failed refetch leaves the previous false in the query cache.
+    server.use(
+      http.post(`${TAURI_ENDPOINT}/get_auto_failover_enabled`, () =>
+        HttpResponse.json({ error: "read failed" }, { status: 500 }),
+      ),
+    );
+    await queryClient.invalidateQueries({
+      queryKey: ["autoFailoverEnabled", "gemini"],
+    });
+    await waitFor(() => expect(header.queryByRole("button")).toBeNull());
+    const badge = header.getByLabelText("mode.status.routeLead routed");
+    await user.click(badge);
+    badge.focus();
+    await user.keyboard("{Enter}");
+    expect(onEdit).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a missing provider read-only in the header", async () => {
+    mockMode("direct", "gone");
+    renderPanel("gemini", { local: provider("local") });
+    const missing = within(screen.getByTestId("connection-header"));
+    await missing.findByText("mode.noProvider");
+    expect(missing.queryByRole("button")).toBeNull();
+  });
 
   it("shows only the route target in the status line, not the local address", async () => {
     mockMode("route", "route");
