@@ -329,10 +329,14 @@ impl ChatToResponsesState {
     ///
     /// 非空 ID 是更强的身份信号，raw index 只能经显式 alias 访问内部状态。不同
     /// 非空 ID 复用 raw index 时会重绑该 alias，但旧状态仍可通过 ID 找回。
+    ///
+    /// 新调用一定带函数名：已知函数名的调用收到换了 ID 却不带函数名（`has_name`）
+    /// 的帧时，按续帧处理。
     fn resolve_tool_key(
         &mut self,
         explicit_index: Option<usize>,
         call_id: Option<&str>,
+        has_name: bool,
     ) -> Option<usize> {
         let call_id = call_id.filter(|id| !id.is_empty());
 
@@ -366,7 +370,11 @@ impl ChatToResponsesState {
                 Some(call_id) => self
                     .tools
                     .get(&internal_key)
-                    .map(|state| state.call_id.is_empty() || state.call_id == call_id)
+                    .map(|state| {
+                        state.call_id.is_empty()
+                            || state.call_id == call_id
+                            || (!has_name && !state.name.is_empty())
+                    })
                     .unwrap_or(true),
             };
             if can_reuse {
@@ -378,19 +386,19 @@ impl ChatToResponsesState {
             return Some(internal_key);
         }
 
-        // Preserve late-identity compatibility only for an anonymous state that was created
-        // without any raw-index alias. Numeric equality alone never establishes identity.
-        let can_adopt_unaliased_anonymous = self
+        // Only a state created without any raw-index alias can be adopted, and only when the
+        // state is anonymous (late identity) or the frame is (a continuation whose first frame
+        // omitted `index`). Numeric equality alone never merges two identified calls.
+        let can_adopt_unaliased = self
             .tools
             .get(&raw_index)
-            .map(|state| state.call_id.is_empty())
+            .map(|state| state.call_id.is_empty() || call_id.is_none())
             .unwrap_or(false)
             && !self
                 .raw_index_to_key
                 .values()
                 .any(|internal_key| *internal_key == raw_index);
-        let internal_key = if can_adopt_unaliased_anonymous || !self.tools.contains_key(&raw_index)
-        {
+        let internal_key = if can_adopt_unaliased || !self.tools.contains_key(&raw_index) {
             raw_index
         } else {
             self.next_available_tool_key()?
@@ -404,16 +412,19 @@ impl ChatToResponsesState {
             .get("id")
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let explicit_index = chat_tool_index(tool_call);
-        let Some(internal_key) = self.resolve_tool_key(explicit_index, id_delta.as_deref()) else {
-            // 所有 usize key 都被占用时无法再隔离身份；拒绝改写已有状态比混合调用安全。
-            return Vec::new();
-        };
         let function = tool_call.get("function").unwrap_or(&Value::Null);
         let name_delta = function
             .get("name")
             .and_then(|v| v.as_str())
             .map(str::to_string);
+        let has_name = name_delta.as_deref().is_some_and(|name| !name.is_empty());
+        let explicit_index = chat_tool_index(tool_call);
+        let Some(internal_key) =
+            self.resolve_tool_key(explicit_index, id_delta.as_deref(), has_name)
+        else {
+            // 所有 usize key 都被占用时无法再隔离身份；拒绝改写已有状态比混合调用安全。
+            return Vec::new();
+        };
         let args_delta = function
             .get("arguments")
             .and_then(|v| v.as_str())
@@ -427,7 +438,8 @@ impl ChatToResponsesState {
         {
             let state = self.tools.entry(internal_key).or_default();
             if let Some(ref id) = id_delta {
-                if !id.is_empty() {
+                // 身份一旦确定就不再改：换了 id 的续帧不能覆盖它。
+                if state.call_id.is_empty() {
                     state.call_id.clone_from(id);
                 }
             }
@@ -2451,7 +2463,7 @@ mod tests {
         );
 
         assert_eq!(
-            state.resolve_tool_key(Some(usize::MAX), Some("call_new")),
+            state.resolve_tool_key(Some(usize::MAX), Some("call_new"), true),
             Some(1)
         );
         assert_eq!(state.raw_index_to_key.get(&usize::MAX), Some(&1));
@@ -2504,10 +2516,16 @@ mod tests {
         );
         state.raw_index_to_key.insert(0, 0);
 
-        assert_eq!(state.resolve_tool_key(Some(0), Some("call_b")), Some(1));
-        assert_eq!(state.resolve_tool_key(Some(0), None), Some(1));
-        assert_eq!(state.resolve_tool_key(Some(0), Some("call_a")), Some(0));
-        assert_eq!(state.resolve_tool_key(Some(0), None), Some(0));
+        assert_eq!(
+            state.resolve_tool_key(Some(0), Some("call_b"), true),
+            Some(1)
+        );
+        assert_eq!(state.resolve_tool_key(Some(0), None, true), Some(1));
+        assert_eq!(
+            state.resolve_tool_key(Some(0), Some("call_a"), true),
+            Some(0)
+        );
+        assert_eq!(state.resolve_tool_key(Some(0), None, true), Some(0));
     }
 
     #[test]
@@ -2516,7 +2534,7 @@ mod tests {
         unaliased.tools.insert(0, ToolCallState::default());
 
         assert_eq!(
-            unaliased.resolve_tool_key(Some(0), Some("call_late")),
+            unaliased.resolve_tool_key(Some(0), Some("call_late"), true),
             Some(0)
         );
         assert_eq!(unaliased.raw_index_to_key.get(&0), Some(&0));
@@ -2526,7 +2544,7 @@ mod tests {
         already_aliased.raw_index_to_key.insert(7, 1);
 
         assert_eq!(
-            already_aliased.resolve_tool_key(Some(1), Some("call_new")),
+            already_aliased.resolve_tool_key(Some(1), Some("call_new"), true),
             Some(2)
         );
         assert_eq!(already_aliased.raw_index_to_key.get(&1), Some(&2));
@@ -2559,13 +2577,16 @@ mod tests {
         );
         state.raw_index_to_key.insert(2, 2);
 
-        assert_eq!(state.resolve_tool_key(Some(2), Some("")), Some(2));
-        assert_eq!(state.resolve_tool_key(Some(7), Some(" ")), Some(9));
+        assert_eq!(state.resolve_tool_key(Some(2), Some(""), true), Some(2));
+        assert_eq!(state.resolve_tool_key(Some(7), Some(" "), true), Some(9));
         assert_eq!(state.raw_index_to_key.get(&7), Some(&9));
-        assert_eq!(state.resolve_tool_key(Some(2), Some("call_a")), Some(2));
+        assert_eq!(
+            state.resolve_tool_key(Some(2), Some("call_a"), true),
+            Some(2)
+        );
         // The most recently addressed key is 2, but the documented no-signal fallback
         // remains the greatest internal key rather than an inferred active owner.
-        assert_eq!(state.resolve_tool_key(None, None), Some(12));
+        assert_eq!(state.resolve_tool_key(None, None, true), Some(12));
     }
 
     #[test]
@@ -2699,6 +2720,56 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["call_id"], "call_a");
         assert_eq!(items[0]["arguments"], r#"{"path":"a.txt"}"#);
+    }
+
+    /// 续帧的 `index` 或 id 与首帧对不上时，参数仍要拼回同一个调用。
+    #[tokio::test]
+    async fn continuations_with_shifting_identity_stay_in_one_call() {
+        let cases = [
+            (
+                "index appears only after the first frame",
+                [
+                    r#"{"id":"call_a","function":{"name":"read_file","arguments":"{\"path\":"}}"#,
+                    r#"{"index":0,"function":{"arguments":"\"a.txt\"}"}}"#,
+                ],
+            ),
+            (
+                "every frame carries a new id, only the first has a name",
+                [
+                    r#"{"index":0,"id":"call_a","function":{"name":"read_file","arguments":"{\"path\":"}}"#,
+                    r#"{"index":0,"id":"call_b","function":{"arguments":"\"a.txt\"}"}}"#,
+                ],
+            ),
+        ];
+
+        for (case, calls) in cases {
+            let mut chunks: Vec<String> = calls
+                .iter()
+                .map(|call| {
+                    format!(
+                        "data: {{\"id\":\"c\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"tool_calls\":[{call}]}}}}]}}\n\n"
+                    )
+                })
+                .collect();
+            chunks.push(
+                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
+                    .to_string(),
+            );
+            chunks.push("data: [DONE]\n\n".to_string());
+
+            let output = collect(chunks.iter().map(String::as_str).collect()).await;
+            let events = parse_sse_events(&output);
+            let items = completed_items(&events);
+
+            assert_eq!(items.len(), 1, "{case}");
+            assert_function_item(
+                &items[0],
+                "fc_call_a",
+                "call_a",
+                "read_file",
+                json!({ "path": "a.txt" }),
+            );
+        }
     }
 
     #[tokio::test]
