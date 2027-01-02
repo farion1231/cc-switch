@@ -1113,7 +1113,8 @@
         "windows": {
           "cmd": "Command Prompt",
           "powershell": "PowerShell",
-          "wt": "Windows Terminal"
+          "wt": "Windows Terminal",
+          "pebrel": "Pebrel"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminal",

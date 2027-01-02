@@ -1113,7 +1113,8 @@
         "windows": {
           "cmd": "명령 프롬프트",
           "powershell": "PowerShell",
-          "wt": "Windows Terminal"
+          "wt": "Windows Terminal",
+          "pebrel": "Pebrel"
         },
         "linux": {
           "gnomeTerminal": "GNOME Terminal",

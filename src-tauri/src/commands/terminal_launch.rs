@@ -315,7 +315,9 @@ pub async fn open_provider_terminal(
         return Err(e);
     }
 
-    launch_provider_terminal(&launch, launch_cwd.as_deref())
+    tokio::task::spawn_blocking(move || launch_provider_terminal(&launch, launch_cwd.as_deref()))
+        .await
+        .map_err(|e| format!("启动终端失败: {e}"))?
         .map_err(|e| format!("启动终端失败: {e}"))?;
 
     if sync_agy_pointer_after_launch {
@@ -1589,6 +1591,142 @@ fn macos_otty_cli_candidates() -> Vec<std::path::PathBuf> {
     candidates
 }
 
+#[cfg(target_os = "windows")]
+fn find_windows_pebrel_cli(effective_path: &str) -> Option<PathBuf> {
+    let path = std::env::split_paths(effective_path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .flat_map(|dir| [dir.join("pebrel.exe"), dir.join("pebrel.com")]);
+    let local = std::env::var_os("LOCALAPPDATA")
+        .map(|p| PathBuf::from(p).join(r"Programs\Pebrel\pebrel.exe"));
+    let system =
+        std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join(r"Pebrel\pebrel.exe"));
+    std::env::var_os("PEBREL_CLI")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(path)
+        .chain(local)
+        .chain(system)
+        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.is_dir()))
+}
+
+#[cfg(target_os = "windows")]
+fn pebrel_tab_request(cwd: Option<&Path>, envs: &[(&str, &str)]) -> serde_json::Value {
+    use serde_json::json;
+    // CC Switch usually has focus. Let Pebrel select the window using its preferences.
+    // Expand the quoted batch path once, even when it contains literal %VAR% pairs.
+    let env: std::collections::BTreeMap<_, _> = envs.iter().copied().collect();
+    json!({"method": "tab.new", "params": {
+        "argv": ["cmd.exe", "/d", "/s", "/c", "%CC_SWITCH_BATCH%"],
+        "env": env, "cwd": cwd.map(Path::to_string_lossy)
+    }})
+}
+
+#[cfg(windows)]
+fn pebrel_tab_result(stdout: &[u8]) -> Result<bool, String> {
+    let reply: serde_json::Value = serde_json::from_slice(stdout).unwrap_or_default();
+    match (reply["ok"].as_bool(), reply["error"]["code"].as_str()) {
+        (Some(true), _) => Ok(true),
+        (
+            Some(false),
+            Some("no_window" | "runtime_unavailable" | "invalid_params" | "request_too_large"),
+        ) => Ok(false),
+        // A lost reply can mean the tab already exists. Never run the batch twice.
+        _ => Err("无法确认 Pebrel 标签页是否已启动，请检查 Pebrel。".into()),
+    }
+}
+
+#[cfg(windows)]
+fn try_pebrel_tab(cli: &Path, request: &serde_json::Value) -> Result<bool, String> {
+    use std::process::{Command, Stdio};
+    let ctl = || {
+        let mut cmd = Command::new(cli);
+        cmd.args(["ctl", "--timeout-ms", "5000"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stderr(Stdio::null());
+        cmd
+    };
+    let info = ctl()
+        .arg("describe")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok());
+    let supported = info
+        .as_ref()
+        .and_then(|v| v["result"]["features"].as_array())
+        .is_some_and(|features| features.iter().any(|f| f == "tab.new.env"));
+    if !supported {
+        return Ok(false);
+    }
+
+    let Ok(mut child) = ctl()
+        .args(["request", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+    else {
+        return Ok(false);
+    };
+    // Only stdin carries the one-shot environment. Never log the request or reply.
+    let sent = serde_json::to_writer(child.stdin.take().expect("piped stdin"), request);
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("读取 Pebrel 响应失败: {e}"))?;
+    sent.map_err(|_| "发送 Pebrel 请求失败")?;
+    pebrel_tab_result(&output.stdout)
+}
+
+#[cfg(windows)]
+fn launch_windows_pebrel(
+    bat: &str,
+    cwd: Option<&Path>,
+    envs: &[(&str, &str)],
+) -> Result<(), String> {
+    if let Some(cli) = find_windows_pebrel_cli(&effective_path_string()) {
+        let quoted = format!("\"{bat}\"");
+        let mut env = envs.to_vec();
+        env.push(("CC_SWITCH_BATCH", &quoted));
+        if try_pebrel_tab(&cli, &pebrel_tab_request(cwd, &env))? {
+            return Ok(());
+        }
+        let argv = ["cmd.exe", "/d", "/k", "%CC_SWITCH_BATCH%"];
+        if spawn_pebrel(&cli, cwd, &argv, &env, &[]).is_ok() {
+            return Ok(());
+        }
+    }
+    run_windows_start_command_with_env(&["cmd", "/K", bat], "cmd", envs)
+}
+
+#[cfg(windows)]
+fn spawn_pebrel(
+    cli: &Path,
+    cwd: Option<&Path>,
+    argv: &[&str],
+    envs: &[(&str, &str)],
+    removals: &[&str],
+) -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut command = Command::new(cli);
+    if let Some(dir) = cwd {
+        command.arg("--working-directory").arg(dir);
+    }
+    command
+        .arg("-e")
+        .args(argv)
+        .env("PATH", effective_path_string())
+        .envs(envs.iter().copied());
+    for key in removals {
+        command.env_remove(key);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("启动 Pebrel 失败: {e}"))
+}
+
 /// macOS: iTerm2
 #[cfg(target_os = "macos")]
 fn build_macos_iterm2_applescript(script_file: &std::path::Path) -> String {
@@ -1926,6 +2064,7 @@ fn launch_windows_terminal(launch: &ProviderLaunch, cwd: Option<&Path>) -> Resul
             "Windows Terminal",
             &launch_env,
         ),
+        "pebrel" => return launch_windows_pebrel(&bat_path, cwd, &launch_env),
         // "cmd" or default
         _ => run_windows_start_command_with_env(&["cmd", "/K", &bat_path], "cmd", &launch_env),
     };
@@ -2528,6 +2667,25 @@ fn launch_windows_terminal_command(
             let command = wt_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "Windows Terminal")
         }
+        "pebrel" => {
+            // Login requires unsetting inherited variables, which tab.new cannot do.
+            let path = effective_path_string();
+            let ps = windows_powershell_program(&path);
+            let script = format_powershell_terminal_command(args, exit_pipe_name);
+            let mut env = envs.to_vec();
+            env.push((CMD_TERMINAL_PROGRAM_VAR, &program_str));
+            find_windows_pebrel_cli(&path)
+                .ok_or_else(|| "未找到 Pebrel".to_string())
+                .and_then(|cli| {
+                    spawn_pebrel(
+                        &cli,
+                        None,
+                        &[ps, "-NoExit", "-Command", &script],
+                        &env,
+                        env_removals,
+                    )
+                })
+        }
         _ => {
             let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "cmd")
@@ -2784,10 +2942,11 @@ fn launch_terminal_with_script(
                 "PowerShell",
             ),
             "wt" => run_windows_start_command(&["wt", "cmd", "/K", &bat_path], "Windows Terminal"),
+            "pebrel" => launch_windows_pebrel(&bat_path, None, &[]),
             _ => run_windows_start_command(&["cmd", "/K", &bat_path], "cmd"),
         };
 
-        let final_result = if result.is_err() && terminal != "cmd" {
+        let final_result = if result.is_err() && !matches!(terminal, "cmd" | "pebrel") {
             log::warn!(
                 "首选终端 {} 启动失败，回退到 cmd: {:?}",
                 terminal,
@@ -4552,6 +4711,46 @@ mod tests {
         assert!(key_launch.detail.is_some());
 
         crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn pebrel_tab_keeps_paths_and_carriers_out_of_argv() {
+        let bat = r"C:\My %TEMP% & 启动\launch.bat";
+        let dir = Path::new(r"D:\项目 1");
+        let quoted = format!("\"{bat}\"");
+        let env = [
+            ("CC_SWITCH_INTERNAL_ENV_0", "测试"),
+            ("CC_SWITCH_BATCH", quoted.as_str()),
+        ];
+        let req = pebrel_tab_request(Some(dir), &env);
+        assert_eq!(req["method"], "tab.new");
+        assert_eq!(
+            req["params"],
+            serde_json::json!({
+                "cwd": dir,
+                "argv": ["cmd.exe", "/d", "/s", "/c", "%CC_SWITCH_BATCH%"],
+                "env": {"CC_SWITCH_BATCH": format!("\"{bat}\""), "CC_SWITCH_INTERNAL_ENV_0": "测试"}
+            })
+        );
+        assert!(pebrel_tab_request(None, &[])["params"]["cwd"].is_null());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pebrel_only_retries_definite_rejections() {
+        assert_eq!(pebrel_tab_result(br#"{"ok":true}"#), Ok(true));
+        for code in [
+            "no_window",
+            "runtime_unavailable",
+            "invalid_params",
+            "request_too_large",
+        ] {
+            let reply = serde_json::json!({"ok":false, "error":{"code":code}});
+            assert_eq!(pebrel_tab_result(reply.to_string().as_bytes()), Ok(false));
+        }
+        assert!(pebrel_tab_result(br#"{"ok":false,"error":{"code":"timeout"}}"#).is_err());
+        assert!(pebrel_tab_result(b"").is_err());
     }
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
