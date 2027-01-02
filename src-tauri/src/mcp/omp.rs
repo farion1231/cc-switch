@@ -89,7 +89,11 @@ fn sync_locked(id: &str, change: OmpChange<'_>) -> Result<(), AppError> {
         match change {
             OmpChange::Enable(spec, previous) | OmpChange::Disable(spec, previous) => {
                 let unified = unified_spec(spec);
-                super::validation::validate_server_spec(&unified)?;
+                // A legacy URL must not prevent disabling the server. Keep the object
+                // check because the transport merge below requires a map.
+                if matches!(change, OmpChange::Enable(..)) || !unified.is_object() {
+                    super::validation::validate_server_spec(&unified)?;
+                }
                 if servers
                     .get(id)
                     .is_some_and(|native| transport_spec(native) != transport_spec(previous))

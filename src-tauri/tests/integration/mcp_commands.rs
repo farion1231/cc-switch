@@ -2017,6 +2017,25 @@ fn omp_test_state() -> (cc_switch_lib::AppState, std::path::PathBuf) {
 }
 
 #[test]
+fn omp_can_disable_but_not_reenable_an_invalid_legacy_url() {
+    let _guard = test_mutex().lock().unwrap();
+    let (state, path) = omp_test_state();
+    let spec = json!({"type":"http", "url":"invalid legacy URL"});
+    let server: McpServer = serde_json::from_value(json!({
+        "id":"legacy", "name":"Legacy", "server":spec, "apps":{"omp":true}
+    }))
+    .unwrap();
+    state.db.save_mcp_server(&server).unwrap();
+    fs::write(&path, json!({"mcpServers":{"legacy":spec}}).to_string()).unwrap();
+    McpService::toggle_app(&state, "legacy", AppType::Omp, false).unwrap();
+    let disabled: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(disabled["mcpServers"]["legacy"]["enabled"], false);
+    assert_eq!(disabled["disabledServers"], json!(["legacy"]));
+    assert!(McpService::toggle_app(&state, "legacy", AppType::Omp, true).is_err());
+    assert!(!state.db.get_all_mcp_servers().unwrap()["legacy"].apps.omp);
+}
+
+#[test]
 fn omp_mcp_disable_reenable_preserves_options_and_suppresses_discovered_sources() {
     let _guard = test_mutex().lock().unwrap();
     let (state, path) = omp_test_state();

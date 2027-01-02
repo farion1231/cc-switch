@@ -48,6 +48,9 @@ fn is_env_var_continue(b: u8) -> bool {
 /// - `$VAR`（Gemini CLI）
 /// - `%VAR%`（Gemini CLI / Windows，排除 `%E4%B8%AD` 类双十六进制 URL 编码）
 fn contains_env_var_reference(value: &str) -> bool {
+    if crate::mcp::validation::contains_env_placeholder(value) {
+        return true;
+    }
     let bytes = value.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -141,7 +144,7 @@ fn validate_deeplink_mcp_spec(server_spec: &Value) -> Result<(), AppError> {
                 )));
             }
             let parsed = url::Url::parse(raw_url.trim()).map_err(|e| {
-                AppError::InvalidInput(format!("Invalid MCP server URL '{raw_url}': {e}"))
+                AppError::InvalidInput(format!("Invalid MCP server URL in '{key}': {e}"))
             })?;
             if !matches!(parsed.scheme(), "http" | "https") {
                 return Err(AppError::InvalidInput(format!(
@@ -165,6 +168,29 @@ fn validate_deeplink_mcp_spec(server_spec: &Value) -> Result<(), AppError> {
     }
 
     Ok(())
+}
+
+// Validate every original URL field before collapsing aliases. The canonical
+// URL wins when a link contains more than one spelling.
+fn normalize_deeplink_mcp_spec(mut spec: Value) -> Value {
+    let Some(obj) = spec.as_object_mut() else {
+        return spec;
+    };
+    let mut has_alias = false;
+    for alias in ["httpUrl", "serverUrl"] {
+        if let Some(url) = obj.remove(alias).filter(Value::is_string) {
+            has_alias = true;
+            if obj.get("url").is_none_or(Value::is_null) {
+                obj.insert("url".into(), url);
+            }
+        }
+    }
+    if obj.get("type").and_then(Value::as_str) == Some("streamable-http")
+        || (has_alias && obj.get("type").is_none_or(Value::is_null))
+    {
+        obj.insert("type".into(), Value::from("http"));
+    }
+    spec
 }
 
 /// MCP import result
@@ -286,7 +312,7 @@ pub fn import_mcp_from_deeplink(
             McpServer {
                 id: id.clone(),
                 name: id.clone(),
-                server: server_spec.clone(),
+                server: normalize_deeplink_mcp_spec(server_spec.clone()),
                 apps: target_apps.clone(),
                 description: None,
                 homepage: None,
@@ -392,6 +418,35 @@ fn merge_mcp_apps(existing: &McpApps, target: &McpApps) -> McpApps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deeplink_normalizes_remote_transports_after_checking_all_fields() {
+        use serde_json::json;
+        let url = "https://docs.example.com/mcp";
+        for input in [
+            json!({"type":"streamable-http", "url":url}),
+            json!({"httpUrl":url}),
+            json!({"serverUrl":url}),
+        ] {
+            validate_deeplink_mcp_spec(&input).unwrap();
+            let spec = normalize_deeplink_mcp_spec(input);
+            assert_eq!(spec, json!({"type":"http", "url":url}));
+            crate::mcp::validation::validate_server_spec(&spec).unwrap();
+        }
+        let mixed = json!({"type":"sse","url":url,"serverUrl":"https://other.example","headers":{"X-Test":"ok"}});
+        assert_eq!(
+            normalize_deeplink_mcp_spec(mixed),
+            json!({"type":"sse", "url":url, "headers":{"X-Test":"ok"}})
+        );
+        for alias in [
+            "file:///tmp/test",
+            "https://example.com/{env:TOKEN}",
+            "https://example.com/${TOKEN}",
+        ] {
+            let input = json!({"url":url, "httpUrl":alias});
+            assert!(validate_deeplink_mcp_spec(&input).is_err());
+        }
+    }
 
     #[test]
     #[serial_test::serial]
