@@ -58,9 +58,11 @@ fn zip_skills_dir(source: &Path, dest_path: &Path) -> Result<(), AppError> {
         zip_dir_recursive(
             &canonical_root,
             &canonical_root,
+            dest_path,
             &mut writer,
             options,
             &mut visited,
+            &mut ArchiveSize::default(),
         )?;
     }
 
@@ -113,19 +115,7 @@ fn restore_skills_zip_with_ssot(
     let extracted = tmp.path().join("skills-extracted");
     fs::create_dir_all(&extracted).map_err(|e| AppError::io(&extracted, e))?;
 
-    if archive.len() > MAX_EXTRACT_ENTRIES {
-        return Err(localized(
-            "webdav.sync.skills_zip_too_many_entries",
-            format!(
-                "skills.zip 条目数过多（{}），上限 {MAX_EXTRACT_ENTRIES}",
-                archive.len()
-            ),
-            format!(
-                "skills.zip has too many entries ({}), limit is {MAX_EXTRACT_ENTRIES}",
-                archive.len()
-            ),
-        ));
-    }
+    validate_entry_count(archive.len())?;
 
     let mut total_bytes: u64 = 0;
     for idx in 0..archive.len() {
@@ -178,6 +168,7 @@ fn restore_skills_zip_with_ssot(
                 &mut out,
                 &mut total_bytes,
                 MAX_SYNC_ARTIFACT_BYTES,
+                &out_path,
                 &out_path,
             )?;
         }
@@ -373,12 +364,38 @@ impl SkillsBackup {
     }
 }
 
+fn validate_entry_count(entries: usize) -> Result<(), AppError> {
+    if entries > MAX_EXTRACT_ENTRIES {
+        return Err(localized(
+            "webdav.sync.skills_zip_too_many_entries",
+            format!("skills.zip 条目数过多（{entries}），上限 {MAX_EXTRACT_ENTRIES}"),
+            format!("skills.zip has too many entries ({entries}), limit is {MAX_EXTRACT_ENTRIES}"),
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct ArchiveSize {
+    entries: usize,
+    bytes: u64,
+}
+
+impl ArchiveSize {
+    fn add_entry(&mut self) -> Result<(), AppError> {
+        self.entries += 1;
+        validate_entry_count(self.entries)
+    }
+}
+
 fn zip_dir_recursive(
     root: &Path,
     current: &Path,
+    zip_path: &Path,
     writer: &mut zip::ZipWriter<fs::File>,
     options: SimpleFileOptions,
     visited: &mut HashSet<PathBuf>,
+    size: &mut ArchiveSize,
 ) -> Result<(), AppError> {
     let mut entries: Vec<_> = fs::read_dir(current)
         .map_err(|e| AppError::io(current, e))?
@@ -438,6 +455,7 @@ fn zip_dir_recursive(
                 );
                 continue;
             }
+            size.add_entry()?;
             writer
                 .add_directory(format!("{rel_str}/"), options)
                 .map_err(|e| {
@@ -447,8 +465,9 @@ fn zip_dir_recursive(
                         format!("Failed to write ZIP directory entry: {e}"),
                     )
                 })?;
-            zip_dir_recursive(root, &real_path, writer, options, visited)?;
+            zip_dir_recursive(root, &real_path, zip_path, writer, options, visited, size)?;
         } else {
+            size.add_entry()?;
             let file_options = regular_file_zip_options(&real_path, options)?;
             writer.start_file(&rel_str, file_options).map_err(|e| {
                 localized(
@@ -458,16 +477,14 @@ fn zip_dir_recursive(
                 )
             })?;
             let mut file = fs::File::open(&real_path).map_err(|e| AppError::io(&real_path, e))?;
-            let mut buf = Vec::new();
-            file.read_to_end(&mut buf)
-                .map_err(|e| AppError::io(&real_path, e))?;
-            writer.write_all(&buf).map_err(|e| {
-                localized(
-                    "webdav.sync.zip_write_file_failed",
-                    format!("写入 ZIP 文件内容失败: {e}"),
-                    format!("Failed to write ZIP file content: {e}"),
-                )
-            })?;
+            copy_entry_with_total_limit(
+                &mut file,
+                writer,
+                &mut size.bytes,
+                MAX_SYNC_ARTIFACT_BYTES,
+                &real_path,
+                zip_path,
+            )?;
         }
     }
     Ok(())
@@ -570,14 +587,15 @@ fn copy_entry_with_total_limit<R: Read, W: Write>(
     writer: &mut W,
     total_bytes: &mut u64,
     max_total_bytes: u64,
-    out_path: &Path,
+    read_path: &Path,
+    write_path: &Path,
 ) -> Result<u64, AppError> {
     let mut buffer = [0u8; 16 * 1024];
     let mut written = 0u64;
     loop {
         let n = reader
             .read(&mut buffer)
-            .map_err(|e| AppError::io(out_path, e))?;
+            .map_err(|e| AppError::io(read_path, e))?;
         if n == 0 {
             break;
         }
@@ -593,7 +611,7 @@ fn copy_entry_with_total_limit<R: Read, W: Write>(
 
         writer
             .write_all(&buffer[..n])
-            .map_err(|e| AppError::io(out_path, e))?;
+            .map_err(|e| AppError::io(write_path, e))?;
         *total_bytes += n as u64;
         written += n as u64;
     }
@@ -625,7 +643,16 @@ mod tests {
                 .last_modified_time(zip::DateTime::default());
             let mut visited = HashSet::new();
             mark_visited_dir(&root, &mut visited).unwrap();
-            zip_dir_recursive(&root, &root, &mut writer, options, &mut visited).unwrap();
+            zip_dir_recursive(
+                &root,
+                &root,
+                destination,
+                &mut writer,
+                options,
+                &mut visited,
+                &mut super::super::ArchiveSize::default(),
+            )
+            .unwrap();
             writer.finish().unwrap();
             zip::ZipArchive::new(fs::File::open(destination).unwrap()).unwrap()
         }
@@ -743,6 +770,32 @@ mod tests {
     }
 
     #[test]
+    fn packing_counts_directories_and_files_against_one_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("skill")).unwrap();
+        std::fs::write(root.join("skill/SKILL.md"), "a").unwrap();
+        let pack = |remaining, bytes| {
+            let mut size = super::ArchiveSize {
+                entries: super::MAX_EXTRACT_ENTRIES - remaining,
+                bytes,
+            };
+            super::zip_dir_recursive(
+                &root,
+                &root,
+                Path::new("skills.zip"),
+                &mut zip::ZipWriter::new(tempfile::tempfile().unwrap()),
+                zip::write::SimpleFileOptions::default(),
+                &mut HashSet::new(),
+                &mut size,
+            )
+        };
+        assert!(pack(2, super::MAX_SYNC_ARTIFACT_BYTES - 1).is_ok());
+        assert!(pack(1, 0).is_err());
+        assert!(pack(2, super::MAX_SYNC_ARTIFACT_BYTES).is_err());
+    }
+
+    #[test]
     fn copy_entry_with_total_limit_rejects_oversized_stream_before_write() {
         let mut reader = Cursor::new(vec![1u8; 16]);
         let mut writer = Vec::new();
@@ -753,6 +806,7 @@ mod tests {
             &mut writer,
             &mut total_bytes,
             8,
+            Path::new("skills-extracted/file.bin"),
             Path::new("skills-extracted/file.bin"),
         )
         .expect_err("stream larger than limit should be rejected");
@@ -765,6 +819,35 @@ mod tests {
             0,
             "should not write when the first chunk exceeds limit"
         );
+    }
+
+    #[test]
+    fn copy_entry_with_total_limit_names_the_side_that_failed() {
+        struct Broken;
+        impl std::io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("unreadable"))
+            }
+        }
+        impl std::io::Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::other("disk full"))
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        fn copy(reader: &mut impl std::io::Read, writer: &mut impl std::io::Write) -> String {
+            let (source, zip) = (Path::new("SKILL.md"), Path::new("skills.zip"));
+            copy_entry_with_total_limit(reader, writer, &mut 0, 8, source, zip)
+                .expect_err("one side is broken")
+                .to_string()
+        }
+
+        let read_error = copy(&mut Broken, &mut Vec::new());
+        assert!(read_error.contains("SKILL.md"), "{read_error}");
+        let write_error = copy(&mut Cursor::new(b"data"), &mut Broken);
+        assert!(write_error.contains("skills.zip"), "{write_error}");
     }
 
     #[derive(Default)]
