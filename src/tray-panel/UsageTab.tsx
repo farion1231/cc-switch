@@ -255,7 +255,7 @@ export function UsageTab({
         : "tokens";
   const formatValue = (point: UsageTrendChartPoint) =>
     metric === "cost"
-      ? money(point.cost, 4)
+      ? money(point.cost, 6)
       : metric === "requests"
         ? fmtInt(point.requests, locale)
         : formatTokensCompact(point.tokens, locale);

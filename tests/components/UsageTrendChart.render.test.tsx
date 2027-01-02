@@ -1,6 +1,6 @@
 import type { ComponentProps, ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render as rtlRender, screen } from "@testing-library/react";
+import { fireEvent, render as rtlRender, screen } from "@testing-library/react";
 import {
   createTestQueryClient,
   renderWithQueryClient as render,
@@ -49,7 +49,7 @@ vi.mock("@/lib/query/usage", () => ({
         totalOutputTokens: 50,
         totalCacheCreationTokens: 0,
         totalCacheReadTokens: 0,
-        totalCost: "0.01",
+        totalCost: "0.000012",
       },
     ],
     isLoading: false,
@@ -110,6 +110,14 @@ describe("UsageTrendChart styles", () => {
       ),
     });
   };
+
+  it("shows small USD costs to six decimal places in the tooltip", async () => {
+    renderWithChartType("bar", "cost");
+    fireEvent.focus(screen.getByRole("application"));
+    expect(
+      (await screen.findByText("usage.trend.cost")).parentElement,
+    ).toHaveTextContent("$0.000012");
+  });
 
   it("draws a bar chart by default without a style switch on the chart", () => {
     const { container } = renderWithChartType(undefined);
