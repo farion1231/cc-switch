@@ -18,8 +18,7 @@
 //!   去问 Google。加号是在 agy 里登录（`start_login` 打开终端运行 agy，钥匙串变了就收录）；
 //!   认账号只解本地的 id_token / 邮箱；令牌由 agy 自己续期（Google 不轮换 refresh token，
 //!   副本里过期的 access token 切过去后 agy 会自己换新）。
-//! - 额度只问 agy 自己的 `/usage`，所以只查得到 agy 当前登着的号；查到的按账号记下
-//!   （`last_quota`），切走的号显示切走前最后一次查到的。
+//! - 额度只问 agy 自己的 `/usage`。其他账号默认显示快照，手动刷新时用隔离的登录副本。
 
 pub mod acp_login;
 pub mod identity;
@@ -37,7 +36,7 @@ use serde_json::Value;
 use tokio::sync::Mutex;
 
 use crate::error::AppError;
-use crate::services::subscription::SubscriptionQuota;
+use crate::services::subscription::{CredentialStatus, SubscriptionQuota};
 use crate::services::subscription_agy::{global_usage_gate, UsageQueryGate};
 use crate::sync_utils::MutexExt;
 use keychain::AgyLoginStore;
@@ -1124,16 +1123,97 @@ impl AgyAccountManager {
         }
     }
 
-    /// 记下 agy 登着这个号时查到的额度。
-    pub async fn record_quota(&self, account_id: &str, quota: &SubscriptionQuota) {
-        let mut store = self.store.lock().await;
-        let Some(account) = store.accounts.get_mut(account_id) else {
-            return;
-        };
-        account.last_quota = Some(quota.clone());
-        if let Err(error) = self.persist(&store) {
-            log::warn!("[AgyAccount] 保存账号文件失败: {error}");
+    /// 限制同时冷启动的进程数。排队或查询期间开启网关时返回 None，由调用方回显快照。
+    pub(crate) async fn refresh_saved_quota<F: std::future::Future<Output = bool>>(
+        &self,
+        account_id: &str,
+        gateway_in_use: impl Fn() -> F,
+        fetch: impl AsyncFnOnce(&Value, &UsageQueryGate, u64) -> Result<SubscriptionQuota, String>,
+    ) -> Result<Option<SubscriptionQuota>, String> {
+        static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        let epoch = self.usage_gate.cancel_epoch();
+        let _slot = SLOTS.acquire().await.map_err(|e| e.to_string())?;
+        if gateway_in_use().await {
+            return Ok(None);
         }
+        let credential = {
+            let store = self.store.lock().await;
+            if self.usage_gate.cancel_epoch() != epoch {
+                return Ok(Some(SubscriptionQuota::not_found("agy")));
+            }
+            let Some(account) = store.accounts.get(account_id) else {
+                return Ok(Some(SubscriptionQuota::not_found("agy")));
+            };
+            if account.requires_reauth || refresh_token_of(&account.credential).is_none() {
+                return Ok(Some(SubscriptionQuota::error(
+                    "agy",
+                    CredentialStatus::Expired,
+                    "Sign in with Antigravity before checking quota.".to_string(),
+                )));
+            }
+            account.credential.clone()
+        };
+        let result = fetch(&credential, &self.usage_gate, epoch).await;
+        if gateway_in_use().await {
+            return Ok(None);
+        }
+        let quota = result?;
+        // 删除、重新授权或切换账号后丢弃旧请求，不把临时目录里的登录写回钥匙串。
+        let store = self.store.lock().await;
+        let Some(account) = store.accounts.get(account_id) else {
+            return Ok(Some(SubscriptionQuota::not_found("agy")));
+        };
+        if self.usage_gate.cancel_epoch() != epoch
+            || account.requires_reauth
+            || account.credential != credential
+        {
+            return Ok(Some(SubscriptionQuota::not_found("agy")));
+        }
+        let save = quota.success;
+        Ok(Some(self.resolve_quota(store, account_id, quota, save)))
+    }
+
+    #[cfg(test)]
+    pub async fn record_quota(&self, account_id: &str, quota: &SubscriptionQuota) {
+        self.resolve_quota(self.store.lock().await, account_id, quota.clone(), true);
+    }
+
+    pub(crate) async fn resolve_live_quota(
+        &self,
+        account_id: &str,
+        quota: SubscriptionQuota,
+        save: bool,
+    ) -> SubscriptionQuota {
+        self.resolve_quota(self.store.lock().await, account_id, quota, save)
+    }
+
+    /// 当前登录缓存、隔离查询或晚到的请求都不能覆盖更新的快照。失败仍返回原错误供界面提示。
+    fn resolve_quota(
+        &self,
+        mut store: tokio::sync::MutexGuard<'_, StoreFile>,
+        account_id: &str,
+        quota: SubscriptionQuota,
+        save: bool,
+    ) -> SubscriptionQuota {
+        let Some(account) = store.accounts.get_mut(account_id) else {
+            return SubscriptionQuota::not_found("agy");
+        };
+        if quota.success {
+            if let Some(newer) = account
+                .last_quota
+                .as_ref()
+                .filter(|q| super::subscription_agy::keep_cached_quota(q, &quota))
+            {
+                return newer.clone();
+            }
+        }
+        if save {
+            account.last_quota = Some(quota.clone());
+            if let Err(error) = self.persist(&store) {
+                log::warn!("[AgyAccount] 保存账号文件失败: {error}");
+            }
+        }
+        quota
     }
 
     /// 这个号最后一次查到的额度（可能是很久以前的，看 `queried_at`）。

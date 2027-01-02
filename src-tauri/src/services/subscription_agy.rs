@@ -1,8 +1,7 @@
 //! Antigravity CLI 官方登录的剩余额度：问 agy 自己的 `/usage` 命令
 //! （`agy -p /usage --output-format json`），这条命令不调模型、不新建会话，启动 agy 要七八秒。
 //!
-//! 这是唯一的查询方式：CC Switch 不拿 agy 的令牌、也不冒充 agy 的客户端标识去问 Google，
-//! 所以只能查 agy 现在登着的那个号（别的号显示切走前最后一次查到的，见 `agy_account`）。
+//! 由 agy 自己处理认证和续期。手动刷新其他账号时使用独立的文件登录和内嵌服务。
 
 use std::future::Future;
 use std::path::Path;
@@ -237,6 +236,10 @@ pub(crate) fn global_usage_gate() -> Arc<UsageQueryGate> {
     Arc::clone(&GLOBAL_USAGE_GATE)
 }
 
+pub(crate) async fn pause_usage_on_exit() -> UsagePauseGuard<'static> {
+    GLOBAL_USAGE_GATE.pause_for_keychain_write().await
+}
+
 async fn wait_for_cancel(cancel_rx: &mut watch::Receiver<u64>, expected_epoch: u64) {
     loop {
         if *cancel_rx.borrow_and_update() != expected_epoch {
@@ -376,9 +379,22 @@ async fn run_usage_command_with_gate(
     gate: &UsageQueryGate,
     expected_epoch: u64,
 ) -> Result<UsageCommandResult, CommandExecError> {
+    run_usage_in_profile(|| Ok((command, None)), timeout, gate, expected_epoch).await
+}
+
+async fn run_usage_in_profile(
+    prepare: impl FnOnce() -> Result<(tokio::process::Command, Option<QuotaProfile>), String>,
+    timeout: Duration,
+    gate: &UsageQueryGate,
+    expected_epoch: u64,
+) -> Result<UsageCommandResult, CommandExecError> {
     let Some((exec_guard, mut cancel_rx)) = gate.begin_usage_execution(expected_epoch).await else {
         return Err(CommandExecError::Cancelled);
     };
+    // 取得读锁后才能落盘，释放锁前必须先清理凭据。元组字段按声明顺序析构。
+    let (command, profile) =
+        prepare().map_err(|e| CommandExecError::Io(std::io::Error::other(e)))?;
+    let execution = (profile, exec_guard);
     let mut wrapped = wrap_background_command(command);
     if *cancel_rx.borrow() != expected_epoch {
         return Err(CommandExecError::Cancelled);
@@ -396,7 +412,7 @@ async fn run_usage_command_with_gate(
         _ = wait_for_cancel(&mut cancel_rx, expected_epoch) => {
             drop(io_future);
             guard.kill_and_wait().await;
-            drop(exec_guard);
+            drop(execution);
             return Err(CommandExecError::Cancelled);
         }
         Ok(tiers) = &mut ready => {
@@ -415,7 +431,7 @@ async fn run_usage_command_with_gate(
                     drop(io_future);
                     guard.kill_and_wait().await;
                 }
-                drop(exec_guard);
+                drop(execution);
             });
             return Ok(UsageCommandResult::EarlyTiers(tiers));
         }
@@ -432,7 +448,7 @@ async fn run_usage_command_with_gate(
 
     match outcome {
         Ok(Ok(output)) => {
-            drop(exec_guard);
+            drop(execution);
             // The process may finish in the same poll that yields its quota.
             if let Ok(tiers) = ready.try_recv() {
                 return Ok(UsageCommandResult::EarlyTiers(tiers));
@@ -442,13 +458,13 @@ async fn run_usage_command_with_gate(
         Ok(Err(error)) => {
             drop(io_future);
             guard.kill_and_wait().await;
-            drop(exec_guard);
+            drop(execution);
             Err(error)
         }
         Err(_) => {
             drop(io_future);
             guard.kill_and_wait().await;
-            drop(exec_guard);
+            drop(execution);
             // The process may finish in the same poll that hits the timeout.
             if let Ok(tiers) = ready.try_recv() {
                 return Ok(UsageCommandResult::EarlyTiers(tiers));
@@ -458,8 +474,14 @@ async fn run_usage_command_with_gate(
     }
 }
 
-/// `config.json` 开着网关（启用的是第三方卡）：agy 走网关，官方登录没在用，`/usage` 只会
-/// 返回空的额度组。按「只查正在用的登录」，这时谁的额度都不实时查。
+/// 不能让错误的未来时间戳一直挡住正常刷新。
+pub(crate) fn keep_cached_quota(cached: &SubscriptionQuota, incoming: &SubscriptionQuota) -> bool {
+    cached.success
+        && (!incoming.success || cached.queried_at > incoming.queried_at)
+        && cached.queried_at.is_some_and(|at| at <= now_millis())
+}
+
+/// 启用第三方网关时只展示已保存的官方额度。
 pub(crate) async fn gateway_in_use() -> bool {
     tokio::task::spawn_blocking(crate::agy_config::live_gateway_enabled)
         .await
@@ -469,8 +491,16 @@ pub(crate) async fn gateway_in_use() -> bool {
 /// 构造后台查询 Antigravity 额度的命令：带全局代理与自动更新禁用，固定中性工作目录，
 /// 并拦截 agy 在交互式登录回退时拉起浏览器。
 fn build_usage_command(bin: &Path, data_dir: &Path) -> tokio::process::Command {
+    usage_command(
+        bin,
+        data_dir,
+        crate::agy_config::override_root_dir().as_deref(),
+    )
+}
+
+fn usage_command(bin: &Path, data_dir: &Path, root: Option<&Path>) -> tokio::process::Command {
     let mut command = crate::agy_config::background_command(bin);
-    if let Some(dir) = crate::agy_config::override_root_dir() {
+    if let Some(dir) = root {
         command.arg(format!("--gemini_dir={}", dir.display()));
     }
     command
@@ -481,6 +511,279 @@ fn build_usage_command(bin: &Path, data_dir: &Path) -> tokio::process::Command {
     crate::agy_config::apply_neutral_current_dir(&mut command);
     apply_browser_suppression(&mut command, bin, data_dir);
     command
+}
+
+const PROFILE_PREFIX: &str = "agy-quota-";
+const PROFILE_LOCK: &str = ".cc-switch-quota.lock";
+
+struct QuotaProfile {
+    // 清理期间保持锁文件打开，等凭据与子目录删净后再关闭锁句柄并删除锁文件与空目录。
+    lock: Option<std::fs::File>,
+    dir: Option<tempfile::TempDir>,
+}
+
+impl QuotaProfile {
+    fn path(&self) -> &Path {
+        self.dir.as_ref().expect("quota profile dir present").path()
+    }
+}
+
+impl Drop for QuotaProfile {
+    fn drop(&mut self) {
+        let Some(dir) = self.dir.take() else {
+            return;
+        };
+        // 显式接管清理顺序：先在持锁期间删净凭据与子目录，再关闭锁句柄并删除锁文件与空目录，
+        // 避免 TempDir::drop 先删掉锁文件却遗留无法被启动清理回收的凭据。
+        let path = dir.keep();
+        if let Err(error) = retry_fs_cleanup(|| remove_profile_contents(&path)) {
+            log::warn!("[AgyQuota] 清理临时登录目录内容失败，保留锁标记待下次启动回收: {error}");
+            drop(self.lock.take());
+            return;
+        }
+        drop(self.lock.take());
+        if let Err(error) = retry_fs_cleanup(|| remove_profile_root(&path)) {
+            log::warn!("[AgyQuota] 清理临时登录目录失败: {error}");
+        }
+    }
+}
+
+fn remove_file_if_exists(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_profile_entry(entry: &std::fs::DirEntry) -> std::io::Result<()> {
+    let path = entry.path();
+    let file_type = match entry.file_type() {
+        Ok(file_type) => file_type,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let result = if file_type.is_dir() {
+        std::fs::remove_dir_all(&path)
+    } else {
+        match std::fs::remove_file(&path) {
+            // Windows 上目录软链接或 junction 需用 remove_dir 删除，不跟随目标。
+            Err(_) if file_type.is_symlink() => std::fs::remove_dir(&path),
+            other => other,
+        }
+    };
+    match result {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 删除临时登录目录中除锁文件外的所有内容，优先删除含 refresh_token 的凭据文件。
+fn remove_profile_contents(root: &Path) -> std::io::Result<()> {
+    let mut first_error = None;
+    for sensitive in [
+        root.join("antigravity-cli").join("antigravity-oauth-token"),
+        root.join(keychain::UNIFIED_SESSION_FLAG_FILENAME),
+    ] {
+        if let Err(error) = remove_file_if_exists(&sensitive) {
+            first_error.get_or_insert(error);
+        }
+    }
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(first_error.unwrap_or(error)),
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                continue;
+            }
+        };
+        if entry.file_name() == PROFILE_LOCK {
+            continue;
+        }
+        if let Err(error) = remove_profile_entry(&entry) {
+            first_error.get_or_insert(error);
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+fn remove_profile_root(root: &Path) -> std::io::Result<()> {
+    remove_file_if_exists(&root.join(PROFILE_LOCK))?;
+    match std::fs::remove_dir(root) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn retry_fs_cleanup(mut action: impl FnMut() -> std::io::Result<()>) -> std::io::Result<()> {
+    let attempts = if cfg!(windows) { 5 } else { 1 };
+    let mut last_error = None;
+    for attempt in 0..attempts {
+        match action() {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                last_error = Some(error);
+                if attempt + 1 < attempts {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+    }
+    Err(last_error.expect("at least one attempt"))
+}
+
+fn profile_root() -> Option<std::path::PathBuf> {
+    dirs::cache_dir().map(|dir| dir.join("com.ccswitch.desktop").join("agy-quota"))
+}
+
+/// 崩溃或强制关机时不会执行 TempDir 的析构。仅回收带有本应用标记且未被占用的目录。
+pub(crate) fn cleanup_quota_profiles() {
+    if let Some(root) = profile_root() {
+        cleanup_profiles_in(&root);
+    }
+}
+
+#[allow(clippy::incompatible_msrv)]
+fn cleanup_profiles_in(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(PROFILE_PREFIX)
+            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            continue;
+        }
+        let path = entry.path();
+        let marker = path.join(PROFILE_LOCK);
+        if !marker.symlink_metadata().is_ok_and(|meta| meta.is_file()) {
+            continue;
+        }
+        let Ok(lock) = std::fs::File::options().read(true).write(true).open(marker) else {
+            continue;
+        };
+        if lock.try_lock().is_ok() {
+            if let Err(error) = remove_profile_contents(&path) {
+                log::warn!(
+                    "[AgyQuota] 清理上次的临时登录目录内容失败，保留锁标记待下次重试: {error}"
+                );
+                drop(lock);
+                continue;
+            }
+            drop(lock);
+            if let Err(error) = remove_profile_root(&path) {
+                log::warn!("[AgyQuota] 清理上次的临时登录目录失败: {error}");
+            }
+        }
+    }
+}
+
+#[allow(clippy::incompatible_msrv)]
+fn isolated_usage_command(
+    bin: &Path,
+    data_dir: &Path,
+    profiles: &Path,
+    credential: &serde_json::Value,
+) -> Result<(tokio::process::Command, QuotaProfile), String> {
+    std::fs::create_dir_all(profiles).map_err(|e| e.to_string())?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let dir = builder
+        .prefix(PROFILE_PREFIX)
+        .tempdir_in(profiles)
+        .map_err(|e| e.to_string())?;
+    let lock =
+        std::fs::File::create_new(dir.path().join(PROFILE_LOCK)).map_err(|e| e.to_string())?;
+    lock.try_lock().map_err(|e| e.to_string())?;
+    let profile = QuotaProfile {
+        lock: Some(lock),
+        dir: Some(dir),
+    };
+    let root = profile.path();
+    // agy 1.6.6 的 CLI 文件模式共用同一文件名，区别于桌面端的两个 standalone 文件。
+    if keychain::is_unified_credential(credential) {
+        crate::config::atomic_write_private(
+            &root.join(keychain::UNIFIED_SESSION_FLAG_FILENAME),
+            b"",
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let cli = root.join("antigravity-cli");
+    std::fs::create_dir(&cli).map_err(|e| e.to_string())?;
+    crate::config::atomic_write_private(
+        &cli.join("antigravity-oauth-token"),
+        &serde_json::to_vec(credential).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+
+    // 仅指定 --gemini_dir 仍可能读系统钥匙串或复用当前账号的共享服务。
+    let mut command = usage_command(bin, data_dir, Some(root));
+    command
+        .arg("--no-server")
+        .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+        .env_remove("AGY_ADC_AUTH")
+        .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+    for name in crate::agy_config::LAUNCH_CLEARED_ENV {
+        command.env_remove(name);
+    }
+    Ok((command, profile))
+}
+
+pub(crate) async fn query_saved_quota(
+    credential: &serde_json::Value,
+    gate: &UsageQueryGate,
+    epoch: u64,
+) -> Result<SubscriptionQuota, String> {
+    let Some(bin) = tokio::task::spawn_blocking(crate::agy_config::agy_bin_for_cc_switch)
+        .await
+        .map_err(|e| e.to_string())??
+    else {
+        return Ok(cli_missing_quota());
+    };
+    if let Some(quota) =
+        ensure_unified_session_cli_support(Ok(keychain::is_unified_credential(credential)), || {
+            probe_cli_login(&bin)
+        })
+        .await?
+    {
+        return Ok(quota);
+    }
+    // 定位 CLI、探测登录能力也可能耗时数秒。
+    if gateway_in_use().await {
+        return Ok(SubscriptionQuota::not_found(TOOL));
+    }
+    let profiles = profile_root().ok_or("Antigravity quota cache directory is unavailable")?;
+    let data_dir = crate::config::get_app_config_dir();
+    quota_from_usage_result(
+        run_usage_in_profile(
+            || {
+                let (command, profile) =
+                    isolated_usage_command(&bin, &data_dir, &profiles, credential)?;
+                Ok((command, Some(profile)))
+            },
+            TIMEOUT,
+            gate,
+            epoch,
+        )
+        .await,
+    )
 }
 
 fn uses_file_token_storage(is_set: impl FnMut(&str) -> bool) -> bool {
@@ -594,9 +897,10 @@ where
     }
 }
 
-/// 由 `subscription::get_subscription_quota("agy")` 分发。没装 agy、或网关在用（官方登录没在用）
-/// 时按「没有凭据」处理（卡片不显示）；已找到可执行文件但启动失败、超时、没登录或输出看不懂
-/// 都写成查询失败，错误里不带 agy 的原始输出。
+/// 由 `subscription::get_subscription_quota("agy")` 分发。网关在用（官方登录没在用）时按
+/// 普通「没有凭据」处理（卡片不显示）；没装 agy 时返回带 `AGY_CLI_MISSING` 标记的 `not_found`
+/// 供界面提示去「应用」页安装；已找到可执行文件但启动失败、超时、没登录或输出看不懂都写成查询
+/// 失败，错误里不带 agy 的原始输出。
 pub(crate) async fn get_agy_subscription_quota() -> Result<SubscriptionQuota, String> {
     get_agy_subscription_quota_with_login(false).await
 }
@@ -807,6 +1111,128 @@ mod tests {
             "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
         ] {
             assert!(uses_file_token_storage(|candidate| candidate == name));
+        }
+    }
+
+    #[test]
+    fn startup_only_removes_abandoned_quota_profiles() {
+        let root = tempfile::tempdir().unwrap();
+        let orphan = root.path().join("agy-quota-orphan");
+        let unrelated = root.path().join("agy-quota-unrelated");
+        std::fs::create_dir(&orphan).unwrap();
+        std::fs::create_dir(&unrelated).unwrap();
+        std::fs::write(orphan.join(PROFILE_LOCK), "").unwrap();
+        cleanup_profiles_in(root.path());
+        assert!(!orphan.exists());
+        assert!(unrelated.exists());
+    }
+
+    #[test]
+    fn quota_profile_removes_credentials_first_and_keeps_lock_marker_when_blocked() {
+        let data = tempfile::tempdir().unwrap();
+        let credential = serde_json::json!({
+            "token": { "refresh_token": "fixture-secret" },
+            "unified": true,
+        });
+        let (_, profile) =
+            isolated_usage_command(Path::new("agy.exe"), data.path(), data.path(), &credential)
+                .unwrap();
+        let root = profile.path().to_owned();
+        let token_file = root.join("antigravity-cli").join("antigravity-oauth-token");
+        let unified_flag = root.join(keychain::UNIFIED_SESSION_FLAG_FILENAME);
+        let lock_file = root.join(PROFILE_LOCK);
+
+        #[cfg(windows)]
+        let blocker = {
+            use std::os::windows::fs::OpenOptionsExt;
+            let busy = root.join("busy.tmp");
+            std::fs::write(&busy, b"busy").unwrap();
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(&busy)
+                .unwrap()
+        };
+        #[cfg(unix)]
+        let blocker = {
+            use std::os::unix::fs::PermissionsExt;
+            // root 用户可忽略目录只读权限，测试不依赖该路径。
+            if unsafe { libc::geteuid() } == 0 {
+                drop(profile);
+                assert!(!root.exists());
+                return;
+            }
+            let busy_dir = root.join("busy-dir");
+            std::fs::create_dir(&busy_dir).unwrap();
+            std::fs::write(busy_dir.join("busy.tmp"), b"busy").unwrap();
+            std::fs::set_permissions(&busy_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+            busy_dir
+        };
+
+        drop(profile);
+        assert!(
+            !token_file.exists(),
+            "credential file must be removed even if another entry is locked"
+        );
+        assert!(!unified_flag.exists());
+        assert!(
+            lock_file.exists(),
+            "lock marker must remain so startup cleanup can reclaim the directory"
+        );
+
+        // 阻塞解除前，启动清理同样保留锁标记不丢弃目录。
+        cleanup_profiles_in(data.path());
+        assert!(lock_file.exists());
+
+        #[cfg(windows)]
+        drop(blocker);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&blocker, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+
+        cleanup_profiles_in(data.path());
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn isolated_quota_uses_a_private_cli_profile_for_each_login_format() {
+        let data = tempfile::tempdir().unwrap();
+        for unified in [false, true] {
+            let credential = serde_json::json!({
+                "token": { "refresh_token": "fixture-secret" },
+                "unified": unified,
+            });
+            let (command, profile) =
+                isolated_usage_command(Path::new("agy.exe"), data.path(), data.path(), &credential)
+                    .unwrap();
+            let root = profile.path().to_owned();
+            cleanup_profiles_in(data.path());
+            let file = root.join("antigravity-cli/antigravity-oauth-token");
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&std::fs::read(file).unwrap()).unwrap(),
+                credential
+            );
+            assert_eq!(
+                keychain::has_unified_session_flag_in(&root).unwrap(),
+                unified
+            );
+            let args = command.as_std().get_args().collect::<Vec<_>>();
+            assert_eq!(
+                args[0],
+                std::ffi::OsStr::new(&format!("--gemini_dir={}", root.display()))
+            );
+            assert!(args.iter().any(|arg| *arg == "--no-server"));
+            assert!(!format!("{command:?}").contains("fixture-secret"));
+            assert!(command
+                .as_std()
+                .get_envs()
+                .any(|(k, v)| k == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
+                    && v == Some(std::ffi::OsStr::new("1"))));
+            drop(profile);
+            assert!(!root.exists());
         }
     }
 
@@ -1357,14 +1783,27 @@ wait
 
         let gate = UsageQueryGate::new();
         let epoch = gate.cancel_epoch();
-        let result =
-            run_usage_command_with_gate(slow_grace_cmd, Duration::from_secs(10), &gate, epoch)
-                .await
-                .unwrap();
+        let (_, profile) = isolated_usage_command(
+            Path::new("agy.exe"),
+            dir.path(),
+            dir.path(),
+            &serde_json::json!({}),
+        )
+        .unwrap();
+        let path = profile.path().to_owned();
+        let result = run_usage_in_profile(
+            || Ok((slow_grace_cmd, Some(profile))),
+            Duration::from_secs(10),
+            &gate,
+            epoch,
+        )
+        .await
+        .unwrap();
         assert!(matches!(result, UsageCommandResult::EarlyTiers(_)));
 
         let pause_started = std::time::Instant::now();
         let pause = gate.pause_for_keychain_write().await;
+        assert!(!path.exists(), "pause must wait for profile deletion");
         assert!(
             pause_started.elapsed() < Duration::from_secs(2),
             "expected keychain pause to terminate EARLY_RETURN_GRACE child promptly, elapsed={:?}",

@@ -42,7 +42,6 @@ import {
   quotaRows,
 } from "@/components/SubscriptionQuotaFooter";
 import {
-  AGY_CLI_MISSING,
   type AgyAccountQuota as AgyAccountQuotaResult,
   type SubscriptionQuota,
 } from "@/types/subscription";
@@ -90,10 +89,6 @@ interface AccountQuotaColumnProps {
   onRefresh: () => void;
   /** 只手动查询、还没查过：写一句「点刷新查询额度」，留着 ↻ */
   idle?: boolean;
-  /** 禁用右侧 ↻ 刷新按钮但保留占位，维持列对齐 */
-  refreshDisabled?: boolean;
-  /** 覆盖 ↻ 的悬停提示（如非当前账号说明为什么不能刷新） */
-  refreshHint?: string;
 }
 
 /**
@@ -111,8 +106,6 @@ export function AccountQuotaColumn({
   loading,
   onRefresh,
   idle = false,
-  refreshDisabled = false,
-  refreshHint,
 }: AccountQuotaColumnProps) {
   const { t, i18n } = useTranslation();
   const showQuotaPace = useShowQuotaPace();
@@ -219,8 +212,6 @@ export function AccountQuotaColumn({
         queriedAt={queriedAt}
         loading={loading}
         onRefresh={onRefresh}
-        disabled={refreshDisabled}
-        hint={refreshHint}
       />
     </>
   );
@@ -232,10 +223,6 @@ interface QuotaRefreshCellProps {
   queriedAt?: number | null;
   loading: boolean;
   onRefresh: () => void;
-  /** 禁用刷新按钮但保留占位与悬停提示 */
-  disabled?: boolean;
-  /** 覆盖刷新按钮的悬停提示，默认「刷新额度」 */
-  hint?: string;
 }
 
 /**
@@ -247,14 +234,11 @@ export function QuotaRefreshCell({
   queriedAt,
   loading,
   onRefresh,
-  disabled = false,
-  hint,
 }: QuotaRefreshCellProps) {
   const { t } = useTranslation();
   const now = useNow(Boolean(queriedAt));
   const agoId = useId();
   const ago = queriedAt ? formatRelativeTime(queriedAt, now, t) : "";
-  const isDisabled = loading || disabled;
 
   return (
     // 刷新中不换文字（只转圈），格子宽度只随「x 分钟前」变；最小宽度放得下中日文最长的
@@ -262,9 +246,7 @@ export function QuotaRefreshCell({
     <div className="auth-quota-refresh flex shrink-0 items-center justify-end gap-0.5 whitespace-nowrap text-caption text-fg-3">
       <span id={agoId}>{ago}</span>
       <HoverTip
-        content={
-          hint ?? t("authCenter.quota.refresh", { defaultValue: "刷新额度" })
-        }
+        content={t("authCenter.quota.refresh", { defaultValue: "刷新额度" })}
       >
         <button
           type="button"
@@ -272,11 +254,11 @@ export function QuotaRefreshCell({
             defaultValue: "刷新 {{login}} 的额度",
             login,
           })}
-          aria-disabled={isDisabled}
+          aria-disabled={loading}
           aria-busy={loading}
           aria-describedby={ago ? agoId : undefined}
           onClick={() => {
-            if (!isDisabled) onRefresh();
+            if (!loading) onRefresh();
           }}
           className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-fg-2 transition-colors hover:bg-subtle hover:text-fg-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-45 aria-disabled:hover:bg-transparent aria-disabled:hover:text-fg-2"
         >
@@ -521,13 +503,7 @@ export function KimiAccountQuota({
   );
 }
 
-/**
- * Antigravity 账号的剩余额度：只有 agy 当前登着的号能经 `/usage` 实时刷新；
- * 当前号与非当前号都纯本地只读磁盘保存的 `last_quota` 快照（不读钥匙串、不起 agy）：
- * 当前号在无本次实时结果、加载中或实时刷新失败时保留历史快照并保持右侧 ↻ 可点
- * （手动点刷新失败时弹 toast 说明原因，仅无历史快照时才在额度列直接报错或显示待刷新）；
- * 非当前号右侧 ↻ 置灰禁用，从没查到过时提示切过去才能查。
- */
+/** 非当前账号只在手动刷新时启动 agy，平时和当前账号共用快照回显与错误处理。 */
 export function AgyAccountQuota({
   accountId,
   login,
@@ -536,48 +512,6 @@ export function AgyAccountQuota({
   accountId: string;
   login: string;
   isCurrent: boolean;
-}) {
-  if (!isCurrent) {
-    return <NonCurrentAgyAccountQuota accountId={accountId} login={login} />;
-  }
-  return <CurrentAgyAccountQuota accountId={accountId} login={login} />;
-}
-
-/** `not_found` 的原因：没装 `agy` 时提示去装，其余是登录在查询期间变了 */
-function agyNotFoundReason(t: TFunction, quota: AgyAccountQuotaResult): string {
-  return quota.credentialMessage === AGY_CLI_MISSING
-    ? t("authCenter.agy.quotaCliMissing", {
-        defaultValue:
-          "查询额度需要 Antigravity CLI（agy），请先在「应用」页安装，再点刷新。",
-      })
-    : t("authCenter.agy.quotaNotFound", {
-        defaultValue: "登录状态已变化，请重试。",
-      });
-}
-
-function agyRefreshFailureReason(
-  t: TFunction,
-  quota: AgyAccountQuotaResult | undefined,
-): string | null {
-  if (!quota) return null;
-  if (quota.credentialStatus === "not_found") {
-    return quota.gatewayInUse ? null : agyNotFoundReason(t, quota);
-  }
-  if (quota.credentialStatus === "parse_error") {
-    return quota.error || t("subscription.queryFailed");
-  }
-  if (!quota.success) {
-    return quotaFailureReason(t, quota);
-  }
-  return null;
-}
-
-function CurrentAgyAccountQuota({
-  accountId,
-  login,
-}: {
-  accountId: string;
-  login: string;
 }) {
   const { t, i18n } = useTranslation();
   const display = useQuotaDisplay();
@@ -595,7 +529,7 @@ function CurrentAgyAccountQuota({
     isFetching: loading,
     refetch,
     manualIdle,
-  } = useAgyAccountQuota(accountId, { enabled: true, autoQuery: false });
+  } = useAgyAccountQuota(accountId, { enabled: isCurrent, autoQuery: false });
   const { data: lastQuota, isLoading: lastQuotaLoading } =
     useAgyAccountLastQuota(accountId);
 
@@ -654,13 +588,13 @@ function CurrentAgyAccountQuota({
     state = null;
     queriedAt = null;
   } else if (quota?.credentialStatus === "not_found") {
-    // 当前账号拿到 not_found 且无历史快照时不能把额度列隐藏，否则 ↻ 重试按钮会一起消失（重试期间保持 loading 避免闪烁）；
-    // 但 Enterprise Gateway 在用且无本地快照时，点重试也查不到，照旧隐藏整列。
-    state = quota.gatewayInUse
-      ? null
-      : loading
-        ? { kind: "loading" }
-        : { kind: "failed", reason: agyNotFoundReason(t, quota) };
+    // 绑号卡后台读取非当前号时，not_found 只表示没有历史快照。
+    if (loading) state = { kind: "loading" };
+    else if (quota.gatewayInUse || (!isCurrent && !quota.credentialMessage)) {
+      state = null;
+    } else {
+      state = { kind: "failed", reason: quotaFailureReason(t, quota) };
+    }
     queriedAt = quota.queriedAt ?? null;
   } else {
     state = subscriptionQuotaState(t, quota, loading, i18n.language, display);
@@ -710,7 +644,9 @@ function CurrentAgyAccountQuota({
 
     const reason = settledError
       ? extractErrorMessage(result.error) || t("subscription.queryFailed")
-      : agyRefreshFailureReason(t, result.data);
+      : result.data && !result.data.success
+        ? quotaFailureReason(t, result.data)
+        : null;
     if (!reason) return;
 
     const stored = queryClient.getQueryData<SubscriptionQuota | null>([
@@ -733,7 +669,13 @@ function CurrentAgyAccountQuota({
         (result.data != null && isTransientUsageError(result.data))) &&
       Date.now() - prevLiveGoodAt < KEEP_LAST_GOOD_MS;
 
-    if (hasStoredSnapshot || keepsLiveRows) {
+    const hidesInlineFailure =
+      !isCurrent &&
+      settledData &&
+      result.data?.credentialStatus === "not_found" &&
+      !result.data.credentialMessage;
+
+    if (hasStoredSnapshot || keepsLiveRows || hidesInlineFailure) {
       toast.error(t("quota.failed", { defaultValue: "额度查询失败" }), {
         description: reason,
       });
@@ -747,49 +689,9 @@ function CurrentAgyAccountQuota({
       queriedAt={queriedAt}
       loading={loading}
       onRefresh={() => void handleRefresh()}
-      idle={manualIdle && !lastQuotaLoading}
-    />
-  );
-}
-
-function NonCurrentAgyAccountQuota({
-  accountId,
-  login,
-}: {
-  accountId: string;
-  login: string;
-}) {
-  const { t, i18n } = useTranslation();
-  const display = useQuotaDisplay();
-  const { data: quota, isPending } = useAgyAccountLastQuota(accountId);
-  const snapshot = quota?.success ? quota : undefined;
-  const state = subscriptionQuotaState(
-    t,
-    snapshot,
-    false,
-    i18n.language,
-    display,
-  );
-  return (
-    <AccountQuotaColumn
-      login={login}
-      state={
-        !state && !isPending
-          ? {
-              kind: "note",
-              text: t("authCenter.agy.quotaNotCurrent", {
-                defaultValue: "切到这个号后才能查额度",
-              }),
-            }
-          : state
+      idle={
+        (manualIdle || !isCurrent) && !lastQuotaLoading && !quota?.gatewayInUse
       }
-      queriedAt={state ? (snapshot?.queriedAt ?? null) : null}
-      loading={false}
-      onRefresh={() => {}}
-      refreshDisabled
-      refreshHint={t("authCenter.agy.quotaRefreshDisabledHint", {
-        defaultValue: "切到这个号后才能查最新额度",
-      })}
     />
   );
 }

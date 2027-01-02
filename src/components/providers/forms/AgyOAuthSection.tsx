@@ -124,7 +124,7 @@ interface AgyOAuthSectionProps {
  * 登着的那个号；「切换」把选中的号写进去。在这里删账号只删 CC Switch 的副本，不让 agy 登出。
  * 「添加账号」优先走 `agy acp --login`（打开或复制 Google 授权页，粘贴代码/回调地址完成），
  * 旧版 agy 退回终端登录，未装 agy 但装了桌面端时走桌面端登录。查看状态不自动收录没见过的登录
- * （与其他应用默认不读取一致），钥匙串里登着没收录的号时提示用户点「收录当前账号」。额度只问得到 agy 当前登着的号。
+ * （与其他应用默认不读取一致），钥匙串里登着没收录的号时提示用户点「收录当前账号」。
  */
 export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
   helpSide,
@@ -259,7 +259,7 @@ export const AgyOAuthSection: React.FC<AgyOAuthSectionProps> = ({
       iconName="antigravity"
       help={t("authCenter.group.agyHelp", {
         defaultValue:
-          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。额度用 agy 自己的 /usage 查，只查得到当前登着的号，其他号显示切走前最后一次查到的。",
+          "Antigravity 桌面端与 CLI（agy）共用的官方登录。同时只能登录一个号，「切换」会把选中的账号写进去并清理桌面端状态，重新打开后即生效。「添加账号」会通过 agy 在应用内获取登录链接并由你在浏览器完成授权（旧版 agy 会打开终端；没装 agy 但装了桌面端时，会打开桌面端让你在里面登录）。其他账号默认显示上次查到的额度，点刷新即可通过 agy 查询，无需切换账号。",
       })}
       helpSide={helpSide}
       accounts={rows}

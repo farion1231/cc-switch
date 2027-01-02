@@ -741,7 +741,7 @@ pub async fn restart_app(app: AppHandle) -> Result<bool, String> {
         // 旧库里的 Live 备份，无法恢复被接管的 Live 配置。因此必须趁旧实例的
         // 事件循环仍存活，在这里同步完成恢复（保留代理状态，新实例启动时自动
         // 重新接管）。
-        crate::cleanup_before_exit(&app).await;
+        let _usage_pause = crate::cleanup_before_exit(&app).await;
         // 与自更新共用 restart_process，而不是 app.restart()：macOS 上经
         // LaunchServices 启动，新窗口才能回到前台。
         crate::restart_process(&app);
@@ -823,7 +823,7 @@ async fn install_and_restart(
         // NIM_DELETE，会残留死图标——与托盘"退出"路径相同的问题）。
         // 因此清理只能放在 install 前执行，且必须显式移除托盘图标。
         crate::save_window_state_before_exit(&app);
-        crate::cleanup_before_exit(&app).await;
+        let _usage_pause = crate::cleanup_before_exit(&app).await;
         crate::remove_tray_icon_before_exit(&app);
         crate::destroy_single_instance_lock(&app);
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
@@ -842,7 +842,7 @@ async fn install_and_restart(
             .map_err(|e| format!("安装更新失败: {e}"))?;
 
         crate::save_window_state_before_exit(&app);
-        crate::cleanup_before_exit(&app).await;
+        let _usage_pause = crate::cleanup_before_exit(&app).await;
 
         log::info!("应用更新安装完成，正在重启应用");
         tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;

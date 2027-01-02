@@ -1224,6 +1224,7 @@ pub fn run() {
             // Antigravity 官方账号（授权中心加号、切 agy 的全局登录）
             {
                 use crate::services::agy_account::AgyAccountManager;
+                services::subscription_agy::cleanup_quota_profiles();
                 let manager = AgyAccountManager::new(crate::config::get_app_config_dir());
                 app.manage(commands::AgyAccountState(Arc::new(manager)));
             }
@@ -2033,7 +2034,7 @@ pub fn run() {
             let app_handle = app_handle.clone();
             tauri::async_runtime::spawn(async move {
                 save_window_state_before_exit(&app_handle);
-                cleanup_before_exit(&app_handle).await;
+                let _usage_pause = cleanup_before_exit(&app_handle).await;
                 // 先于 std::process::exit 显式移除托盘图标。
                 // 进程直接退出时 Tauri 运行时不走正常 Drop 流程，
                 // 不会向 Windows Shell 发送 NIM_DELETE，导致已退出的进程
@@ -2099,11 +2100,16 @@ pub fn run() {
 ///
 /// 把接上代理的客户端都指回直连（模式和代理路由保留，下次启动再接上），再停止代理。
 /// 客户端不能一直指着代理：开机自启默认关闭，CC Switch 一关客户端就连不上了。
-pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
+pub(crate) async fn cleanup_before_exit(
+    app_handle: &tauri::AppHandle,
+) -> services::subscription_agy::UsagePauseGuard<'static> {
     // 「添加账号」登到一半就退出：写回被临时清空的 agy 登录
     if let Some(agy) = app_handle.try_state::<commands::AgyAccountState>() {
         agy.0.abandon_pending_logins().await;
     }
+    // process::exit 不会析构后台任务：先排空在跑的 agy 子进程并一直禁止新查询，
+    // 避免与退出清理并发，且一直保持到进程退出或更新失败。
+    let usage_pause = services::subscription_agy::pause_usage_on_exit().await;
     if let Some(state) = app_handle.try_state::<store::AppState>() {
         crate::mode::controller::detach_all(state.inner()).await;
         // 切换后几秒内退出：给开着的 Claude Code 会话写的空值墓碑现在删掉（刚写的最多等 3 秒），
@@ -2117,6 +2123,7 @@ pub async fn cleanup_before_exit(app_handle: &tauri::AppHandle) {
         }
         log::info!("退出清理完成：客户端已指回直连，代理已停止");
     }
+    usage_pause
 }
 
 /// 系统终止应用时最多等退出清理这么久：停代理服务自带 5 秒超时，指回直连只是写几个文件。
@@ -2139,7 +2146,10 @@ const SYSTEM_EXIT_CLEANUP_TIMEOUT: std::time::Duration =
 fn cleanup_before_system_exit(app_handle: &tauri::AppHandle) {
     log::info!("系统终止应用，开始退出清理...");
     let handle = app_handle.clone();
-    let task = tauri::async_runtime::spawn(async move { cleanup_before_exit(&handle).await });
+    let task = tauri::async_runtime::spawn(async move {
+        // 系统退出必然终止进程，保持写锁直到进程结束，避免退出收尾期间再拉起 agy 子进程。
+        std::mem::forget(cleanup_before_exit(&handle).await);
+    });
     // timeout 要在运行时里构造（它取当前运行时的计时器），所以包一层 async。
     let finished = tauri::async_runtime::block_on(async move {
         tokio::time::timeout(SYSTEM_EXIT_CLEANUP_TIMEOUT, task).await

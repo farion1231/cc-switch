@@ -115,8 +115,7 @@ pub struct AgyAccountQuota {
     pub gateway_in_use: bool,
 }
 
-/// 授权中心逐个账号、以及绑了账号的官方卡显示的剩余额度。agy 正登着这个号时问 agy 的
-/// `/usage`；别的号返回切走前最后一次查到的（没查到过时为「没有凭据」，界面不显示）。
+/// 授权中心和绑号卡共用。非当前账号仅在手动刷新时用独立登录查询。
 #[tauri::command(rename_all = "camelCase")]
 pub async fn agy_account_quota(
     app: tauri::AppHandle,
@@ -224,16 +223,27 @@ pub(crate) fn remember_account_quota(
     }
 }
 
-/// 要不要只给快照、不起 agy：指定的号不是 agy 当前登录的，或者网关在用（钥匙串里的登录
-/// 没在用）。只有 agy 正在用的那个登录才实时查。
-fn snapshot_only(gateway_in_use: bool, requested: Option<&str>, current: Option<&str>) -> bool {
-    gateway_in_use || requested.is_some_and(|requested| current != Some(requested))
+/// 只在请求开始时选择隔离查询。当前登录查询中途被切号取消时仍直接回落快照。
+fn inactive_query(
+    gateway_in_use: bool,
+    requested: Option<&str>,
+    current: Option<&str>,
+    force: bool,
+) -> Option<LiveQueryResult> {
+    if !gateway_in_use {
+        let id = requested.filter(|id| Some(*id) != current)?;
+        if force {
+            return Some(LiveQueryResult::Isolated(id.to_owned()));
+        }
+    }
+    Some(LiveQueryResult::Snapshot {
+        current: current.map(str::to_owned),
+        gateway_in_use,
+    })
 }
 
 /// Antigravity 官方登录的额度，只问 agy 自己的 `/usage`（不用 agy 的身份发请求）。
-/// 不指定账号就是 agy 现在登着的号；指定的号不是 agy 当前登录、或者网关在用时，返回它最后
-/// 一次查到的。`force` 为 `false` 且 `reuse` 内查过同一个号就不再起 agy；`force` 为 `true` 时
-/// 跳过短时缓存但仍持锁排队。查成功的结果按账号记下。
+/// 不指定账号时跟随当前登录。后台查询其他账号或网关在用时只读快照。
 pub(crate) async fn agy_quota(
     manager: &AgyAccountManager,
     account_id: Option<&str>,
@@ -301,13 +311,29 @@ where
         account_id,
         reuse,
         force,
-        is_gateway_in_use,
+        &is_gateway_in_use,
         || manager.current_login_snapshot(),
         |id: String| async move { manager.last_quota(&id).await },
         fetch,
     )
     .await?
     {
+        LiveQueryResult::Isolated(id) => {
+            let Some(quota) = manager
+                .refresh_saved_quota(
+                    &id,
+                    is_gateway_in_use,
+                    crate::services::subscription_agy::query_saved_quota,
+                )
+                .await?
+            else {
+                return Ok(snapshot_quota(manager, Some(&id), None, true).await);
+            };
+            Ok(AgyAccountQuota {
+                quota,
+                gateway_in_use: false,
+            })
+        }
         LiveQueryResult::Snapshot {
             current,
             gateway_in_use,
@@ -317,12 +343,10 @@ where
             account_id: live_account_id,
             should_record,
         } => {
-            let quota = *quota;
-            if should_record {
-                if let Some(id) = live_account_id.as_deref() {
-                    manager.record_quota(id, &quota).await;
-                }
-            }
+            let quota = match live_account_id {
+                Some(id) => manager.resolve_live_quota(&id, *quota, should_record).await,
+                None => *quota,
+            };
             Ok(AgyAccountQuota {
                 quota,
                 gateway_in_use: false,
@@ -333,6 +357,7 @@ where
 
 #[derive(Debug)]
 enum LiveQueryResult {
+    Isolated(String),
     Live {
         quota: Box<SubscriptionQuota>,
         account_id: Option<String>,
@@ -412,17 +437,16 @@ where
     Fut: Future<Output = Result<SubscriptionQuota, String>>,
 {
     // 无竞争时直接拿锁只读一次钥匙串；有 `agy /usage` 正在跑时先在锁外做快路径判断，
-    // 让非当前号或网关模式立即回落快照，不阻塞在 7–30 秒的子进程上。
+    // 非当前号或网关模式不必等当前登录的 7–30 秒查询。
     let mut last = match cache.try_lock() {
         Ok(guard) => guard,
         Err(_) => {
             let gateway = is_gateway_in_use().await;
             let current = read_login().await;
-            if snapshot_only(gateway, requested, current.account_id.as_deref()) {
-                return Ok(LiveQueryResult::Snapshot {
-                    current: current.account_id,
-                    gateway_in_use: gateway,
-                });
+            if let Some(result) =
+                inactive_query(gateway, requested, current.account_id.as_deref(), force)
+            {
+                return Ok(result);
             }
             cache.lock().await
         }
@@ -430,11 +454,8 @@ where
     // 拿锁后重读网关与当前登录：排队期间可能已切号或启用网关，不能拿过期的锁外状态起 `agy`。
     let gateway = is_gateway_in_use().await;
     let before = read_login().await;
-    if snapshot_only(gateway, requested, before.account_id.as_deref()) {
-        return Ok(LiveQueryResult::Snapshot {
-            current: before.account_id,
-            gateway_in_use: gateway,
-        });
+    if let Some(result) = inactive_query(gateway, requested, before.account_id.as_deref(), force) {
+        return Ok(result);
     }
     if !force {
         if let Some(query) = last
@@ -796,7 +817,7 @@ mod tests {
                 account_id,
                 should_record,
             } => (*quota, account_id, should_record),
-            LiveQueryResult::Snapshot { .. } => panic!("expected live result, got snapshot"),
+            other => panic!("expected live result, got {other:?}"),
         }
     }
 
@@ -1530,15 +1551,165 @@ mod tests {
     }
 
     #[test]
-    fn only_the_login_agy_is_using_is_queried_live() {
-        // 没开网关：当前登录（不指定或指定的就是它）实时查，别的号给快照
-        assert!(!snapshot_only(false, None, Some("a")));
-        assert!(!snapshot_only(false, Some("a"), Some("a")));
-        assert!(snapshot_only(false, Some("b"), Some("a")));
-        // 网关在用：钥匙串里的登录没在用，谁都只给快照
-        assert!(snapshot_only(true, None, Some("a")));
-        assert!(snapshot_only(true, Some("a"), Some("a")));
-        assert!(snapshot_only(true, None, None));
+    fn only_manual_refresh_isolates_an_inactive_account() {
+        assert!(inactive_query(false, None, Some("a"), true).is_none());
+        assert!(inactive_query(false, Some("a"), Some("a"), true).is_none());
+        assert!(matches!(
+            inactive_query(false, Some("b"), Some("a"), false),
+            Some(LiveQueryResult::Snapshot { .. })
+        ));
+        assert!(
+            matches!(inactive_query(false, Some("b"), Some("a"), true), Some(LiveQueryResult::Isolated(id)) if id == "b")
+        );
+        for id in [None, Some("a"), Some("b")] {
+            assert!(matches!(
+                inactive_query(true, id, Some("a"), true),
+                Some(LiveQueryResult::Snapshot {
+                    gateway_in_use: true,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn isolated_quota_rechecks_gateway_before_launch_and_before_saving() {
+        let dir = tempfile::tempdir().unwrap();
+        let (manager, _) = seed_manager(dir.path(), &[("a", "rt-a"), ("b", "rt-b")], "a").await;
+        manager.record_quota("b", &ok_quota(13.0)).await;
+        let checks = AtomicUsize::new(0);
+        let result = agy_quota_with_cache(
+            &Mutex::new(None),
+            &manager,
+            Some("b"),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { checks.fetch_add(1, Ordering::SeqCst) > 0 },
+            |_| async { panic!("must not run live query") },
+        )
+        .await
+        .unwrap();
+        assert!(result.gateway_in_use);
+        assert_eq!(result.quota.tiers[0].utilization, 13.0);
+
+        let gateway = std::sync::atomic::AtomicBool::new(false);
+        let result = manager
+            .refresh_saved_quota(
+                "b",
+                || async { gateway.load(Ordering::SeqCst) },
+                async |_, _, _| {
+                    gateway.store(true, Ordering::SeqCst);
+                    Ok(ok_quota(80.0))
+                },
+            )
+            .await
+            .unwrap();
+        assert!(result.is_none());
+        assert_eq!(
+            manager.last_quota("b").await.unwrap().tiers[0].utilization,
+            13.0
+        );
+    }
+
+    #[tokio::test]
+    async fn switching_back_uses_newer_isolated_quota_over_live_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let (manager, _) = seed_manager(dir.path(), &[("a", "rt-a"), ("b", "rt-b")], "a").await;
+        let cache = Mutex::new(None);
+        agy_quota_with_cache(
+            &cache,
+            &manager,
+            Some("a"),
+            QUOTA_REUSE_INTERACTIVE,
+            true,
+            || async { false },
+            |_| async { Ok(ok_quota(50.0)) },
+        )
+        .await
+        .unwrap();
+        manager.switch_to("b").await.unwrap();
+        manager
+            .refresh_saved_quota(
+                "a",
+                || async { false },
+                async |_, _, _| {
+                    Ok(SubscriptionQuota {
+                        queried_at: Some(2),
+                        ..ok_quota(70.0)
+                    })
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        manager.switch_to("a").await.unwrap();
+        let result = agy_quota_with_cache(
+            &cache,
+            &manager,
+            Some("a"),
+            QUOTA_REUSE_INTERACTIVE,
+            false,
+            || async { false },
+            |_| async { panic!("reuse the snapshot") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.quota.tiers[0].utilization, 70.0);
+        let late = manager.resolve_live_quota("a", ok_quota(50.0), true).await;
+        assert_eq!(late.tiers[0].utilization, 70.0);
+        assert_eq!(manager.last_quota("a").await.unwrap().queried_at, Some(2));
+    }
+
+    #[tokio::test]
+    async fn isolated_quota_only_updates_the_requested_account_and_keeps_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let (manager, login) = seed_manager(dir.path(), &[("a", "rt-a"), ("b", "rt-b")], "a").await;
+        let original = login.value.lock().unwrap().clone();
+        manager.record_quota("a", &ok_quota(10.0)).await;
+        let result = manager
+            .refresh_saved_quota(
+                "b",
+                || async { false },
+                async |credential, _, _| {
+                    assert_eq!(credential["token"]["refresh_token"], "rt-b");
+                    Ok(ok_quota(42.0))
+                },
+            )
+            .await
+            .unwrap();
+        assert!(result.unwrap().success);
+        let failed = manager
+            .refresh_saved_quota(
+                "b",
+                || async { false },
+                async |_, _, _| Ok(SubscriptionQuota::not_found("agy")),
+            )
+            .await
+            .unwrap();
+        assert!(!failed.unwrap().success);
+        assert_eq!(
+            manager.last_quota("a").await.unwrap().tiers[0].utilization,
+            10.0
+        );
+        assert_eq!(
+            manager.last_quota("b").await.unwrap().tiers[0].utilization,
+            42.0
+        );
+        assert_eq!(*login.value.lock().unwrap(), original);
+
+        let removed = manager
+            .refresh_saved_quota(
+                "b",
+                || async { false },
+                async |_, _, _| {
+                    manager.remove("b").await.unwrap();
+                    Ok(ok_quota(80.0))
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!removed.unwrap().success);
+        assert!(manager.last_quota("b").await.is_none());
     }
 
     #[test]

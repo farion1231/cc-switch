@@ -91,6 +91,11 @@ impl UsageCache {
 
     pub fn put_agy_account(&self, account_id: String, quota: SubscriptionQuota) {
         if let Ok(mut w) = self.agy_account.write() {
+            if w.get(&account_id)
+                .is_some_and(|old| super::subscription_agy::keep_cached_quota(old, &quota))
+            {
+                return;
+            }
             w.insert(account_id, quota);
         }
     }
@@ -240,6 +245,19 @@ mod tests {
             data: None,
             error: None,
         }
+    }
+
+    #[test]
+    fn agy_account_preserves_newer_quota_on_failure_or_late_response() {
+        let cache = UsageCache::new();
+        let newer = SubscriptionQuota {
+            queried_at: Some(2),
+            ..fake_quota()
+        };
+        cache.put_agy_account("a".into(), newer);
+        cache.put_agy_account("a".into(), fake_quota());
+        cache.put_agy_account("a".into(), SubscriptionQuota::not_found("agy"));
+        assert_eq!(cache.with_agy_account("a", |q| q.queried_at), Some(Some(2)));
     }
 
     #[test]

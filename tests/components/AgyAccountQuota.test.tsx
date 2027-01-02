@@ -144,7 +144,7 @@ describe("AgyAccountQuota", () => {
     mocks.toastSuccess.mockReset();
   });
 
-  it("shows stored local snapshot with a disabled refresh button for non-current accounts even in manual-only mode", async () => {
+  it("shows stored local snapshot with a working refresh button for non-current accounts even in manual-only mode", async () => {
     const user = userEvent.setup();
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
@@ -163,22 +163,25 @@ describe("AgyAccountQuota", () => {
     const refreshButton = screen.getByRole("button", {
       name: "刷新 b@example.com 的额度",
     });
-    expect(refreshButton).toHaveAttribute("aria-disabled", "true");
-
-    await user.hover(refreshButton);
-    const tips = await screen.findAllByText(
-      zh.authCenter.agy.quotaRefreshDisabledHint,
+    expect(refreshButton).toHaveAttribute("aria-disabled", "false");
+    mocks.getAgyAccountQuota.mockResolvedValue(
+      makeQuota({
+        queriedAt: Date.now(),
+        tiers: [
+          { name: "agy_gemini_five_hour", utilization: 12, resetsAt: null },
+        ],
+      }),
     );
-    expect(tips.length).toBeGreaterThan(0);
-
     await user.click(refreshButton);
-    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+    expect(await screen.findByText("剩余 88%")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", true);
+    expect(mocks.authGetStatus).not.toHaveBeenCalled();
     expect(mocks.getAgyAccountLastQuota).toHaveBeenCalledTimes(1);
   });
 
-  it("shows the switch-to-check hint without flickering when a non-current account has no local snapshot", async () => {
+  it("offers manual refresh without starting agy for a non-current account with no snapshot", async () => {
     const user = userEvent.setup();
-    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: false });
     mocks.getAgyAccountLastQuota.mockResolvedValue(null);
 
     render(
@@ -186,25 +189,15 @@ describe("AgyAccountQuota", () => {
       { wrapper: wrapperFor(newClient()) },
     );
 
-    expect(
-      await screen.findByText(zh.authCenter.agy.quotaNotCurrent),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(zh.quota.manualIdle)).not.toBeInTheDocument();
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
     expect(mocks.getAgyAccountLastQuota).toHaveBeenCalledWith("b");
     expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
-
-    const refreshButton = screen.getByRole("button", {
-      name: "刷新 b@example.com 的额度",
-    });
-    expect(refreshButton).toHaveAttribute("aria-disabled", "true");
-
-    // 重复点击置灰的刷新按钮不会卸载整列，也不会触发查询
-    await user.click(refreshButton);
-    await user.click(refreshButton);
-    expect(
-      screen.getByText(zh.authCenter.agy.quotaNotCurrent),
-    ).toBeInTheDocument();
-    expect(mocks.getAgyAccountQuota).not.toHaveBeenCalled();
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+    await user.click(
+      screen.getByRole("button", { name: "刷新 b@example.com 的额度" }),
+    );
+    expect(await screen.findByText("剩余 70%")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", true);
   });
 
   it("shows stored local snapshot with a clickable refresh button for the current account in manual-only mode without calling agy", async () => {
@@ -623,7 +616,7 @@ describe("AgyAccountQuota", () => {
     );
   });
 
-  it("falls back to the switch-to-check hint when a stored non-current snapshot is unsuccessful", async () => {
+  it("falls back to manual refresh when a stored non-current snapshot is unsuccessful", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     mocks.getAgyAccountLastQuota.mockResolvedValue({
       ...NOT_FOUND_QUOTA,
@@ -636,9 +629,7 @@ describe("AgyAccountQuota", () => {
       { wrapper: wrapperFor(newClient()) },
     );
 
-    expect(
-      await screen.findByText(zh.authCenter.agy.quotaNotCurrent),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
     expect(screen.queryByText("stale failure")).not.toBeInTheDocument();
   });
 
@@ -674,10 +665,10 @@ describe("AgyAccountQuota", () => {
     expect(mocks.getAgyAccountLastQuota).toHaveBeenCalledWith("a");
     expect(
       screen.getByRole("button", { name: "刷新 a@example.com 的额度" }),
-    ).toHaveAttribute("aria-disabled", "true");
+    ).toHaveAttribute("aria-disabled", "false");
   });
 
-  it("makes Refresh all skip non-current Antigravity accounts", async () => {
+  it("makes Refresh all include non-current Antigravity accounts", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     mocks.getAgyAccountLastQuota.mockResolvedValue(null);
     mocks.getAgyAccountQuota.mockResolvedValue(
@@ -709,21 +700,93 @@ describe("AgyAccountQuota", () => {
       { wrapper: wrapperFor(client) },
     );
 
-    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
-    expect(
-      await screen.findByText(zh.authCenter.agy.quotaNotCurrent),
-    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getAllByText(zh.quota.manualIdle)).toHaveLength(2),
+    );
 
     fireEvent.click(
       screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
     );
 
-    expect(await screen.findByText("剩余 60%")).toBeInTheDocument();
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.getAllByText("剩余 60%")).toHaveLength(2),
+    );
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", true);
   });
 
-  it("also skips directly observed non-current agy_oauth quota queries during Refresh all", async () => {
+  it("summarizes failed batch queries even when stale snapshots remain visible", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(makeQuota());
+    mocks.getAgyAccountQuota.mockImplementation(async (id: string) => {
+      if (id === "a") return makeQuota();
+      if (id === "b")
+        return {
+          ...NOT_FOUND_QUOTA,
+          credentialStatus: "valid",
+          error: "access denied",
+        };
+      throw new Error("request timed out");
+    });
+    render(
+      <>
+        {["a", "b", "c"].map((id) => (
+          <AgyAccountQuota
+            key={id}
+            accountId={id}
+            login={id}
+            isCurrent={id === "a"}
+          />
+        ))}
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(newClient()) },
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("剩余 70%")).toHaveLength(3),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        i18n.t("authCenter.agy.quotaBatchFailed", { failed: 2, total: 3 }),
+        expect.objectContaining({
+          description: "access denied\nrequest timed out",
+        }),
+      ),
+    );
+    expect(screen.getAllByText("剩余 70%")).toHaveLength(3);
+  });
+
+  it("does not report a gateway snapshot as a successful live batch refresh", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountQuota.mockResolvedValue({
+      ...makeQuota(),
+      gatewayInUse: true,
+    });
+    render(
+      <>
+        <AgyAccountQuota accountId="b" login="b" isCurrent={false} />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(newClient()) },
+    );
+    await screen.findByText(zh.quota.manualIdle);
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await waitFor(() =>
+      expect(mocks.toastInfo).toHaveBeenCalledWith(
+        zh.authCenter.agy.quotaRefreshGatewayInUse,
+        expect.anything(),
+      ),
+    );
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it("also refreshes directly observed non-current agy_oauth quota queries during Refresh all", async () => {
     mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
     mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
 
@@ -760,9 +823,211 @@ describe("AgyAccountQuota", () => {
       screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
     );
 
-    expect(await screen.findByText("a-loaded/b-idle")).toBeInTheDocument();
-    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("a-loaded/b-loaded")).toBeInTheDocument();
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2);
+    expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", true);
     expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("a", true);
+  });
+
+  it("does not carry a batch refresh into a second observer's automatic query", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+    function Observer({ enabled }: { enabled: boolean }) {
+      useAgyAccountQuota("b", { enabled });
+      return null;
+    }
+    const client = newClient();
+    const { rerender } = render(
+      <>
+        <Observer enabled={false} />
+        <Observer enabled={false} />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await waitFor(() =>
+      expect(client.getQueryData(["agy_oauth", "quota", "b"])).toMatchObject({
+        success: true,
+      }),
+    );
+    expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(1, "b", true);
+    await client.invalidateQueries({
+      queryKey: ["agy_oauth", "quota", "b"],
+      refetchType: "none",
+    });
+    rerender(
+      <>
+        <Observer enabled />
+        <RefreshAllQuotaButton />
+      </>,
+    );
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "b", false),
+    );
+  });
+
+  it("does not leak batch force into an automatic query started before the batch settles", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    let resolveFirst!: (quota: SubscriptionQuota) => void;
+    mocks.getAgyAccountQuota
+      .mockImplementationOnce(
+        () =>
+          new Promise<SubscriptionQuota>((resolve) => {
+            resolveFirst = resolve;
+          }),
+      )
+      .mockResolvedValueOnce(makeQuota());
+
+    function Observer({ enabled }: { enabled: boolean }) {
+      useAgyAccountQuota("b", { enabled });
+      return null;
+    }
+    const client = newClient();
+    const { rerender } = render(
+      <>
+        <Observer enabled={false} />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(1, "b", true),
+    );
+
+    // 批量刷新尚未结束就被取消，紧接着自动查询接管时不得继承 force=true
+    await act(async () => {
+      await client.cancelQueries({ queryKey: ["agy_oauth", "quota", "b"] });
+    });
+    rerender(
+      <>
+        <Observer enabled />
+        <RefreshAllQuotaButton />
+      </>,
+    );
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(2, "b", false),
+    );
+    resolveFirst(makeQuota());
+  });
+
+  it("toasts sign-in change when a non-current refresh without snapshot returns not_found", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.getAgyAccountQuota.mockResolvedValue(NOT_FOUND_QUOTA);
+
+    render(
+      <AgyAccountQuota accountId="b" login="b@example.com" isCurrent={false} />,
+      { wrapper: wrapperFor(newClient()) },
+    );
+
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "刷新 b@example.com 的额度" }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: zh.authCenter.agy.quotaNotFound,
+      }),
+    );
+    expect(screen.getByText(zh.quota.manualIdle)).toBeInTheDocument();
+  });
+
+  it("reports expired login for non-current account in row, bound card, and Refresh all", async () => {
+    const expired: SubscriptionQuota = {
+      ...NOT_FOUND_QUOTA,
+      credentialStatus: "expired",
+      error: "Sign in with Antigravity before checking quota.",
+    };
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountLastQuota.mockResolvedValue(null);
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValue(expired);
+
+    const client = newClient();
+    render(
+      <>
+        <AgyAccountQuota
+          accountId="b"
+          login="b@example.com"
+          isCurrent={false}
+        />
+        <AgyAccountQuotaFooter accountId="b" inline />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByText(zh.quota.manualIdle)).toHaveLength(2),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        i18n.t("authCenter.agy.quotaBatchFailed", { failed: 1, total: 1 }),
+        expect.objectContaining({
+          description: zh.quota.reason.loginExpired,
+        }),
+      ),
+    );
+    expect(
+      screen.getAllByText(zh.quota.reason.loginExpired).length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(
+      screen.queryByText(zh.authCenter.agy.quotaNotFound),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not count a cancelled batch query as a failed account", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.getAgyAccountQuota.mockImplementation(async (id: string) => {
+      if (id === "a") return new Promise(() => {});
+      return { ...NOT_FOUND_QUOTA, credentialMessage: AGY_CLI_MISSING };
+    });
+    const client = newClient();
+    render(
+      <>
+        <AgyAccountQuota accountId="a" login="a" isCurrent />
+        <AgyAccountQuota accountId="b" login="b" isCurrent={false} />
+        <RefreshAllQuotaButton />
+      </>,
+      { wrapper: wrapperFor(client) },
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText(zh.quota.manualIdle)).toHaveLength(2),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: zh.authCenter.quota.refreshAll }),
+    );
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      await client.cancelQueries({ queryKey: ["agy_oauth", "quota", "a"] });
+    });
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(
+        i18n.t("authCenter.agy.quotaBatchFailed", { failed: 1, total: 1 }),
+        expect.objectContaining({
+          description: zh.authCenter.agy.quotaCliMissing,
+        }),
+      ),
+    );
   });
 
   it("asks to install the CLI when agy is missing, in the column and in the refresh toast", async () => {
@@ -874,6 +1139,121 @@ describe("AgyAccountQuota", () => {
       expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(3),
     );
     expect(mocks.getAgyAccountQuota).toHaveBeenNthCalledWith(3, "a", false);
+  });
+
+  it("refreshes a bound inactive card without a snapshot or switch prompt", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      default_account_id: "a",
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockResolvedValueOnce(makeQuota());
+    const client = newClient();
+    render(<AgyAccountQuotaFooter accountId="b" />, {
+      wrapper: wrapperFor(client),
+    });
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledWith("b", true),
+    );
+    await waitFor(() =>
+      expect(
+        client.getQueryData(["agy_oauth", "last_quota", "b"]),
+      ).toMatchObject({ success: true }),
+    );
+    expect(mocks.toastInfo).not.toHaveBeenCalled();
+  });
+
+  it("shows the CLI installation hint on an inactive bound card after a failed refresh", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    mocks.getAgyAccountQuota.mockResolvedValue({
+      ...NOT_FOUND_QUOTA,
+      credentialMessage: AGY_CLI_MISSING,
+    });
+    render(<AgyAccountQuotaFooter accountId="b" />, {
+      wrapper: wrapperFor(newClient()),
+    });
+    await screen.findByText(zh.quota.manualIdle);
+    fireEvent.click(screen.getByRole("button"));
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaCliMissing),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(zh.quota.manualIdle)).not.toBeInTheDocument();
+    mocks.getAgyAccountQuota.mockResolvedValue(makeQuota());
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2),
+    );
+  });
+
+  it("toasts sign-in change on a bound inactive card when manual refresh returns not_found, but stays silent if cancelled", async () => {
+    mocks.getSettings.mockResolvedValue({ officialQuotaManualOnly: true });
+    mocks.authGetStatus.mockResolvedValue({
+      provider: "agy_oauth",
+      authenticated: true,
+      default_account_id: "a",
+      accounts: [],
+    });
+    let resolveCancelled!: (quota: SubscriptionQuota) => void;
+    mocks.getAgyAccountQuota
+      .mockResolvedValueOnce(NOT_FOUND_QUOTA)
+      .mockImplementationOnce(
+        () =>
+          new Promise<SubscriptionQuota>((resolve) => {
+            resolveCancelled = resolve;
+          }),
+      );
+
+    const client = newClient();
+    render(<AgyAccountQuotaFooter accountId="b" />, {
+      wrapper: wrapperFor(client),
+    });
+
+    expect(await screen.findByText(zh.quota.manualIdle)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledWith(zh.quota.failed, {
+        description: zh.authCenter.agy.quotaNotFound,
+      }),
+    );
+
+    mocks.toastError.mockClear();
+    fireEvent.click(screen.getByRole("button"));
+    await waitFor(() =>
+      expect(mocks.getAgyAccountQuota).toHaveBeenCalledTimes(2),
+    );
+    await act(async () => {
+      await client.cancelQueries({ queryKey: ["agy_oauth", "quota", "b"] });
+    });
+    resolveCancelled(NOT_FOUND_QUOTA);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.toastError).not.toHaveBeenCalled();
+  });
+
+  it("shows the CLI installation hint on an unbound Antigravity card when agy is missing", async () => {
+    mocks.getSettings.mockResolvedValue({});
+    mocks.getQuota.mockResolvedValue({
+      ...NOT_FOUND_QUOTA,
+      credentialMessage: AGY_CLI_MISSING,
+    });
+    render(<SubscriptionQuotaFooter appId="agy" isCurrent />, {
+      wrapper: wrapperFor(newClient()),
+    });
+    expect(
+      await screen.findByText(zh.authCenter.agy.quotaCliMissing),
+    ).toBeInTheDocument();
   });
 
   it("syncs AgyAccountQuotaFooter auth status and quota on window focus", async () => {

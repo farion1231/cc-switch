@@ -4,6 +4,7 @@ import {
   queryOptions,
   useQuery,
   useQueryClient,
+  type Query,
   type QueryClient,
   type UseQueryResult,
 } from "@tanstack/react-query";
@@ -89,10 +90,7 @@ export async function invalidateAgyQuotaCaches(
   await Promise.all(tasks);
 }
 
-/**
- * Refresh the actual agy login and every Antigravity quota: only the account agy is
- * signed in with can be queried, so a switch changes which one shows live numbers.
- */
+/** 登录变化后，自动刷新跟随新的当前账号，其他账号仍可手动查询。 */
 export async function invalidateAgyLoginCaches(
   queryClient: QueryClient,
   options?: { awaitQuota?: boolean },
@@ -575,16 +573,20 @@ export function useXaiOauthQuotaByAccountId(
   return useQuotaKeepLastGood(query, accountId ?? "default", policy);
 }
 
-let agyForceRefreshEpoch = 0;
+// 账号行和绑号卡可能同时订阅同一个查询。强刷只对本次请求生效，不能留给另一个订阅者。
+const agyBatchRefreshes = new WeakSet<Query>();
 
-/** 授权中心「全部刷新」时调用：让下一次 Antigravity 额度重查跳过后端短时缓存。 */
-export function markAgyQuotaForceRefresh() {
-  agyForceRefreshEpoch += 1;
+export async function refreshAgyQuota(query: Query): Promise<AgyAccountQuota> {
+  agyBatchRefreshes.add(query);
+  try {
+    return (await query.fetch()) as AgyAccountQuota;
+  } finally {
+    agyBatchRefreshes.delete(query);
+  }
 }
 
 /**
- * Antigravity 账号的剩余额度（按账号 ID）。agy 当前登着的号问 agy 的 `/usage`，
- * 别的号返回切走前最后一次查到的（没有时为 not_found）。
+ * Antigravity 按账号查询额度，非当前账号默认读取快照，手动刷新时交给独立的 agy 进程。
  * 授权中心逐个账号、以及绑了这个账号的官方卡共用同一份缓存。
  */
 export function useAgyAccountQuota(
@@ -599,7 +601,6 @@ export function useAgyAccountQuota(
   const force = useRef(false);
   const queryClient = useQueryClient();
   const queryKey = ["agy_oauth", "quota", accountId] as const;
-  const seenForceEpoch = useRef(agyForceRefreshEpoch);
   const policy = useQuotaPolicy();
   const autoAllowed = policy.autoAllowed;
   const maxAgeSecs = agyAutoReuseSecs(
@@ -613,10 +614,10 @@ export function useAgyAccountQuota(
   const query = useQuery<AgyAccountQuota>({
     queryKey,
     queryFn: async ({ signal }) => {
-      const skipCache =
-        force.current || seenForceEpoch.current !== agyForceRefreshEpoch;
+      const entry = queryClient.getQueryCache().find({ queryKey });
+      const batchForce = Boolean(entry && agyBatchRefreshes.delete(entry));
+      const skipCache = force.current || batchForce;
       force.current = false;
-      seenForceEpoch.current = agyForceRefreshEpoch;
       const quota =
         !skipCache && maxAgeSecs !== undefined
           ? await subscriptionApi.getAgyAccountQuota(
@@ -695,7 +696,7 @@ export function useAgyAccountQuota(
 
 /**
  * 只读 Antigravity 账号本地保存的上次额度快照（不读钥匙串、不启动 `agy`），
- * 供授权中心回显历史额度（当前号占位/兜底、非当前号只读展示），不受手动查询开关限制。
+ * 供授权中心回显历史额度（加载占位、刷新失败兜底），不受手动查询开关限制。
  */
 export function useAgyAccountLastQuota(accountId: string, enabled = true) {
   return useQuery({

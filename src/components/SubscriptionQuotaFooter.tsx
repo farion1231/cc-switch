@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AppId } from "@/lib/api";
 import { useSubscriptionQuota } from "@/lib/query/subscription";
 import {
+  AGY_CLI_MISSING,
   GEMINI_CLI_DISCONTINUED,
   type QuotaTier,
   type SubscriptionQuota,
@@ -349,6 +350,17 @@ export function quotaFailureReason(
   t: TFunction,
   quota: SubscriptionQuota,
 ): string {
+  if (quota.credentialMessage === AGY_CLI_MISSING) {
+    return t("authCenter.agy.quotaCliMissing", {
+      defaultValue:
+        "查询额度需要 Antigravity CLI（agy），请先在「应用」页安装，再点刷新。",
+    });
+  }
+  if (quota.tool === "agy" && quota.credentialStatus === "not_found") {
+    return t("authCenter.agy.quotaNotFound", {
+      defaultValue: "登录状态已变化，请重试。",
+    });
+  }
   if (quota.credentialMessage === GEMINI_CLI_DISCONTINUED) {
     return t("quota.reason.geminiCliDiscontinued");
   }
@@ -396,7 +408,7 @@ export function ManualQuotaIdle({
 }
 
 /**
- * 纯展示组件：渲染 SubscriptionQuota 的状态（not_found / parse_error 不显示；
+ * 纯展示组件：渲染 SubscriptionQuota 的状态（not_found（除 AGY_CLI_MISSING 外）/ parse_error 不显示；
  * 登录过期 / 令牌待刷新 / 查询失败写「额度查询失败」+ 原因；成功按档写剩余或已用），支持卡片（inline）和展开两种布局。
  *
  * 数据源由调用方 hook 注入，方便不同的额度后端复用同一套渲染逻辑：
@@ -423,8 +435,13 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
     );
   }
 
-  // 无凭据 / 凭据解析错误 → 不显示（静默）
-  if (!quota || quota.credentialStatus === "not_found") return null;
+  // 未安装 agy 时仍显示安装提示和重试入口。
+  if (
+    !quota ||
+    (quota.credentialStatus === "not_found" &&
+      quota.credentialMessage !== AGY_CLI_MISSING)
+  )
+    return null;
   if (quota.credentialStatus === "parse_error") return null;
 
   if (!quota.success) {

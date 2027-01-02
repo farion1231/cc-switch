@@ -804,6 +804,58 @@ mod switching {
         assert!(manager.switch_to("bob").await.is_err());
     }
 
+    #[tokio::test]
+    async fn isolated_quota_reports_expired_for_reauth_or_missing_refresh_token() {
+        let (_dir, _login, manager) = manager();
+        add(&manager, "reauth").await;
+        add(&manager, "no-rt").await;
+        {
+            let mut store = manager.store.lock().await;
+            store.accounts.get_mut("reauth").unwrap().requires_reauth = true;
+            store.accounts.get_mut("no-rt").unwrap().credential = json!({
+                "token": { "access_token": "expired-only" }
+            });
+        }
+
+        for id in ["reauth", "no-rt"] {
+            let quota = manager
+                .refresh_saved_quota(
+                    id,
+                    || async { false },
+                    async |_, _, _| panic!("must not launch agy for expired credential"),
+                )
+                .await
+                .unwrap()
+                .expect("should return expired quota instead of gateway fallback");
+            assert!(!quota.success);
+            assert!(matches!(
+                quota.credential_status,
+                crate::services::subscription::CredentialStatus::Expired
+            ));
+        }
+
+        // 若查询尚未进入前就已经发生切号/取消，仍按取消返回 not_found。
+        let cancelled = manager
+            .refresh_saved_quota(
+                "reauth",
+                || {
+                    let gate = manager.usage_gate();
+                    async move {
+                        let _pause = gate.pause_for_keychain_write().await;
+                        false
+                    }
+                },
+                async |_, _, _| panic!("must not launch agy after epoch change"),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            cancelled.credential_status,
+            crate::services::subscription::CredentialStatus::NotFound
+        ));
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn account_file_is_private() {
