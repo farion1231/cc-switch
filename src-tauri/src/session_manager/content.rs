@@ -19,7 +19,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::model::{ContentRef, ImageRef, ImageSource};
-use super::providers::{hermes, openclaw, opencode};
+use super::providers::{grokbuild_host, hermes, openclaw, opencode};
 use super::{canonicalize_existing_path, provider_roots};
 
 /// 单次读取的全文上限
@@ -122,6 +122,11 @@ pub fn validate_source(provider_id: &str, source_path: &str) -> Result<Validated
             if !openclaw::is_agent_store(&root, &db) {
                 return Err("Session database is not the provider's own database".to_string());
             }
+            SourceLocation::Sqlite { db, session_id }
+        }
+        // Grok Build 2.x（agent-host）会话：每个会话目录一个 session.sqlite
+        "grokbuild" if grokbuild_host::is_host_source(source_path) => {
+            let (db, session_id, _) = grokbuild_host::validate_host_source(source_path)?;
             SourceLocation::Sqlite { db, session_id }
         }
         _ => {
@@ -477,6 +482,8 @@ fn sqlite_allowed(provider_id: &str, table: &str, column: &str) -> bool {
         "zcode" => (&["part", "message"], &["data"]),
         // id 是 seq；event_json 为空时正文在 event_zstd 里
         "openclaw" => (&["transcript_events"], &["event_json"]),
+        // Grok Build 2.x：消息 blob 表，id 为 `agentKv:blob:<sha256>`，整列 JSON
+        "grokbuild" => (&["cursorDiskKV"], &["value"]),
         _ => (&[], &[]),
     };
     tables.contains(&table) && columns.contains(&column)
@@ -507,18 +514,31 @@ fn read_sqlite_cell(
             .map(str::to_string)
             .ok_or_else(|| NOT_TEXT.to_string());
     }
-    let conn = Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|_| "无法打开会话数据库".to_string())?;
+    let conn = if provider_id == "grokbuild" {
+        // 2.x 会话库是 WAL 模式，非活跃会话没有 `-shm`，需与正文解析同一套只读回退
+        grokbuild_host::open_host_db(db)?
+    } else {
+        Connection::open_with_flags(
+            db,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|_| "无法打开会话数据库".to_string())?
+    };
     if provider_id == "openclaw" {
         return openclaw::read_event_json(&conn, session_id, id).ok_or_else(|| STALE.to_string());
     }
     // 表名、列名来自上面的白名单，可以安全拼接
     let select = format!("SELECT length(CAST({column} AS BLOB)), {column} FROM {table}");
     let read_row = |row: &rusqlite::Row<'_>| Ok((row.get(0)?, row.get(1)?));
-    let (size, cell): (Option<i64>, rusqlite::types::Value) = if table == "session_part" {
+    let (size, cell): (Option<i64>, rusqlite::types::Value) = if provider_id == "grokbuild" {
+        // 2.x 每个会话一个库，库本身即限定本会话；只允许 blob key 且没有 session_id 列
+        if !grokbuild_host::valid_blob_key(id) {
+            return Err(STALE.to_string());
+        }
+        let select = format!("{select} WHERE key = ?1");
+        conn.query_row(&select, [id], read_row)
+            .map_err(|_| STALE.to_string())?
+    } else if table == "session_part" {
         // OpenCode 2.4+ 的 session_part 没有 id 列，主键是 (message_id, ordinal)，引用写成 `<message_id>:<ordinal>`
         let (message_id, ordinal) = id.rsplit_once(':').ok_or_else(|| STALE.to_string())?;
         let ordinal: i64 = ordinal.parse().map_err(|_| STALE.to_string())?;
@@ -527,14 +547,15 @@ fn read_sqlite_cell(
             rusqlite::params![message_id, ordinal, session_id],
             read_row,
         )
+        .map_err(|_| STALE.to_string())?
     } else {
         conn.query_row(
             &format!("{select} WHERE id = ?1 AND session_id = ?2"),
             rusqlite::params![id, session_id],
             read_row,
         )
-    }
-    .map_err(|_| STALE.to_string())?;
+        .map_err(|_| STALE.to_string())?
+    };
     if size.unwrap_or(0) as u64 > MAX_TEXT_BYTES {
         return Err(TOO_LARGE_TEXT.to_string());
     }
@@ -996,6 +1017,74 @@ mod tests {
             std::os::unix::fs::symlink(&target, dir.join(GROK_CHAT_HISTORY)).unwrap();
             assert_eq!(resolve_content_ref(&source, &full).unwrap_err(), OUTSIDE);
         }
+    }
+
+    /// Grok Build 2.x：source 校验走 `grokbuild-sqlite:`，大输出按 blob key 回取全文，
+    /// 非法 key / 列被拒；旧版 summary.json 路径源仍按文件源校验
+    #[test]
+    #[serial_test::serial]
+    fn grokbuild_host_source_validates_and_resolves_blob_refs() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        use super::super::model::SessionBlock;
+        use super::super::providers::grokbuild_host;
+        let _home = crate::test_support::TestHome::new();
+        let storage = crate::grok_config::get_grok_config_dir().join("agent-host");
+        let long_output = "o".repeat(1500);
+        let db = grokbuild_host::test_support::write_host_session(
+            &storage,
+            "s-content",
+            &grokbuild_host::test_support::simple_meta("s-content"),
+            &[
+                serde_json::json!({ "role": "user", "content": "<user_query>hi</user_query>" }),
+                serde_json::json!({ "role": "tool", "content": [{ "type": "tool-result", "toolCallId": "c1", "toolName": "Shell", "result": long_output }] }),
+            ],
+        );
+        let source_path = grokbuild_host::host_source(&db, "s-content");
+        let source = validate_source("grokbuild", &source_path).unwrap();
+        assert!(matches!(
+            source.location,
+            SourceLocation::Sqlite { ref session_id, .. } if session_id == "s-content"
+        ));
+
+        let messages = grokbuild_host::load_messages(&source_path).unwrap();
+        let full = messages
+            .iter()
+            .flat_map(|message| &message.blocks)
+            .find_map(|block| match block {
+                SessionBlock::ToolResult {
+                    full: Some(full), ..
+                } => Some(full.clone()),
+                _ => None,
+            })
+            .expect("long result needs a full reference");
+        assert_eq!(resolve_content_ref(&source, &full).unwrap(), long_output);
+
+        // key 必须是 agentKv:blob:<64 hex>；其他 key 或非 value 列被拒
+        let bad_key = ContentRef::Sqlite {
+            table: "cursorDiskKV".into(),
+            id: "agentHost:sessionManifest".into(),
+            column: "value".into(),
+            pointer: "/latestRootBlobIdHex".into(),
+        };
+        assert!(resolve_content_ref(&source, &bad_key).is_err());
+        let bad_column = ContentRef::Sqlite {
+            table: "cursorDiskKV".into(),
+            id: format!("agentKv:blob:{}", "0".repeat(64)),
+            column: "key".into(),
+            pointer: String::new(),
+        };
+        assert!(resolve_content_ref(&source, &bad_column).is_err());
+        assert!(validate_source("grokbuild", "grokbuild-sqlite:/tmp/missing#s").is_err());
+
+        let root = tempdir().unwrap();
+        let dir = root.path().join("s1");
+        std::fs::create_dir(&dir).unwrap();
+        let summary = dir.join("summary.json");
+        std::fs::write(&summary, "{}").unwrap();
+        let legacy = file_source(root.path(), &summary);
+        assert!(matches!(legacy.location, SourceLocation::Path { .. }));
     }
 
     /// OpenCode 2.4+：拆进 `session_part` 的 part 按 (message_id, ordinal) 回取全文，仍限定本会话

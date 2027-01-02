@@ -278,7 +278,7 @@ impl OpenClawConfigDocument {
             .map(|ctx| ctx.wsc.0.clone())
             .unwrap_or_default();
         let entry_separator_ws = derive_entry_separator(&leading_ws);
-        let child_indent = extract_trailing_indent(&leading_ws);
+        let child_indent = crate::jsonc_document::extract_trailing_indent(&leading_ws);
         let new_value = value_to_rt_value(value, &child_indent)?;
 
         if let Some(existing) = key_value_pairs
@@ -329,15 +329,13 @@ impl OpenClawConfigDocument {
         }
 
         let next_source = self.text.to_string();
-        if current_source.as_deref() == Some(next_source.as_str()) {
-            let warnings = scan_openclaw_health_from_value(
-                &json5::from_str::<Value>(&next_source).map_err(|e| {
-                    AppError::Config(format!(
-                        "Failed to parse unchanged OpenClaw config as JSON5: {e}"
-                    ))
-                })?,
-            );
+        // Validate before the backup and the write, so a bad result never reaches disk.
+        let next_value: Value = json5::from_str(&next_source).map_err(|e| {
+            AppError::Config(format!("Refusing to write invalid OpenClaw config: {e}"))
+        })?;
+        let warnings = scan_openclaw_health_from_value(&next_value);
 
+        if current_source.as_deref() == Some(next_source.as_str()) {
             return Ok(OpenClawWriteOutcome {
                 backup_path: None,
                 warnings,
@@ -351,14 +349,6 @@ impl OpenClawConfigDocument {
             .map(|path| path.display().to_string());
 
         atomic_write(&self.path, next_source.as_bytes())?;
-
-        let warnings = scan_openclaw_health_from_value(
-            &json5::from_str::<Value>(&next_source).map_err(|e| {
-                AppError::Config(format!(
-                    "Failed to parse newly written OpenClaw config as JSON5: {e}"
-                ))
-            })?,
-        );
 
         log::debug!("OpenClaw config written to {:?}", self.path);
         Ok(OpenClawWriteOutcome {
@@ -441,17 +431,14 @@ fn ensure_kvp_context(pair: &mut RtJSONKeyValuePair) -> &mut RtKeyValuePairConte
     })
 }
 
-fn extract_trailing_indent(separator_ws: &str) -> String {
-    separator_ws
-        .rsplit_once('\n')
-        .map(|(_, tail)| tail.to_string())
-        .unwrap_or_default()
-}
-
 fn derive_closing_ws_from_separator(separator_ws: &str) -> String {
-    let Some((prefix, indent)) = separator_ws.rsplit_once('\n') else {
+    let Some((prefix, _)) = separator_ws.rsplit_once('\n') else {
         return String::new();
     };
+    // `separator_ws` may hold comments; they stay where they are, so only the
+    // line ending and the indent are reused here.
+    let line_ending = if prefix.ends_with('\r') { "\r\n" } else { "\n" };
+    let indent = crate::jsonc_document::extract_trailing_indent(separator_ws);
 
     let reduced_indent = if indent.ends_with('\t') {
         &indent[..indent.len().saturating_sub(1)]
@@ -460,10 +447,10 @@ fn derive_closing_ws_from_separator(separator_ws: &str) -> String {
     } else if indent.ends_with(' ') {
         &indent[..indent.len().saturating_sub(1)]
     } else {
-        indent
+        &indent
     };
 
-    format!("{prefix}\n{reduced_indent}")
+    format!("{line_ending}{reduced_indent}")
 }
 
 fn derive_entry_separator(leading_ws: &str) -> String {
@@ -472,7 +459,10 @@ fn derive_entry_separator(leading_ws: &str) -> String {
     }
 
     if leading_ws.contains('\n') {
-        return format!("\n{}", extract_trailing_indent(leading_ws));
+        return format!(
+            "\n{}",
+            crate::jsonc_document::extract_trailing_indent(leading_ws)
+        );
     }
 
     String::new()
@@ -496,27 +486,7 @@ fn value_to_rt_value(value: &Value, parent_indent: &str) -> Result<RtJSONValue, 
 }
 
 fn reindent_json5_block(source: &str, parent_indent: &str) -> String {
-    let normalized = normalize_json_five_output(source);
-    if parent_indent.is_empty() || !normalized.contains('\n') {
-        return normalized;
-    }
-
-    let mut lines = normalized.lines();
-    let Some(first_line) = lines.next() else {
-        return String::new();
-    };
-
-    let mut result = String::from(first_line);
-    for line in lines {
-        result.push('\n');
-        result.push_str(parent_indent);
-        result.push_str(line);
-    }
-    result
-}
-
-fn normalize_json_five_output(source: &str) -> String {
-    source.replace("\\/", "/")
+    source.replace('\n', &format!("\n{parent_indent}"))
 }
 
 fn make_root_pair(key: &str, value: RtJSONValue, closing_ws: String) -> RtJSONKeyValuePair {
@@ -594,6 +564,14 @@ fn scan_openclaw_health_from_value(config: &Value) -> Vec<OpenClawHealthWarning>
         ));
     }
 
+    if config.pointer("/agents/defaults/contextTokens").is_some() {
+        warnings.push(warning(
+            "legacy_agents_context_tokens",
+            "agents.defaults.contextTokens is no longer accepted by OpenClaw.",
+            Some("agents.defaults.contextTokens"),
+        ));
+    }
+
     if let Some(value) = config.get("env").and_then(|env| env.get("vars")) {
         if !value.is_object() {
             warnings.push(warning(
@@ -617,9 +595,12 @@ fn scan_openclaw_health_from_value(config: &Value) -> Vec<OpenClawHealthWarning>
     warnings
 }
 
-fn remove_legacy_timeout(defaults_value: &mut Value) {
+/// `agents.defaults` 是严格校验的：多一个不认识的键，运行中的网关就跳过之后的每次修改，
+/// `openclaw` 命令行也直接报错。`contextTokens` 是旧版 Agents 面板写进去的。
+fn remove_legacy_agents_defaults(defaults_value: &mut Value) {
     if let Some(defaults_obj) = defaults_value.as_object_mut() {
         defaults_obj.remove("timeout");
+        defaults_obj.remove("contextTokens");
     }
 }
 
@@ -645,11 +626,70 @@ pub fn get_provider(id: &str) -> Result<Option<Value>, AppError> {
     Ok(get_providers()?.get(id).cloned())
 }
 
+/// 供应商条目里的模型引用（`<供应商>/<模型>`）。
+fn model_refs(id: &str, provider_config: &Value) -> Vec<String> {
+    provider_config
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|model| model.get("id").and_then(Value::as_str))
+        .map(|model| format!("{id}/{model}"))
+        .collect()
+}
+
+/// 把这次新写进配置的模型补进 `agents.defaults.modelPolicy.allow`，返回要写回的 `agents`；
+/// 不用改时是 `None`。
+///
+/// OpenClaw 第一次写配置时，会把当时 `agents.defaults.models` 里的模型抄成这份白名单
+/// （2026.12.16 实测），之后新加的模型就选不了。名单没写或为空表示不限制，不能替用户建；
+/// 供应商里原来就有、却不在名单上的模型，可能是用户自己去掉的，也不补。
+fn agents_allowing_new_models(
+    full_config: &Value,
+    id: &str,
+    provider_config: &Value,
+) -> Option<Value> {
+    const ALLOW: &str = "/agents/defaults/modelPolicy/allow";
+    let allow = full_config
+        .pointer(ALLOW)?
+        .as_array()
+        .filter(|allow| !allow.is_empty())?;
+    let allowed = |model: &str| {
+        allow.iter().filter_map(Value::as_str).any(|entry| {
+            entry == model
+                || entry
+                    .strip_suffix('*')
+                    .is_some_and(|prefix| model.starts_with(prefix))
+        })
+    };
+    let before = full_config
+        .get("models")
+        .and_then(|models| models.get("providers"))
+        .and_then(|providers| providers.get(id))
+        .map(|existing| model_refs(id, existing))
+        .unwrap_or_default();
+    let added: Vec<Value> = model_refs(id, provider_config)
+        .into_iter()
+        .filter(|model| !before.contains(model) && !allowed(model))
+        .map(Value::String)
+        .collect();
+    if added.is_empty() {
+        return None;
+    }
+    let mut agents = full_config.get("agents")?.clone();
+    agents
+        .pointer_mut(ALLOW.strip_prefix("/agents")?)?
+        .as_array_mut()?
+        .extend(added);
+    Some(agents)
+}
+
 /// 设置供应商配置（原始 JSON）
 ///
-/// 写入到 `models.providers`
+/// 写入到 `models.providers`；配置里有模型白名单时，新模型一并加进去。
 pub fn set_provider(id: &str, provider_config: Value) -> Result<OpenClawWriteOutcome, AppError> {
     let mut full_config = read_openclaw_config()?;
+    let agents = agents_allowing_new_models(&full_config, id, &provider_config);
     let root = ensure_object(&mut full_config);
     let models = root.entry("models".to_string()).or_insert_with(|| {
         json!({
@@ -668,7 +708,12 @@ pub fn set_provider(id: &str, provider_config: Value) -> Result<OpenClawWriteOut
             "providers": {}
         })
     });
-    write_root_section("models", &models_value)
+    let mut document = OpenClawConfigDocument::load()?;
+    document.set_root_section("models", &models_value)?;
+    if let Some(agents) = agents {
+        document.set_root_section("agents", &agents)?;
+    }
+    document.save()
 }
 
 /// 删除供应商配置
@@ -772,7 +817,7 @@ pub fn set_default_model(model: &OpenClawDefaultModel) -> Result<OpenClawWriteOu
     write_root_section("agents", &agents_value)
 }
 
-/// 读取模型目录/允许列表（agents.defaults.models）
+/// 读取模型目录（agents.defaults.models）：别名和每模型设置，不限制能选哪些模型
 pub fn get_model_catalog() -> Result<Option<HashMap<String, OpenClawModelCatalogEntry>>, AppError> {
     let config = read_openclaw_config()?;
 
@@ -789,7 +834,7 @@ pub fn get_model_catalog() -> Result<Option<HashMap<String, OpenClawModelCatalog
     Ok(Some(catalog))
 }
 
-/// 设置模型目录/允许列表（agents.defaults.models）
+/// 设置模型目录（agents.defaults.models）
 pub fn set_model_catalog(
     catalog: &HashMap<String, OpenClawModelCatalogEntry>,
 ) -> Result<OpenClawWriteOutcome, AppError> {
@@ -842,7 +887,7 @@ pub fn set_agents_defaults(
 
     let mut defaults_value =
         serde_json::to_value(defaults).map_err(|e| AppError::JsonSerialize { source: e })?;
-    remove_legacy_timeout(&mut defaults_value);
+    remove_legacy_agents_defaults(&mut defaults_value);
     ensure_object(agents).insert("defaults".to_string(), defaults_value);
 
     let agents_value = root
@@ -934,7 +979,7 @@ mod tests {
     fn scan_health_detects_known_openclaw_issues() {
         let config = json!({
             "tools": { "profile": "default" },
-            "agents": { "defaults": { "timeout": 30 } },
+            "agents": { "defaults": { "timeout": 30, "contextTokens": 200000 } },
             "env": { "vars": "[object Object]", "shellEnv": "oops" }
         });
 
@@ -945,8 +990,75 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(codes.contains(&"invalid_tools_profile".to_string()));
         assert!(codes.contains(&"legacy_agents_timeout".to_string()));
+        assert!(codes.contains(&"legacy_agents_context_tokens".to_string()));
         assert!(codes.contains(&"stringified_env_vars".to_string()));
         assert!(codes.contains(&"stringified_env_shell_env".to_string()));
+    }
+
+    #[test]
+    #[serial]
+    fn saving_agents_defaults_drops_keys_openclaw_rejects() {
+        let source = r#"{
+  agents: {
+    defaults: { timeout: 30, contextTokens: 200000, workspace: '~/work' },
+  },
+}
+"#;
+        with_test_paths(source, |_| {
+            let defaults = get_agents_defaults().unwrap().unwrap();
+            let outcome = set_agents_defaults(&defaults).unwrap();
+            assert!(outcome.warnings.is_empty());
+            let config = read_openclaw_config().unwrap();
+            assert_eq!(
+                config.pointer("/agents/defaults"),
+                Some(&json!({ "workspace": "~/work" }))
+            );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn new_models_join_an_existing_allowlist_only() {
+        fn allow() -> Option<Value> {
+            read_openclaw_config()
+                .unwrap()
+                .pointer("/agents/defaults/modelPolicy/allow")
+                .cloned()
+        }
+        let card = |models: &[&str]| {
+            let models: Vec<Value> = models.iter().map(|id| json!({ "id": id })).collect();
+            json!({ "baseUrl": "https://example.com/v1", "models": models })
+        };
+
+        let source = r#"{
+  // keep me
+  models: { mode: 'merge', providers: { old: { models: [{ id: 'on' }, { id: 'off' }] } } },
+  agents: { defaults: { modelPolicy: { allow: ['old/on', 'wild/*'] }, workspace: '~/w' } },
+}
+"#;
+        with_test_paths(source, |path| {
+            set_provider("new", card(&["a", "b"])).unwrap();
+            assert_eq!(allow(), Some(json!(["old/on", "wild/*", "new/a", "new/b"])));
+            // 通配符已经放行的不重复加；用户自己从名单里去掉的 old/off 不加回来
+            set_provider("wild", card(&["x"])).unwrap();
+            set_provider("old", card(&["on", "off", "added"])).unwrap();
+            let expected = json!(["old/on", "wild/*", "new/a", "new/b", "old/added"]);
+            assert_eq!(allow(), Some(expected));
+            assert!(fs::read_to_string(path).unwrap().contains("// keep me"));
+        });
+
+        // 没有名单、名单为空都表示不限制：不能变成只许新模型
+        with_test_paths("{ agents: { defaults: {} } }", |_| {
+            set_provider("new", card(&["a"])).unwrap();
+            assert_eq!(allow(), None);
+        });
+        with_test_paths(
+            "{ agents: { defaults: { modelPolicy: { allow: [] } } } }",
+            |_| {
+                set_provider("new", card(&["a"])).unwrap();
+                assert_eq!(allow(), Some(json!([])));
+            },
+        );
     }
 
     #[test]
@@ -1100,6 +1212,61 @@ mod tests {
                 config["models"]["providers"]["demo"]["api"],
                 json!("openai-completions")
             );
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn root_write_keeps_comment_on_first_key_line_out_of_indent() {
+        for source in [
+            // 替换已有的键
+            "{\n  /* x */ models: {}\n}\n",
+            // 追加新键
+            "{\n  /* x */ gateway: {}\n}\n",
+            "{\n  /* x */ gateway: {},\n}\n",
+            // 空对象里加第一个键
+            "{\n  /* x */ }\n",
+            "{\n  /* x */\n}\n",
+            "{\n  // /* x */\n}\n",
+            "{\r\n  /* x */ }\r\n",
+        ] {
+            with_test_paths(source, |path| {
+                let result = set_provider("demo", json!({ "api": "openai-completions" }));
+
+                let written = fs::read_to_string(path).unwrap();
+                let config: Value = json5::from_str(&written)
+                    .unwrap_or_else(|e| panic!("{source:?} became invalid: {e}\n{written}"));
+                assert!(result.is_ok(), "{source:?}: {result:?}");
+                assert_eq!(
+                    config["models"]["providers"]["demo"]["api"],
+                    json!("openai-completions")
+                );
+                assert_eq!(written.matches("/* x */").count(), 1, "{written}");
+            });
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn save_refuses_invalid_output_before_touching_disk() {
+        let source = "{\n  models: {},\n}\n";
+        with_test_paths(source, |path| {
+            let mut document = OpenClawConfigDocument::load().unwrap();
+            document.text.value = RtJSONValue::Identifier("{".to_string());
+
+            assert!(document.save().is_err());
+            assert_eq!(fs::read_to_string(path).unwrap(), source);
+            assert!(!get_app_config_dir().join("backups/openclaw").exists());
+        });
+    }
+
+    #[test]
+    #[serial]
+    fn root_write_keeps_backslash_before_slash() {
+        with_test_paths("{}\n", |_| {
+            let value = json!({ "PATTERN": r"^https?:\/\/", "URL": "https://example.com" });
+            write_root_section("env", &value).unwrap();
+            assert_eq!(read_openclaw_config().unwrap()["env"], value);
         });
     }
 

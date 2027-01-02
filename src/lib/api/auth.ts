@@ -9,6 +9,7 @@ export type ManagedAuthProvider =
   | "codex_oauth"
   | "xai_oauth"
   | "agy_oauth"
+  | "grokbuild_desktop_account"
   | "workbuddy_account"
   | "codebuddy_oauth"
   | "claude_official"
@@ -43,6 +44,8 @@ export interface ManagedAuthAccount {
   github_domain: string;
   /** Codex-only: the account lacks identity or workspace metadata required for binding. */
   reauth_required?: boolean;
+  /** Codex-only: set when several accounts share this email, to tell their workspaces apart. */
+  workspace_name?: string | null;
   /** xAI-only: the refresh credential is invalid and the account is unusable. */
   requires_reauth: boolean;
   /** WorkBuddy-only: the plaintext account type from the desktop sign-in. */
@@ -247,6 +250,43 @@ export async function workbuddyAccountOpenApp(
   return invoke("workbuddy_account_open_app", {
     edition: edition ?? null,
   });
+}
+
+export interface GrokBuildDesktopLiveState {
+  running: boolean;
+  signedIn: boolean;
+  recognized: boolean;
+  imported: boolean;
+  currentAccountId?: string | null;
+  uncollectedLogin?: string | null;
+  plan?: string | null;
+}
+
+export interface GrokBuildDesktopImportResult {
+  account: ManagedAuthAccount;
+  created: boolean;
+}
+
+export async function grokbuildDesktopAccountLiveState(): Promise<GrokBuildDesktopLiveState> {
+  return invoke<GrokBuildDesktopLiveState>(
+    "grokbuild_desktop_account_live_state",
+  );
+}
+
+export async function grokbuildDesktopAccountImportCurrent(): Promise<GrokBuildDesktopImportResult> {
+  return invoke<GrokBuildDesktopImportResult>(
+    "grokbuild_desktop_account_import_current",
+  );
+}
+
+export async function grokbuildDesktopAccountPrepareNewLogin(): Promise<ManagedAuthAccount | null> {
+  return invoke<ManagedAuthAccount | null>(
+    "grokbuild_desktop_account_prepare_new_login",
+  );
+}
+
+export async function grokbuildDesktopAccountOpenApp(): Promise<void> {
+  return invoke("grokbuild_desktop_account_open_app");
 }
 
 /** 一次经 WorkBuddy 查到的套餐与积分（缓存在 CC Switch 的账号表里）。 */

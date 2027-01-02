@@ -5,6 +5,138 @@ All notable changes to CC Switch will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.67] - 2026-12-31
+
+An annual report looks back on a year of coding with AI and can be saved as a poster. Third-party providers can have their own proxy. Qoder cache tokens are no longer counted twice, Codex requests are priced as the model that ran them, and failed Skill imports and backups no longer lose or leave behind files.
+
+**Stats**: 25 commits | 169 files changed | +19239 insertions | -660 deletions
+
+### Added
+
+- **Annual Report** (#11190, fixes #10676, reported by @Philoovoo, with an earlier implementation by @syxscott in #10997; 1982a0cac, 240836fff to 77a1ac8f0): Opened from the About page ("Wrapped") and the update summary. Shows totals, a calendar, hours, tools and models, agent activity, badges and a portrait in a neutral or roast tone, plus a poster in light and dark. Hourly usage and counts of commands, commits, builds and tests, MCP calls, Skills and subagents are kept in four new tables that stay on the device; only categories and counts are stored. Agent activity covers Claude Code and Codex, from the session logs still on disk.
+- **Proxy per Provider** (#9348, #11197, refs #9673, reported by @xiuluoshendaren; ccd2bb8d6, dacb5fe46): Third-party providers have a "Proxy URL" (http, https, socks5, socks5h) with optional credentials and a test button. It applies to requests sent by CC Switch: forwarding in routing and aggregation, speed tests, model fetching, and usage and balance queries. In direct mode the client connects on its own and does not use it. The global outbound proxy takes precedence, and the system proxy is the fallback. Official cards ignore the field.
+- **MCP Servers From a Pasted URL** (refs #11207, reported by @viorelbrisc; a269bb59f): Pasting or dropping a single http(s) address into "Paste a config" fills in an HTTP server draft with an empty name. Nothing is contacted or saved until the server is added. Not tested by hand in the packaged app.
+
+### Changed
+
+- **Tools Installed With mise** (refs #11194, reported by @maoxiao0314; 0368d77ac): Everything under `mise/installs` except Node's own directory belongs to mise: no in-app update, and uninstall points to mise. Packages installed with the npm of a Node that mise manages still update in place. Not tested against a real mise installation.
+
+### Fixed
+
+- **Qoder Cache Tokens Counted Twice** (refs #11187, reported by @lianzhichao; 5b3063403): Qoder includes cache reads and writes in `input_tokens` for every protocol, so they are now subtracted for Anthropic-protocol providers too. Transcripts are scanned once more after the update. Daily totals whose details were pruned, and records whose transcripts are gone, stay as they are.
+- **Codex Usage Under the Wrong Model** (refs #11188, reported by @aff1cdsd1124; bd0150877): The model in each `token_usage_record` is used instead of the current thread model, which had already changed when the model was switched during a running request such as `/compact`. Imported rows are not rewritten.
+- **Prices With More Than Four Decimals** (#11182, fixes #11181, reported by @qiushi-dev; f90fbe5b3): Prices imported from models.dev and similar sources can be edited and saved. OpenClaw model prices had the same limit at three decimals.
+- **Blank Models in Claude Code Usage** (refs #7160, reported by @Jack11111eee; b58297ca5): An empty model in a session log is stored as `unknown`, which also lets the request be matched with its routing record. Rows already imported are not changed.
+- **Failed Skill Imports and Backups** (ad3b6b565): Imports are copied to a staging directory first. A Skill that fails leaves nothing behind, the rest of the batch is imported, and the error names the Skill and the file. An update stops when its backup fails instead of replacing the directory.
+- **Leftovers of Interrupted Skill Copies** (refs #11202, reported by @yhpop; 915453ce3): Staging directories older than 24 hours are removed from the Skills directories of enabled apps at startup. Not tested by hand on Windows.
+- **Claude Code Auto Mode With OpenCode Go** (#11196, fixes #11193, reported by @SinCircle; 22cb10b7f): Thinking is turned off for the first-stage safety check, which has a small output budget, when the request sets no thinking option. Other requests are unchanged. Not tested in a long real session.
+- **ChatGPT Workspace Names in the Tray** (refs #11023, reported by @yaoyinbear; 091659c89): The card name and email are shortened before the workspace name, which is also added to the app row and the native menu title when another card has the same name.
+- **Pi Prompt Templates With Block Scalars** (#11204; e2354e05e): Descriptions using `|-`, `>-` and similar modifiers are read correctly and survive an edit.
+
+### Upgrade Notes
+
+- The first count of agent activity reads all Claude Code and Codex session logs on the device and can take a while. The report's "Craft" screen appears once it is done.
+- A global outbound proxy overrides the proxies of individual providers. Clear it to use different proxies per provider.
+- The database schema version is unchanged. Four tables are added for the annual report and are not included in cloud sync.
+
+## [4.0.66] - 2026-12-30
+
+Sessions can be resumed in a terminal on Windows, and the privacy filter accepts custom keyword and regex rules. Prices can be added directly from an unpriced request, and the interface is available in Brazilian Portuguese. Routing reports upstream errors sent in the middle of a stream to Claude Code, a damaged database can be restored from a backup at startup, and pruned OpenCode usage is no longer counted again.
+
+**Stats**: 75 commits | 373 files changed | +21383 insertions | -4660 deletions
+
+### Added
+
+- **Resuming Sessions on Windows** (#9338, fixes #9208, reported by @youyangkeji; 583de2e0a): The Resume button opens Windows Terminal, PowerShell or Command Prompt, following the preferred terminal, in the session's directory. Command Prompt is the fallback when that terminal can't be started. Commands run through PowerShell with the RemoteSigned policy. Covered by Windows CI, not tested by hand on a Windows desktop. Linux still copies the command.
+- **Custom Privacy Filter Rules** (#11111, #11118, fixes #11087, reported by @airline233; 8b1e2fba6, 884e83252): Keyword and regex rules with an optional placeholder each and a live preview from the real engine. Built-in rules can be browsed, turned off one by one and given their own placeholder; their patterns are read-only. Custom rules win when matches overlap. Only bracketed placeholders are exempt from later rules.
+- **Pricing From an Unpriced Request** (#11089, refs #9200, reported by @juxing009; c8ee9d0c4): "Unpriced" in the request details opens the add-pricing page with the billing model ID filled in and returns to the same request afterwards. Pricing lookup tries the full raw model ID first, so rows such as `vendor/model` and `model:tag` take effect.
+- **Brazilian Portuguese** (#11144; 6f4061556, bcb041af8, 7573f774f): Interface, tray, macOS localizations and README.
+- **Parameters for Typed Model IDs** (#11104, refs #10898, reported by @lqy007700; 0263bbd14, 6a5095e53): Leaving the model ID field after changing it fills the same known values as picking a model from the fetched list. Only empty values are filled.
+- **ChatGPT Workspace Names** (refs #11023, reported by @yaoyinbear; 7431a17ac): Accounts that share an email show the workspace name in Accounts, the account pickers, the official card and the tray. It is looked up after a successful quota query. Names of real business workspaces were not tested.
+- **Restoring a Damaged Database** (refs #5998, reported by @mumuxingxing1998; bb4af793a, 5a0fcea89): When the database file itself is damaged, startup offers the newest backup that passes an integrity check. The damaged file and its `-wal` / `-shm` are kept as `cc-switch.damaged-<time>.db`.
+- **Kimi K3.2 Flash Presets** (5907dbcbb, 5404bc649): Added for the Kimi open platform and Kimi For Coding, which now defaults to it.
+
+### Changed
+
+- **Apps Page** (#11014, #11140, #11159, fixes #10691, #11158, refs #10622, #11119, reported by @iSanae233, @wlndysky, @hqing8156-prog and @killServer0; c4c6674d5, 373b205dd, 26d6ac196): Desktop and command-line installs of an app share one row, with sources, updates and uninstall in the expanded details. A Status menu with Enabled, Hide only and Disabled replaces the switch and the hidden icon.
+- **CodeBuddy CLI Renamed to WorkBuddy Code** (#11167, fixes #10887, reported by @lwdreamroom; 31a960a9f): Display name only. The internal ID, commands, npm package and config directory are unchanged.
+- **Grok Build 2.x Installs** (#11103; 7f3b13e4e): The new unified install scripts are used, and their layout is recognized for source detection, version checks, updates and uninstall. Updating in WSL no longer falls back to the 1.x npm package.
+- **Quota on Cards** (#11113, refs #11112, reported by @CabbageD28; ff6503909, d8f3adb70): Cards with more than two limits show one limit per row with its own countdown and list all of them on click. The weekly limit Kimi no longer enforces is hidden.
+- **Skipping the Tutorial** (78ec6e4f8): A fresh install that skips before choosing apps enables only the detected apps, or every app when none is detected. Existing users keep their settings.
+- **Shorter Interface Text** (748eff087 to cc3d0d149): Notes in settings, provider forms and dialogs are shortened or moved into help tips.
+- **Icons and Sponsors** (refs #11063, reported by @lwdreamroom; 796ede5f7, f508489c2, c491ea778): The Kimi logo uses its official colors, and WahoAI links and copy are updated.
+
+### Fixed
+
+- **Upstream Errors Inside a Stream** (refs #10666, reported by @zydo; ac68adf69): Errors that OpenAI Chat and Gemini Native upstreams send inside an HTTP 200 stream end the Claude stream with an error event instead of `end_turn`, so the client retries. Streams cut off without any error behave as before.
+- **Empty Choices From GitHub Copilot** (refs #1678, reported by @xzjncu, with details from @BuWH; 4f7113071): An empty `choices` array is accepted for requests that ask for a single token, which `/model` sends before switching. Other requests still fail so that clients retry.
+- **OpenCode Usage Counted Again** (refs #7674, reported by @chentianxiong123, with details from @honestTai; 4b291a172): Pruning leaves a receipt for OpenCode messages, so an interrupted session is not imported and rolled up again. Totals that were already inflated are not corrected.
+- **MiniMax Pay-As-You-Go Quota** (c8610a39f): These keys no longer show a plan quota. The balance can be queried with an optional Admin Key, which is only sent to MiniMax's own hosts.
+- **Newer Kimi Code Logs** (refs #11117, reported by @OohLeeGen; dada5bd14): The thinking level is read from `profile.bind` and `config.update`, and the provider prefix is dropped from model names. Sessions active in the last 31 days are read once more.
+- **Repeated Balance Checks** (#11142, fixes #11141, reported by @hwl668; 1a860ed18): Refreshing the usage dashboard no longer makes every provider card query its balance.
+- **Credit Expiry Dates** (#11135, fixes #11134, reported by @yiumanlenong; 3078a45d5): Packages that don't count toward the WorkBuddy or WorkBuddy Code balance are left out.
+- **Last Minute of Today** (#11150, fixes #11149, reported by @baituoo; 6c2fb8c78): Custom usage ranges ending today run until 23:59:59.
+- **Restarting Codex on Windows** (#11044, fixes #11034, reported by @LtSeed; e0fc6dddf): Only the default profile is stopped. Instances started with their own `--user-data-dir` keep running.
+- **Codex Daemon Restart Button** (refs #7700, reported by @spancerxing, with details from @chenweilin0106; bbf0dc8f4): The button stays when the daemon's state can't be determined, and daemons started without `--managed-daemon` are recognized. Not tested on a real Windows + WSL machine.
+- **Compaction After Switching to Kimi** (#11127, fixes #11126, reported by @RerrentLinden; 1ad1a477c): Later retries build on the request already rewritten for the provider, so a removed `tool_choice` is not sent again.
+- **Official Codex Cards With WebSocket Turned Off** (#11148; 9825d1612): Can be selected for routing right after the first import.
+- **Fetching Models From Custom Paths** (refs #11155, reported by @1q18; c767fe0c1): `{base}/models` is tried after `/v1/models` returns 404 or 405 for base URLs with a custom path.
+- **DeepSeek Harness Output Limits** (refs #9330, reported by @WuFan-sl; 03cb977ce): Presets no longer declare a maximum output that leaves no room for messages, which made switching fail with `MODEL_SWITCH_COMPACTION_FAILED`. Saved providers are unchanged.
+- **Deep Link Imports When Switching Fails** (refs #10665, reported by @zydo; 5be0a334c): The import is kept and the switch error is shown separately, so a retry no longer adds a duplicate.
+- **Deep Link Icons With IPv6 Fake-IP** (refs #10455, reported by @Ketooooooo, with details from @Sunne927; c5a991cf4): The default IPv6 fake-ip prefixes of Clash Verge Rev and Mihomo are accepted.
+- **Startup Dialog Language** (refs #5998; afa37ae5c): Startup error dialogs follow the interface language instead of `LANG`. They are available in Chinese and English.
+- **Antigravity Icon** (#11114, fixes #11109, reported by @suspiral; 0e1191b52): Drawn without masks and blur filters, so it stays sharp at small sizes on macOS.
+
+### Upgrade Notes
+
+- Saved Kimi For Coding providers are not changed. In Claude Desktop, map Sonnet, Opus and Haiku to `k3.2-flash`: according to Kimi, unknown model names stop falling back on 2026-12-31. In other apps, replace `kimi-for-coding` with `k3.2-flash` (`k3.2-flash[1m]` in Claude Code when the `[1m]` suffix is used) before it is retired on 2027-01-12.
+- DeepSeek Harness providers that are already saved keep their output limits. Clear "Max output tokens" on the affected models if switching to them fails.
+- The database schema is unchanged.
+
+## [4.0.65] - 2026-12-28
+
+Grok Build Desktop (formerly Cursor) is managed under the existing Grok Build app, covering accounts, third-party keys, MCP, plugins and usage. Usage can be exported to Excel and CSV. Background Claude Code and agy runs follow the system proxy, Codex keeps its image tool in routing and aggregation, and Claude Code recovers when a chat template rejects system messages in the middle of a conversation.
+
+**Stats**: 25 commits | 203 files changed | +16314 insertions | -933 deletions
+
+### Added
+
+- **Grok Build Desktop** (#10418, refs #9452; f346916d5): Detected next to the CLI on the Apps page. Sign-ins of the desktop app can be saved and switched from Accounts; the snapshots are private files on this device and are not synced. A third-party card can also write its key, base URL and model to the desktop app, off by default and set per card; those requests go through the vendor's servers. MCP servers and plugins are applied to both, and entries the user added by hand are left alone. A restart is offered when needed, and the app is never force-killed.
+- **Grok Build Desktop Usage** (6c1400001): A `stop` hook in `~/.cursor/hooks.json` appends the model and token counts of each turn to a local file, which is imported as a usage source. Subagent usage comes from the desktop daemon log and is only counted while every model call in progress belongs to a subagent. Conversation content is never recorded. The switch is on by default and shown only when the desktop app is installed.
+- **Usage Export** (#10732, fixes #10357; 0a3490bcb): Usage settings can save the current filter results or all history as an Excel workbook or a CSV of the request logs. Request details are read in batches, the file is written to a temporary file first, and API keys in provider error messages are redacted.
+- **Upstream Streaming for Antigravity** (#10768, refs #10494; 0a1f5d2cf): Third-party cards can force streaming or non-streaming upstream requests in routing and aggregation modes. Responses are restored to the shape the client asked for.
+- **WahoAI Presets** (d00c72d6f): Presets for all supported apps. Requests have not been tested with a real key.
+
+### Changed
+
+- **System Proxy for Background Runs** (refs #11062; 46d551f11, b7c59a4f3): With no global outbound proxy and no proxy variable set, Claude Code and agy processes started in the background get the macOS / Windows system proxy. SOCKS-only and PAC proxies are not covered, and the setting's hint now says so.
+- **Provider Headers in Codex Routing** (#8800; 11de586dd): The `http_headers` of the provider actually selected are sent when forwarding. Official accounts receive none.
+- **Fetching Antigravity Models** (#10768; 0a1f5d2cf): The card's custom headers are sent, and redirects are not followed when they are. A 401 / 403 HTML page points to the API URL and access restrictions instead of the key.
+- **Zero and Negative Balances in the Tray** (#11079; 5667438b8): Rendered inline on the right like positive balances, without an empty progress bar.
+- **MSI Install Directory** (#11088, fixes #9143; 162a8245c): Confirming the installer's Change... dialog appends the `CC Switch` subfolder unless the path already ends with it.
+- **StepFun and Step Code Logo** (refs #11063; 4c8d44907): Updated to the new official mark.
+- **OspreyAI Removed** (94d939c23): The presets, sponsor entry and icon are gone. Saved providers keep working.
+
+### Fixed
+
+- **Codex Image Tool Missing** (#8800, fixes #8797; 11de586dd): `x-openai-actor-authorization` is copied into the local provider table so Codex offers the tool. The marker is removed when forwarding.
+- **System Messages Rejected by Chat Templates** (refs #7221; 006058604): When llama.cpp or vLLM answers "System message must be at the beginning." to a request with system entries in `messages`, a `capability_rejected:` token is added to the error so Claude Code retries with user messages. Requests are unchanged.
+- **GitHub Copilot Thinking in Claude Code** (refs #11071; eb7d8f535): `reasoning_text` is read in streaming and non-streaming Chat responses.
+- **Unpriced Model IDs** (refs #11072; d0d728382): IDs that spell the version dot as a dash, such as `kimi-k3-2-flash`, are priced as the dotted model when nothing else matches. Request logs still kept at $0 are repriced at startup. `claude-*` and `gpt-*` are skipped.
+- **Unfinished Usage Logs** (refs #10960; 8f6f6cd92): Streaming responses are sent without the upstream `Content-Length`, so interrupted and empty streams are logged correctly.
+- **Antigravity MCP Fields** (#10682, fixes #10680; cfba9a072): Auth fields Antigravity ignores are no longer written, with a notice in the editor and the list, and `enabled_tools` / `disabled_tools` are written as `enabledTools` / `disabledTools`.
+- **Antigravity Thinking Levels in Direct Mode** (#11077, fixes #11076; bc336914c, fe7e6b53f): Levels are published for `gemini-helium` and `gemini-3.8-flash`, verified with agy CLI 1.6.4.
+- **Step Code Install Source** (#11092, fixes #11091; ac60b8dc9): Installs from the official script are recognized instead of showing "Unknown source".
+- **ZCode Thinking Turned Off** (#11033; 4a826e115): Recorded as `none`. Existing rows without a value are filled in once more.
+- **Card Quota Layout** (770cd0071, 425bb4420): Cards with three limits have no extra gaps, and only the percentage is colored in German and Turkish.
+- **Tests** (82c990867, 791e68f51): The desktop usage hook test accepts PowerShell's behavior when the script is missing.
+
+### Upgrade Notes
+
+- With Grok Build Desktop installed, a usage hook is added to `~/.cursor/hooks.json` by default, and MCP servers and plugins enabled for Grok Build are also written to the desktop app.
+- Antigravity providers using `gemini-helium` or `gemini-3.8-flash` in direct mode need to be saved again, and agy restarted, before thinking levels take effect.
+- The database schema is unchanged.
+
 ## [4.0.64] - 2026-12-27
 
 Apps and shared features can be turned off: CC Switch then neither shows them nor touches client files for them. Step Code joins as the 20th app. Managed ChatGPT accounts keep their access token across restarts and stay on their own workspace. An upgrade that cannot back up the database stops and asks, and syncing no longer deletes an app's own Skill that shares a name with a managed one.

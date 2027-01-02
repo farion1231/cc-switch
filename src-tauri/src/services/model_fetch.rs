@@ -4,6 +4,7 @@
 //! 主要面向第三方聚合站（硅基流动、OpenRouter 等），以及把 Anthropic
 //! 协议挂在兼容子路径上的官方供应商（DeepSeek、Kimi、智谱 GLM 等）。
 
+use crate::proxy::providers::is_origin_only_url;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, AUTHORIZATION, USER_AGENT};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -179,6 +180,7 @@ pub async fn fetch_models(
     api_format: Option<&str>,
     request_headers: Option<&BTreeMap<String, String>>,
     include_non_chat_models: bool,
+    proxy_url: Option<&str>,
 ) -> Result<Vec<FetchedModel>, String> {
     let candidates = if api_format == Some("google-generative-ai")
         && models_url_override.is_none()
@@ -210,9 +212,9 @@ pub async fn fetch_models(
         );
         // 重定向到其他主机时，reqwest 不会剥掉供应商自定义的凭据头。
         let client = if request_headers.is_some_and(|headers| !headers.is_empty()) {
-            crate::proxy::http_client::no_redirect_for_url(url)?
+            crate::proxy::http_client::no_redirect_for_provider(url, proxy_url)?
         } else {
-            crate::proxy::http_client::get_for_url(url)
+            crate::proxy::http_client::get_for_provider(url, proxy_url)?
         };
         let request = client
             .get(url)
@@ -476,7 +478,8 @@ fn build_model_fetch_headers(
 /// 2. baseURL 拼 `/v1/models`；若已以版本段 `/v{N}` 结尾（`/v1`、智谱
 ///    `/api/coding/paas/v4` 等），版本号已在路径里，改拼 `/models`
 /// 3. 版本段非 `/v1`（如 `/v4`）时再追加 `/v1/models` 作为兜底次候选
-/// 4. 若 baseURL 命中 [`KNOWN_COMPAT_SUFFIXES`]，剥离后缀再拼 `/v1/models`、`/models`
+/// 4. 若 baseURL 命中 [`KNOWN_COMPAT_SUFFIXES`]，剥离后缀再拼 `/v1/models`、`/models`；
+///    否则 baseURL 带自定义路径（如 `https://host/openai`）时追加 `{base}/models`
 ///
 /// 结果已去重且保持首次出现顺序。
 pub fn build_models_url_candidates(
@@ -537,6 +540,11 @@ pub fn build_models_url_candidates(
                 candidates.push(format!("{root}/compatible-mode/v1/models"));
             }
         }
+    } else if !is_origin_only_url(trimmed) {
+        // 自定义路径前缀：Codex 直连和本地路由都直接拼 `{base}/responses` 等、不补
+        // `/v1`，模型列表也可能就在 `{base}/models`（#11155）。纯域名不试：那里的
+        // `/models` 多半是网页。
+        candidates.push(format!("{trimmed}/models"));
     }
 
     // 候选最多 4 条，线性去重即可，不值得上 HashSet。
@@ -583,6 +591,212 @@ fn ends_with_version_segment(url: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+/// Codex「从上游地址拉取模型列表」的探测结果。
+///
+/// 探测请求使用 `{base}/models?format=codex&client_version=<本机 CLI 版本>`。
+/// 只有 `models[]` 每条都带上游目录正文里的共有字段才算支持。
+/// Codex 本地补上的 `base_instructions` 等不要求。普通模型列表算不支持。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CodexRemoteCatalogProbe {
+    Supported,
+    Unsupported,
+    AuthFailed,
+    Unreachable,
+}
+
+/// 只看状态码就能定的结果：5xx 是暂时连不上，401 / 403 是鉴权失败。
+fn classify_codex_remote_catalog_status(status: StatusCode) -> Option<CodexRemoteCatalogProbe> {
+    if status.is_server_error() {
+        Some(CodexRemoteCatalogProbe::Unreachable)
+    } else if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+        Some(CodexRemoteCatalogProbe::AuthFailed)
+    } else {
+        None
+    }
+}
+
+fn classify_codex_remote_catalog_response(
+    status: StatusCode,
+    body: &str,
+) -> CodexRemoteCatalogProbe {
+    if let Some(result) = classify_codex_remote_catalog_status(status) {
+        return result;
+    }
+    if body.contains("API_KEY_INVALID") || body.contains("未提供令牌") {
+        return CodexRemoteCatalogProbe::AuthFailed;
+    }
+    if !status.is_success() {
+        return CodexRemoteCatalogProbe::Unsupported;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return CodexRemoteCatalogProbe::Unsupported;
+    };
+    if value.get("models").is_some_and(is_codex_catalog_models) {
+        CodexRemoteCatalogProbe::Supported
+    } else {
+        CodexRemoteCatalogProbe::Unsupported
+    }
+}
+
+fn is_codex_catalog_models(value: &serde_json::Value) -> bool {
+    let Some(entries) = value.as_array() else {
+        return false;
+    };
+    !entries.is_empty() && entries.iter().all(is_codex_catalog_model)
+}
+
+fn is_codex_catalog_model(value: &serde_json::Value) -> bool {
+    let Some(model) = value.as_object() else {
+        return false;
+    };
+    nonempty_str(model, "slug")
+        && nonempty_str(model, "display_name")
+        && nonempty_str(model, "shell_type")
+        && nonempty_str(model, "visibility")
+        && is_bool(model, "supported_in_api")
+        && is_bool(model, "support_verbosity")
+        && is_bool(model, "include_apps_usage_instructions")
+        && is_number(model, "priority")
+        && is_number(model, "context_window")
+        && is_number(model, "max_context_window")
+        && reasoning_levels(model.get("supported_reasoning_levels"))
+        && truncation_policy(model.get("truncation_policy"))
+        && string_array(model.get("experimental_supported_tools"))
+        && string_array(model.get("input_modalities"))
+        && model_messages(model.get("model_messages"))
+}
+
+fn nonempty_str(object: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+    object
+        .get(key)
+        .and_then(|value| value.as_str())
+        .is_some_and(|text| !text.is_empty())
+}
+
+fn is_bool(object: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+    object.get(key).is_some_and(serde_json::Value::is_boolean)
+}
+
+fn is_number(object: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool {
+    object.get(key).is_some_and(serde_json::Value::is_number)
+}
+
+fn string_array(value: Option<&serde_json::Value>) -> bool {
+    value
+        .and_then(|value| value.as_array())
+        .is_some_and(|items| items.iter().all(|item| item.as_str().is_some()))
+}
+
+fn reasoning_levels(value: Option<&serde_json::Value>) -> bool {
+    let Some(items) = value.and_then(|value| value.as_array()) else {
+        return false;
+    };
+    items.iter().all(|item| {
+        let Some(level) = item.as_object() else {
+            return false;
+        };
+        nonempty_str(level, "effort") && nonempty_str(level, "description")
+    })
+}
+
+fn truncation_policy(value: Option<&serde_json::Value>) -> bool {
+    let Some(policy) = value.and_then(|value| value.as_object()) else {
+        return false;
+    };
+    nonempty_str(policy, "mode") && is_number(policy, "limit")
+}
+
+fn model_messages(value: Option<&serde_json::Value>) -> bool {
+    let Some(messages) = value.and_then(|value| value.as_object()) else {
+        return false;
+    };
+    nonempty_str(messages, "instructions_template")
+}
+
+/// 探测上游是否提供 Codex 能直接使用的模型目录。连不上时不把结果当成「不支持」。
+///
+/// 请求头对齐本机 Codex 拉 `/models` 时的身份：`Authorization: Bearer`、
+/// `originator: codex_cli_rs`、`User-Agent: codex_cli_rs/<version>`。
+pub async fn probe_codex_remote_model_catalog(
+    url: &str,
+    api_key: &str,
+    client_version: &str,
+) -> CodexRemoteCatalogProbe {
+    let Ok(headers) = codex_catalog_probe_headers(api_key, client_version) else {
+        return CodexRemoteCatalogProbe::AuthFailed;
+    };
+    let response = match crate::proxy::http_client::get_for_url(url)
+        .get(url)
+        .headers(headers)
+        .timeout(Duration::from_secs(FETCH_TIMEOUT_SECS))
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            // 地址上的查询参数可能带令牌，日志里不留 URL。
+            log::debug!(
+                "[ModelFetch] Codex catalog probe failed: {}",
+                error.without_url()
+            );
+            return CodexRemoteCatalogProbe::Unreachable;
+        }
+    };
+    let status = response.status();
+    // 状态码已经说明结果的，不必等正文（正文读到一半断了也不该把 401 当成连不上）。
+    if let Some(result) = classify_codex_remote_catalog_status(status) {
+        return result;
+    }
+    let body = match response.text().await {
+        Ok(body) => body,
+        Err(error) => {
+            log::debug!(
+                "[ModelFetch] Codex catalog probe could not read response: {}",
+                error.without_url()
+            );
+            return CodexRemoteCatalogProbe::Unreachable;
+        }
+    };
+    classify_codex_remote_catalog_response(status, &body)
+}
+
+/// Codex CLI 拉模型列表时带的身份头。`client_version` 在 URL 上，不在头里。
+fn codex_catalog_probe_headers(api_key: &str, client_version: &str) -> Result<HeaderMap, ()> {
+    if api_key.is_empty() {
+        return Err(());
+    }
+    let Ok(authorization) = HeaderValue::from_str(&format!("Bearer {api_key}")) else {
+        return Err(());
+    };
+    let user_agent = codex_probe_user_agent(client_version);
+    let Ok(user_agent) = HeaderValue::from_str(&user_agent) else {
+        return Err(());
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(AUTHORIZATION, authorization);
+    headers.insert(
+        HeaderName::from_static("originator"),
+        HeaderValue::from_static("codex_cli_rs"),
+    );
+    headers.insert(USER_AGENT, user_agent);
+    Ok(headers)
+}
+
+fn codex_probe_user_agent(client_version: &str) -> String {
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let os = match std::env::consts::OS {
+        "macos" => "Mac OS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    };
+    format!("codex_cli_rs/{client_version} ({os}; {arch})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -610,6 +824,7 @@ mod tests {
             Some("google-generative-ai"),
             Some(&headers),
             false,
+            None,
         )
         .await;
         server.abort();
@@ -641,12 +856,132 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let headers = BTreeMap::from([("X-Tenant-Key".into(), "tenant-secret".into())]);
-        let models = fetch_models(&base, "key", false, None, None, None, Some(&headers), false)
-            .await
-            .unwrap();
+        let models = fetch_models(
+            &base,
+            "key",
+            false,
+            None,
+            None,
+            None,
+            Some(&headers),
+            false,
+            None,
+        )
+        .await
+        .unwrap();
         server.abort();
         assert_eq!(models.len(), 1);
         assert_eq!(models[0].id, "first");
+    }
+
+    fn codex_catalog_body(model: &str) -> String {
+        format!(r#"{{"models":[{model}]}}"#)
+    }
+
+    /// 上游 `/models` 正文里每条模型都有的字段。不含 Codex 本地补上的项。
+    fn codex_catalog_model(reasoning: &str) -> String {
+        format!(
+            r#"{{
+                "slug":"gpt-6.2-sol",
+                "display_name":"GPT-6.2 Sol",
+                "shell_type":"shell_command",
+                "visibility":"list",
+                "supported_in_api":true,
+                "support_verbosity":false,
+                "include_apps_usage_instructions":true,
+                "priority":1,
+                "context_window":500000,
+                "max_context_window":500000,
+                "supported_reasoning_levels":{reasoning},
+                "truncation_policy":{{"mode":"tokens","limit":10000}},
+                "experimental_supported_tools":[],
+                "input_modalities":["text","image"],
+                "model_messages":{{"instructions_template":"You are Codex"}}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn codex_remote_catalog_probe_requires_the_captured_catalog_shape() {
+        let model = codex_catalog_model(r#"[{"effort":"low","description":"Fast responses"}]"#);
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::OK, &codex_catalog_body(&model)),
+            CodexRemoteCatalogProbe::Supported
+        );
+        // 推理档位可以为空，也不要求 Codex 本地补上的字段。
+        let sparse = codex_catalog_model("[]");
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::OK, &codex_catalog_body(&sparse)),
+            CodexRemoteCatalogProbe::Supported
+        );
+        // 普通 /models 不是这份目录。
+        assert_eq!(
+            classify_codex_remote_catalog_response(
+                StatusCode::OK,
+                r#"{"data":[{"id":"gpt-5.4"}]}"#
+            ),
+            CodexRemoteCatalogProbe::Unsupported
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(
+                StatusCode::OK,
+                r#"{"models":[{"slug":"glm-4.7"}]}"#
+            ),
+            CodexRemoteCatalogProbe::Unsupported
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(
+                StatusCode::OK,
+                r#"{"models":[{"slug":"gpt-5.4","visibility":"list"}]}"#
+            ),
+            CodexRemoteCatalogProbe::Unsupported
+        );
+        let mut missing_policy: serde_json::Value =
+            serde_json::from_str(&codex_catalog_body(&model)).unwrap();
+        missing_policy["models"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("truncation_policy");
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::OK, &missing_policy.to_string()),
+            CodexRemoteCatalogProbe::Unsupported
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::OK, r#"{"models":[]}"#),
+            CodexRemoteCatalogProbe::Unsupported
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(
+                StatusCode::OK,
+                r#"{"error":{"message":"missing"}}"#
+            ),
+            CodexRemoteCatalogProbe::Unsupported
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::NOT_FOUND, "missing"),
+            CodexRemoteCatalogProbe::Unsupported
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::BAD_GATEWAY, "API_KEY_INVALID"),
+            CodexRemoteCatalogProbe::Unreachable
+        );
+        // 401 / 403 / 5xx 不看正文就能定（正文读不完也一样）。
+        assert_eq!(
+            classify_codex_remote_catalog_status(StatusCode::FORBIDDEN),
+            Some(CodexRemoteCatalogProbe::AuthFailed)
+        );
+        assert_eq!(classify_codex_remote_catalog_status(StatusCode::OK), None);
+        assert_eq!(
+            classify_codex_remote_catalog_response(StatusCode::UNAUTHORIZED, "nope"),
+            CodexRemoteCatalogProbe::AuthFailed
+        );
+        assert_eq!(
+            classify_codex_remote_catalog_response(
+                StatusCode::UNAUTHORIZED,
+                r#"{"error":{"code":"","message":"未提供令牌 (request id: x)","type":"packy_api_error"}}"#
+            ),
+            CodexRemoteCatalogProbe::AuthFailed
+        );
     }
 
     #[test]
@@ -964,7 +1299,37 @@ mod tests {
     #[test]
     fn test_candidates_no_suffix_no_strip() {
         let c = build_models_url_candidates("https://openrouter.ai/api", false, None).unwrap();
-        assert_eq!(c, vec!["https://openrouter.ai/api/v1/models"]);
+        assert_eq!(
+            c,
+            vec![
+                "https://openrouter.ai/api/v1/models",
+                "https://openrouter.ai/api/models",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn custom_path_base_falls_back_to_models_without_v1() {
+        use axum::{routing::get, Json, Router};
+        let list = |id: &'static str| {
+            get(move || async move { Json(serde_json::json!({"data": [{"id": id}]})) })
+        };
+        let app = Router::new()
+            .route("/openai/models", list("gateway-model"))
+            // 两个地址都有时仍以 /v1/models 为准
+            .route("/both/v1/models", list("v1-model"))
+            .route("/both/models", list("other-model"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        for path in ["/openai", "/openai/"] {
+            assert_eq!(
+                fetch_ids(&format!("{base}{path}"), None).await,
+                ["gateway-model"]
+            );
+        }
+        assert_eq!(fetch_ids(&format!("{base}/both"), None).await, ["v1-model"]);
     }
 
     #[test]
@@ -1184,12 +1549,14 @@ mod tests {
     }
 
     async fn fetch_ids(base: &str, models_url: Option<&str>) -> Vec<String> {
-        fetch_models(base, "key", false, models_url, None, None, None, false)
-            .await
-            .unwrap()
-            .into_iter()
-            .map(|m| m.id)
-            .collect()
+        fetch_models(
+            base, "key", false, models_url, None, None, None, false, None,
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect()
     }
 
     #[tokio::test]

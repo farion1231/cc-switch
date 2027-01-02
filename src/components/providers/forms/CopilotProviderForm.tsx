@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
@@ -31,6 +32,7 @@ import type { ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory, ProviderMeta } from "@/types";
 import {
   COPILOT_API_FORMATS,
+  COPILOT_PROVIDER_TYPES,
   COPILOT_OFFICIAL_PRESET_ID,
   COPILOT_REASONING_EFFORTS,
   applyCopilotApiFormat,
@@ -88,6 +90,8 @@ import {
 } from "./FetchedModelPicker";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import type { ProviderFormProps } from "./ProviderForm";
 
 const PRESETS = [
@@ -361,6 +365,7 @@ export function CopilotProviderForm({
   );
   const [fetchedModels, setFetchedModels] = useState<FetchedModel[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
   const { data: existing } = useProvidersQuery("copilot");
   const preset =
@@ -416,7 +421,13 @@ export function CopilotProviderForm({
   const apiKey = provider.apiKey ?? "";
   const credential = apiKey.trim() || provider.bearerToken?.trim() || "";
   const providerType = provider.type || "openai";
-  const apiFormat = copilotApiFormatOf(provider);
+  // 用户在 Copilot 里加的类型（如 google）表单没有对应格式，照原样显示，不冒充 OpenAI。
+  const nativeType = (COPILOT_PROVIDER_TYPES as readonly string[]).includes(
+    providerType,
+  )
+    ? undefined
+    : providerType;
+  const apiFormat = nativeType ?? copilotApiFormatOf(provider);
   const duplicate =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(existing?.providers ?? {}, cardId);
@@ -510,6 +521,7 @@ export function CopilotProviderForm({
         apiFormat:
           providerType === "anthropic" ? "anthropic-messages" : undefined,
         requestHeaders,
+        proxyUrl: proxyUrl.trim() || undefined,
       },
     )
       .then((result) => {
@@ -528,9 +540,10 @@ export function CopilotProviderForm({
       .finally(() => {
         if (generation === fetchGeneration.current) setIsFetchingModels(false);
       });
-  }, [baseUrl, credential, headersKey, providerType, t]);
+  }, [baseUrl, credential, headersKey, providerType, proxyUrl, t]);
 
-  // 选中的模型按 Pi 预设和 models.dev 补上下文 / 输出上限（只补没填的）
+  const typedModelId = useTypedModelId();
+  // 选中或手打的模型按 Pi 预设和 models.dev 补上下文 / 输出上限（只补没填的）
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: piPresetModelSources,
@@ -601,6 +614,7 @@ export function CopilotProviderForm({
         setCategory(next?.category ?? "custom");
         setOfficialModel("");
         setReasoningEffort("");
+        setProxyUrl("");
         const nextConnection: Connection =
           next && "provider" in next.settingsConfig
             ? structuredClone({
@@ -637,6 +651,7 @@ export function CopilotProviderForm({
       const meta: ProviderMeta = { ...(initialData?.meta ?? {}) };
       delete meta.githubAccountId;
       delete meta.authBinding;
+      delete meta.proxyUrl;
       if (isOfficial && accountId) {
         meta.authBinding = {
           source: "managed_account",
@@ -644,6 +659,7 @@ export function CopilotProviderForm({
           accountId,
         };
       }
+      const nextMeta = isOfficial ? meta : withProviderProxy(meta, proxyUrl);
       const model = officialModel.trim();
       const settingsConfig = isOfficial
         ? // 官方卡只用 GitHub 登录：不留任何自带模型字段
@@ -655,7 +671,7 @@ export function CopilotProviderForm({
       await onSubmit({
         ...identity,
         name: identity.name.trim(),
-        meta,
+        meta: nextMeta,
         providerKey: isOfficial ? undefined : isEdit ? providerId : cardId,
         presetId: presetId === "custom" ? undefined : presetId,
         presetCategory: category,
@@ -722,7 +738,7 @@ export function CopilotProviderForm({
       hint={
         isEdit
           ? t("opencode.providerKeyLockedHint")
-          : t("copilot.form.providerIdHint", { id: cardId || "my-provider" })
+          : t("copilot.form.providerIdHint")
       }
       error={errorFor("copilot-provider-id")}
     />
@@ -813,6 +829,7 @@ export function CopilotProviderForm({
                       onChange={(e) =>
                         updateModel(index, { id: e.target.value })
                       }
+                      {...typedModelId((id) => fillModelMetadataFor(id))}
                       placeholder="model-id"
                       aria-label={t("opencode.modelId")}
                       aria-required
@@ -959,9 +976,7 @@ export function CopilotProviderForm({
               : t("copilot.form.byokTitle")
           }
         >
-          {isOfficial
-            ? t("copilot.form.officialHint")
-            : t("copilot.form.byokHint")}
+          {isOfficial ? t("copilot.form.officialHint") : null}
         </Notice>
         <fieldset
           disabled={busy || (!isOfficial && Boolean(textError))}
@@ -1027,6 +1042,9 @@ export function CopilotProviderForm({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
+                    {nativeType && (
+                      <SelectItem value={nativeType}>{nativeType}</SelectItem>
+                    )}
                     {COPILOT_API_FORMATS.map((format) => (
                       <SelectItem key={format.id} value={format.id}>
                         {format.label}
@@ -1094,6 +1112,12 @@ export function CopilotProviderForm({
                     provider: nextProvider,
                   });
                 }}
+              />
+              <ProviderProxyField
+                id="copilot-provider-proxy-url"
+                value={proxyUrl}
+                onChange={setProxyUrl}
+                directOnly
               />
               {modelList}
               {reasoningEffortField}

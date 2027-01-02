@@ -17,6 +17,8 @@ The two drawers each go their own way. If you **switch frequently between offici
 
 (Older Codex versions also filtered the history list by the current tag, so sessions in the other drawer didn't show up at all; 0.167 made them read-only. Since 0.168 it behaves as described above.)
 
+Separately, sessions created by Codex 0.168 or later record the ChatGPT account that created them, and the resume list shows only the sessions of the account you're signed in with. That has nothing to do with the provider tag, so this switch can't fix it; see [Scenario G](#scenario-g-you-changed-official-accounts-or-signed-out---old-sessions-vanish-from-the-resume-list) for how to get them back.
+
 **This switch exists to eliminate that fragmentation**: it makes the official subscription run under the `custom` tag too, so official and third-party sessions merge into one drawer, and whichever provider you switch to, old sessions resume on the currently selected provider.
 
 > ✅ **One important premise that runs through this whole guide, please remember it first**: this feature (unify / migrate / restore) **only ever rewrites that one classification tag `model_provider` in your session records, and it automatically makes a backup of the original file before every rewrite**. It never deletes, clears, or overwrites a single line of your conversations. So whenever this guide later mentions "some sessions didn't follow the switch / can't be found," it almost always means "they've been sorted into the other drawer," not "the data is gone." If you're truly worried, jump straight to the [symptom reference table](#i-feel-like-my-sessions-are-gone-symptom-reference-table) and [verify the files are still there by hand](#verify-by-hand-your-session-files-are-still-on-disk-the-most-important-section).
@@ -216,7 +218,7 @@ Only the "disable + check restore" path pops a result toast. The toasts you may 
 
 ## "I feel like my sessions are gone?" symptom reference table
 
-The six scenarios below are the situations where users most easily believe "sessions are gone." **The truth in every one is: the data is intact, it's just sorted into the other drawer.** Use this table to locate your symptom first, then read the detailed explanation below.
+The seven scenarios below are the situations where users most easily believe "sessions are gone." **The truth in every one is: the data is intact.** The first six come down to the drawers, the last one to the account you're signed in with. Use this table to locate your symptom first, then read the detailed explanation below.
 
 | Scenario | What you see | The data truth | One-line fix |
 |---|---|---|---|
@@ -226,6 +228,7 @@ The six scenarios below are the situations where users most easily believe "sess
 | **D** New sessions didn't return to official after restore | New sessions from the unified period stay in the third-party group | They're in the `custom` drawer, untouched by design | Switch to a third-party provider before resuming |
 | **E** Toast "no restorable backup" | Restore "failed" | Usually nothing was ever migrated, sessions are in the original drawer | The official sessions have been in the official group all along; nothing to restore |
 | **F** Toast "switch was re-enabled, restore skipped" | Restore refused | Prevents a torn data state, nothing was changed | Fully turn off the switch first, then restore |
+| **G** Changed official accounts or signed out | Old sessions vanish from the resume list | Files intact, Codex lists only the current account's sessions | Switch back to the original account, or resume the session from CC Switch's session manager |
 
 ### Scenario A: You enabled the switch but didn't check migration -> old official sessions "didn't follow the switch"
 
@@ -296,6 +299,17 @@ In all three cases, no session was deleted.
 **The truth**: this is a safeguard against putting your data into a "torn" state, and again no sessions are lost. The restore action is "flip session tags from `custom` back to `openai`," but if the switch is on again at this moment, the live config is routing to `custom`—flipping history back to `openai` on one side while new sessions land in `custom` on the other would artificially tear sessions in two. So when CC Switch detects "the switch is on again," it **deliberately abandons this restore and changes nothing**. Sessions stay as they are, with no deletion or corruption.
 
 **What to do**: to truly restore, **turn the switch off and keep it off** (don't immediately turn it back on), then do disable + check restore; to keep things unified, don't restore, and let the sessions stay in the `custom` shared drawer for normal use.
+
+### Scenario G: You changed official accounts or signed out -> old sessions vanish from the resume list
+
+**Symptom**: after you switch to another official account, or connect directly to a third-party provider without an official login, the original account's sessions are missing from `codex resume`.
+
+**The truth**: every session file is still there. Sessions created by Codex 0.168 or later record the ChatGPT account that created them, and the resume list shows only the sessions of the account you're signed in with. It goes by account, not by the `model_provider` tag, so this switch makes no difference either way.
+
+**What to do**:
+- To continue one of them: find it in CC Switch's session manager and click **Resume**.
+- To list them all again: switch back to the original account.
+- To keep seeing them on a third-party provider: turn on "Keep official login for direct switches" in the same block before you switch.
 
 **The overriding principle: CC Switch's unify / migrate / restore only ever changes a single tag field in a session, and automatically backs up before every rewrite. It never deletes your conversations. Didn't follow the switch / can't resume ≠ gone—switch back to the matching provider, or use the commands below to confirm with your own eyes.**
 

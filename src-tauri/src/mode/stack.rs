@@ -53,7 +53,8 @@ const DESKTOP_CODE_DIGITS: usize = 6;
 /// key 的最大长度：只是为了模型 id 不至于太长。
 const KEY_MAX_LEN: usize = 24;
 
-/// Claude Code 在没有 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 时按这个窗口算。
+/// 卡里没写 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 时，我们按这个窗口算并写给 Claude Code。不能
+/// 指望它自己的默认值：旧版对不认识的模型按 200K 算，新版（2.1.353 实测）按 1M。
 pub const CLAUDE_DEFAULT_WINDOW: u64 = 200_000;
 
 /// 给 `provider` 一个 key：登记过就用原来的（移除后重新加入，旧会话里的 id 继续有效），

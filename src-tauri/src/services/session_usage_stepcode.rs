@@ -19,6 +19,7 @@ pub(crate) const STEPCODE: Flavor = Flavor {
     hash_tag: "stepcode-session",
     label: "Step Code",
     model_usage_carrier: false,
+    usage_entries: false,
     title_slot: false,
     subagent_tool_results: false,
     step_auto_clm_usage: true,

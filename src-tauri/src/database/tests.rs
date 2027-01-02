@@ -1728,8 +1728,16 @@ fn model_pricing_seed_includes_gemini_4_neon() {
 
 #[test]
 fn model_pricing_repair_reverts_expired_promotions() {
+    // gemini-2.5-pro 有两种旧价：停用前的原价，和跟随 3.8 Flash 的介绍价
+    for first_pro_price in [["1.25", "10", "0.125", "0"], ["0.75", "3.75", "0.075", "0"]] {
+        check_expired_promotions_reverted(first_pro_price);
+    }
+}
+
+fn check_expired_promotions_reverted(first_pro_price: [&str; 4]) {
     // 2026-12-02：GPT-5.6 Sol 促销价、Gemini 4 Argon / Carbon 介绍价到期，gemini-2.5-pro 停用后按
-    // 3.8 Flash 计费。老库里停在旧价的行应被改回；用户手改过的行（这里是 gpt-5.6-low）不动。
+    // 3.8 Flash 计费；2027-01-01：Gemini 3.6 / 3.7 / 3.8 Flash 介绍价到期。
+    // 老库里停在旧价的行应被改回；用户手改过的行（这里是 gpt-5.6-low）不动。
     let db = Database::memory().expect("create memory db");
     let set = |conn: &rusqlite::Connection, id: &str, p: [&str; 4]| {
         conn.execute(
@@ -1752,7 +1760,10 @@ fn model_pricing_repair_reverts_expired_promotions() {
         for id in ["gemini-4-argon", "gemini-4-carbon"] {
             set(&conn, id, ["2.00", "10.00", "0.10", "0"]);
         }
-        set(&conn, "gemini-2.5-pro", ["1.25", "10", "0.125", "0"]);
+        for id in ["gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash"] {
+            set(&conn, id, ["0.75", "3.75", "0.075", "0"]);
+        }
+        set(&conn, "gemini-2.5-pro", first_pro_price);
     }
 
     // 跑两次：确认 repair 条目之间不会来回改（旧的「挂牌→促销」条目若还在，就会跟新条目互相覆盖）
@@ -1787,7 +1798,14 @@ fn model_pricing_repair_reverts_expired_promotions() {
     for id in ["gemini-4-argon", "gemini-4-carbon"] {
         assert_eq!(get(id), owned(["4.00", "20.00", "0.20", "0"]), "{id}");
     }
-    assert_eq!(get("gemini-2.5-pro"), owned(["0.75", "3.75", "0.075", "0"]));
+    for id in [
+        "gemini-3.6-flash",
+        "gemini-3.7-flash",
+        "gemini-3.8-flash",
+        "gemini-2.5-pro",
+    ] {
+        assert_eq!(get(id), owned(["1.50", "7.50", "0.15", "0"]), "{id}");
+    }
 }
 
 #[test]
@@ -1886,9 +1904,9 @@ fn model_pricing_seed_includes_gemini_3_8_flash() {
     assert_eq!(
         price,
         (
-            "0.75".to_string(),
-            "3.75".to_string(),
-            "0.075".to_string(),
+            "1.50".to_string(),
+            "7.50".to_string(),
+            "0.15".to_string(),
             "0".to_string(),
         )
     );

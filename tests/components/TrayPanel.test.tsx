@@ -215,10 +215,10 @@ describe("TrayPanel window layout", () => {
               },
               {
                 text: "Balance -24.96 CNY",
-                left: 0,
+                left: null,
                 warn: true,
                 resetsAt: null,
-                emphasis: null,
+                emphasis: "-24.96 CNY",
               },
             ],
             note: null,
@@ -228,14 +228,91 @@ describe("TrayPanel window layout", () => {
       ],
     });
     vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
-    renderPanel();
+    const { container } = renderPanel();
 
     const amount = await screen.findByText("82.10 CNY");
     expect(amount).toHaveClass("text-green-600");
     expect(amount.parentElement).toHaveTextContent("Balance 82.10 CNY");
     expect(amount.parentElement).not.toHaveClass("text-green-600");
-    expect(screen.getByText("Balance -24.96 CNY")).toHaveClass(
-      "text-amber-500",
+    const debt = screen.getByText("Balance -24.96 CNY");
+    expect(debt).toHaveClass("text-amber-500");
+    expect(debt.querySelector(".text-green-600")).toBeNull();
+    // 余额没有总额百分比，不画进度条
+    expect(container.querySelector("[data-app-row] .rounded-full")).toBeNull();
+  });
+
+  it("keeps the workspace name out of the truncated part when accounts share an email", async () => {
+    const provider = (workspace: string | null, hint: string) => ({
+      name: "OpenAI Official (me@example.com)",
+      hint,
+      workspace,
+      icon: null,
+      iconColor: null,
+      quota: null,
+    });
+    const name = "OpenAI Official (me@example.com)";
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          name: "Codex",
+          current: name,
+          currentWorkspace: "Acme",
+          rows: [
+            {
+              kind: "provider",
+              id: "prov:codex:acme",
+              text: `${name} · Acme (routing only)`,
+              enabled: true,
+              checked: true,
+              provider: provider("Acme", "Acme"),
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:renamed",
+              text: "Work",
+              enabled: true,
+              checked: false,
+              provider: provider("Beta", "me@example.com · Beta"),
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:domain",
+              text: name,
+              enabled: true,
+              checked: false,
+              provider: provider("example", "example"),
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:personal",
+              text: `${name} · me@example.com`,
+              enabled: true,
+              checked: false,
+              provider: provider(null, "me@example.com"),
+            },
+          ],
+        },
+      ],
+    });
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    renderPanel();
+
+    const app = await screen.findByRole("button", {
+      name: `Codex ${name} · Acme · Direct`,
+    });
+    // 名称单独一段、不参与收缩，前面的卡片名先省略
+    expect(screen.getByText("· Acme")).toHaveClass("shrink-0");
+    fireEvent.click(app);
+    expect(await screen.findByText("· Acme (routing only)")).toHaveClass(
+      "shrink-0",
+    );
+    expect(screen.getByText("· Beta")).toHaveClass("shrink-0");
+    // 名称正好是邮箱的一段时，副标题照样显示
+    expect(screen.getByText("example")).toBeVisible();
+    expect(screen.getByText(`${name} · me@example.com`)).toHaveClass(
+      "truncate",
     );
   });
 
@@ -1195,6 +1272,113 @@ describe("TrayPanel compact quota presentation", () => {
     grids.forEach((grid) => {
       expect(grid).toHaveAttribute("data-quota-grid", "4col");
     });
+  });
+
+  it("renders zero and negative balances inline like positive balances in both main and sub panels", async () => {
+    vi.mocked(trayPanelApi.layout).mockResolvedValue(undefined);
+    vi.mocked(trayPanelApi.placement).mockResolvedValue(windows);
+    vi.mocked(trayPanelApi.state).mockResolvedValue({
+      ...state,
+      apps: [
+        {
+          ...state.apps[0],
+          app: "codex",
+          name: "Codex",
+          current: "Zhipu GLM",
+          quota: {
+            lines: [
+              {
+                text: "余额 0.00 CNY",
+                left: null,
+                warn: true,
+                resetsAt: null,
+                emphasis: "0.00 CNY",
+              },
+            ],
+            note: null,
+            resetCredits: null,
+          },
+          rows: [
+            {
+              kind: "provider",
+              id: "prov:codex:deepseek",
+              text: "DeepSeek",
+              enabled: true,
+              checked: false,
+              provider: {
+                name: "DeepSeek",
+                hint: "platform.deepseek.com",
+                icon: null,
+                iconColor: null,
+                quota: {
+                  lines: [
+                    {
+                      text: "余额 4.16 CNY",
+                      left: null,
+                      warn: false,
+                      resetsAt: null,
+                      emphasis: "4.16 CNY",
+                    },
+                  ],
+                  note: null,
+                  resetCredits: null,
+                },
+              },
+            },
+            {
+              kind: "provider",
+              id: "prov:codex:zhipu",
+              text: "Zhipu GLM",
+              enabled: true,
+              checked: true,
+              provider: {
+                name: "Zhipu GLM",
+                hint: "open.bigmodel.cn",
+                icon: null,
+                iconColor: null,
+                quota: {
+                  lines: [
+                    {
+                      text: "余额 -24.96 CNY",
+                      left: null,
+                      warn: true,
+                      resetsAt: null,
+                      emphasis: "-24.96 CNY",
+                    },
+                  ],
+                  note: null,
+                  resetCredits: null,
+                },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container } = renderPanel();
+
+    // 主面板应用行：零余额同样收进右侧内联，不额外换行也不画进度条
+    const mainBalance = await screen.findByText("0.00 CNY");
+    expect(mainBalance).toHaveAttribute("title", "余额 0.00 CNY");
+    expect(mainBalance).toHaveClass("text-amber-600");
+    expect(screen.queryByText("余额 0.00 CNY")).toBeNull();
+
+    // 展开子面板：正余额和欠费统一收进标题行右侧，无进度条
+    fireEvent.click(screen.getByRole("button", { name: /Codex/ }));
+    const positive = await screen.findByText("4.16 CNY");
+    expect(positive).toHaveAttribute("title", "余额 4.16 CNY");
+    expect(positive).toHaveClass("text-green-600");
+
+    const negative = screen.getByText("-24.96 CNY");
+    expect(negative).toHaveAttribute("title", "余额 -24.96 CNY");
+    expect(negative).toHaveClass("text-amber-600");
+    expect(screen.queryByText("余额 -24.96 CNY")).toBeNull();
+    expect(
+      container.querySelector(
+        '[data-app-row] .rounded-full, [data-nav="sub"] .rounded-full',
+      ),
+    ).toBeNull();
   });
 
   it("shows every Antigravity window, widens the label column for long short labels, and draws used-mode bars as used", async () => {

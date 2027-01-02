@@ -120,6 +120,16 @@ describe("CopilotProviderForm", () => {
     ).toHaveTextContent("OpenAI Chat Completions");
   });
 
+  it("keeps a provider type added in Copilot itself", async () => {
+    const google = { ...byok, provider: { ...byok.provider, type: "google" } };
+    const submit = setup(google);
+    expect(
+      screen.getByRole("combobox", { name: "copilot.form.apiFormat" }),
+    ).toHaveTextContent("google");
+    const values = await save(submit);
+    expect(JSON.parse(values.settingsConfig)).toEqual(google);
+  });
+
   it("keeps the card reasoning effort out of the provider entry", async () => {
     const submit = setup({ ...byok, reasoningEffort: "none" });
     expect(

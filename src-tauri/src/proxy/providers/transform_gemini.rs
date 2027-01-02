@@ -7,6 +7,7 @@
 use super::codex_chat_common::{requires_gemini_thought_signature, GEMINI_SKIP_THOUGHT_SIGNATURE};
 use super::gemini_schema::build_gemini_function_declaration;
 use super::gemini_shadow::{GeminiAssistantTurn, GeminiShadowStore, GeminiToolCallMeta};
+use super::transform_responses::is_anthropic_web_search_tool;
 use crate::proxy::error::ProxyError;
 use crate::proxy::tool_media::{
     strip_and_clamp_media_from_tool_value, ToolMediaScope, TOOL_RESULT_MEDIA_ATTACHED_MARKER,
@@ -112,10 +113,14 @@ pub fn anthropic_to_gemini_with_shadow(
         result["generationConfig"] = generation_config;
     }
 
+    let mut dropped_all_tools = false;
     if let Some(tools) = body.get("tools").and_then(|value| value.as_array()) {
         let function_declarations: Vec<Value> = tools
             .iter()
-            .filter(|tool| tool.get("type").and_then(|value| value.as_str()) != Some("BatchTool"))
+            .filter(|tool| {
+                tool.get("type").and_then(|value| value.as_str()) != Some("BatchTool")
+                    && !is_anthropic_web_search_tool(tool)
+            })
             .map(|tool| {
                 build_gemini_function_declaration(
                     tool.get("name")
@@ -129,13 +134,19 @@ pub fn anthropic_to_gemini_with_shadow(
             })
             .collect();
 
-        if !function_declarations.is_empty() {
+        let has_functions = !function_declarations.is_empty();
+        if has_functions {
             result["tools"] = json!([{ "functionDeclarations": function_declarations }]);
         }
+        dropped_all_tools =
+            reject_unsupported_web_search(tools, body.get("tool_choice"), has_functions)?;
     }
 
-    if let Some(tool_config) = map_tool_choice(body.get("tool_choice"))? {
-        result["toolConfig"] = tool_config;
+    // A toolConfig without any function declaration is invalid.
+    if !dropped_all_tools {
+        if let Some(tool_config) = map_tool_choice(body.get("tool_choice"))? {
+            result["toolConfig"] = tool_config;
+        }
     }
 
     Ok(result)
@@ -1573,6 +1584,48 @@ pub(crate) fn extract_tool_call_meta(parts: &[Value]) -> Vec<GeminiToolCallMeta>
             ))
         })
         .collect()
+}
+
+/// Anthropic's hosted WebSearch runs on the server, which this bridge does not implement, so
+/// it is never declared as a function: the client has no such tool to execute.
+///
+/// Fails when the request exists only to search. Claude Code sends its searches with
+/// `tool_choice: auto` for most models and shows whatever text comes back as "Web search
+/// results", so quietly dropping the tool would pass off the model's memory as a real search.
+///
+/// Returns whether dropping WebSearch left the request without any tool.
+fn reject_unsupported_web_search(
+    tools: &[Value],
+    tool_choice: Option<&Value>,
+    has_functions: bool,
+) -> Result<bool, ProxyError> {
+    let mut hosted = tools
+        .iter()
+        .filter(|tool| is_anthropic_web_search_tool(tool))
+        .peekable();
+    if hosted.peek().is_none() {
+        return Ok(false);
+    }
+
+    let choice_type = tool_choice.and_then(|choice| {
+        choice
+            .as_str()
+            .or_else(|| choice.get("type").and_then(Value::as_str))
+    });
+    let forced_name = tool_choice
+        .filter(|_| choice_type == Some("tool"))
+        .and_then(|choice| choice.get("name"))
+        .and_then(Value::as_str);
+    let forces_search =
+        forced_name.is_some_and(|name| hosted.any(|tool| tool["name"].as_str() == Some(name)));
+
+    if forces_search || (!has_functions && choice_type != Some("none")) {
+        return Err(ProxyError::InvalidRequest(
+            "Web search is not available when Claude requests are routed to a Gemini Native provider"
+                .to_string(),
+        ));
+    }
+    Ok(!has_functions)
 }
 
 fn map_tool_choice(tool_choice: Option<&Value>) -> Result<Option<Value>, ProxyError> {

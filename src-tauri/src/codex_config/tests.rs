@@ -422,6 +422,36 @@ fn managed_chatgpt_login_matches_local_marker_and_workspace() {
         codex_live_auth_matches_managed_request("local-account-a", "access").unwrap(),
         "extra Codex CLI bookkeeping keys in tokens must not break ownership"
     );
+    // Codex 0.178 起第二个 ChatGPT 登录存在顶层，当前登录仍须认出来，刷新也不能丢掉它。
+    let mut two_logins = full_bundle.clone();
+    two_logins["session"] = json!({ "id": "current" });
+    two_logins["other_sessions"] = json!([{ "id": "second" }]);
+    crate::config::write_json_file(&get_codex_auth_path(), &two_logins)
+        .expect("write live auth with a second login");
+    assert!(
+        codex_live_auth_matches_managed_request("local-account-a", "access").unwrap(),
+        "a second login next to the current one must not break ownership"
+    );
+    let mut refreshed = full_bundle.clone();
+    refreshed["tokens"]["access_token"] = json!("access-2");
+    refreshed["tokens"]["refresh_token"] = json!("refresh-2");
+    assert!(sync_codex_managed_oauth_live_auth_after_refresh(
+        "local-account-a",
+        "refresh-secret",
+        &refreshed
+    )
+    .unwrap());
+    let synced: Value = read_json_file(&get_codex_auth_path()).unwrap();
+    assert_eq!(synced["tokens"], refreshed["tokens"]);
+    assert_eq!(synced["session"], two_logins["session"]);
+    assert_eq!(synced["other_sessions"], two_logins["other_sessions"]);
+    // 别种登录的凭据仍然不算托管账号的登录。
+    let mut with_pat = full_bundle.clone();
+    with_pat["personal_access_token"] = json!("pat");
+    assert!(!codex_live_auth_is_managed_chatgpt_login(
+        &with_pat,
+        "local-account-a"
+    ));
     crate::config::write_json_file(&get_codex_auth_path(), &full_bundle)
         .expect("restore managed live auth");
     let managed_id_token = full_bundle
@@ -4724,4 +4754,62 @@ fn gemini_native_catalog_enables_tool_search_while_anthropic_and_native_stay_off
         .map(|m| m["supports_search_tool"].as_bool().unwrap())
         .collect();
     assert_eq!(flags, vec![false, true, false]);
+}
+
+#[test]
+fn unified_session_backfill_keeps_disabled_websockets_without_the_generated_route() {
+    let mut settings = serde_json::json!({"config": r#"model_provider = "custom"
+model = "gpt-5"
+[model_providers.custom]
+name = "OpenAI"
+requires_openai_auth = true
+supports_websockets = false
+wire_api = "responses"
+"#});
+    strip_codex_unified_session_bucket_from_settings(&mut settings).unwrap();
+    let doc: toml::Table = toml::from_str(settings["config"].as_str().unwrap()).unwrap();
+    assert!(!doc.contains_key("model_provider"));
+    assert_eq!(doc["model"].as_str(), Some("gpt-5"));
+    let table = doc["model_providers"]["custom"].as_table().unwrap();
+    assert_eq!(table.len(), 1);
+    assert_eq!(table["supports_websockets"].as_bool(), Some(false));
+}
+
+#[test]
+fn remote_model_catalog_url_derives_from_base_url() {
+    let url = codex_remote_model_catalog_url_for_base("https://api.relay.example/v1").expect("url");
+    assert_eq!(url, "https://api.relay.example/v1/models?format=codex");
+    assert_eq!(
+        codex_models_probe_url_for_base("https://api.relay.example/v1", "0.177.3")
+            .expect("probe url"),
+        "https://api.relay.example/v1/models?format=codex&client_version=0.177.3"
+    );
+}
+
+#[test]
+fn remote_model_catalog_urls_preserve_base_query() {
+    let base = "https://api.relay.example/v1/?tenant=team%2Fone&region=us";
+    assert_eq!(
+        codex_remote_model_catalog_url_for_base(base).unwrap(),
+        "https://api.relay.example/v1/models?tenant=team%2Fone&region=us&format=codex"
+    );
+    assert_eq!(
+        codex_models_probe_url_for_base(base, "0.177.3").unwrap(),
+        "https://api.relay.example/v1/models?tenant=team%2Fone&region=us&format=codex&client_version=0.177.3"
+    );
+}
+
+#[test]
+fn remote_model_catalog_skips_json_catalog_plan() {
+    let settings = json!({
+        "modelCatalog": { "useRemoteCatalogUrl": true, "models": [{ "model": "gpt-5" }] },
+        "config": "model = \"gpt-5\"\n"
+    });
+    let plan = plan_codex_model_catalog(
+        &settings,
+        "model = \"gpt-5\"\n",
+        CodexCatalogToolProfile::NativeResponses,
+    )
+    .expect("plan");
+    assert!(plan.catalog.is_none());
 }

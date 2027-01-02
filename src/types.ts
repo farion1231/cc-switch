@@ -68,7 +68,7 @@ export interface UsageScript {
   templateType?: TemplateType; // 模板类型（用于后端判断验证规则）
   apiKey?: string; // 用量查询专用的 API Key（通用模板使用）
   baseUrl?: string; // 用量查询专用的 Base URL（通用和 NewAPI 模板使用）
-  accessToken?: string; // 访问令牌（NewAPI 模板使用）
+  accessToken?: string; // 访问令牌（NewAPI 模板使用；MiniMax 按量余额存 Admin Key）
   userId?: string; // 用户ID（NewAPI 模板使用）
   accessKeyId?: string; // 火山方舟 AccessKey ID（用量查询签名用，与推理 Key 分离）
   secretAccessKey?: string; // 火山方舟 SecretAccessKey
@@ -223,6 +223,10 @@ export interface ProviderMeta {
   codexCopilotApiFormat?: string;
   // 通用认证绑定
   authBinding?: AuthBinding;
+  // Grok Build 官方卡可选联动的 Grok Build Desktop 账号 ID
+  grokDesktopAccountId?: string;
+  // Grok Build 第三方卡：切换时把地址和 Key 也写进 Grok Build Desktop（默认不写）
+  grokDesktopSync?: boolean;
   // Claude 认证字段名
   apiKeyField?: ClaudeApiKeyField;
   // 是否将 base_url 视为完整 API 端点（代理直接使用此 URL，不拼接路径）
@@ -248,6 +252,8 @@ export interface ProviderMeta {
   maxOutputTokens?: number;
   // Custom User-Agent for local proxy routing. Only applied by the local proxy.
   customUserAgent?: string;
+  // Per-provider outbound proxy URL. Ignored while the global proxy is enabled.
+  proxyUrl?: string;
   // Local proxy request overrides. Only applied by the local proxy after route transforms.
   localProxyRequestOverrides?: LocalProxyRequestOverrides;
   // Upstream streaming for the local proxy; the proxy restores the client's own shape.
@@ -403,6 +409,7 @@ export interface RemoteSnapshotInfo {
   dbCompatVersion?: number | null;
   compatible: boolean;
   artifacts: string[];
+  artifactSizes?: Record<string, number>;
   layout: RemoteSnapshotLayout;
   remotePath: string;
   encrypted?: boolean;

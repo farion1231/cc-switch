@@ -122,6 +122,53 @@ describe("Pi thinking profiles", () => {
     }
   });
 
+  // Claude 4.7 及以后拒绝旧的 `thinking: enabled` + budget_tokens（返回 400）。Pi 不会给
+  // 自定义供应商自动补自适应标记，所以新型号进预设时漏了绑定，默认设置下就发不出请求。
+  it("marks every Claude 4.7+ preset model as adaptive", () => {
+    const missing = piProviderPresets.flatMap((preset) =>
+      preset.settingsConfig.api !== "anthropic-messages"
+        ? []
+        : preset.settingsConfig.models
+            .filter((model) => {
+              const version = getPiModelCatalogReference(
+                model,
+              )?.catalogKey.match(
+                /^anthropic\/claude-[a-z]+-(\d+)(?:\.(\d+))?/,
+              );
+              if (!version || !model.reasoning) return false;
+              const [major, minor] = [+version[1], +(version[2] ?? 0)];
+              return (
+                (major > 4 || (major === 4 && minor >= 7)) &&
+                model.compat?.forceAdaptiveThinking !== true
+              );
+            })
+            .map((model) => `${preset.name}: ${model.id}`),
+    );
+    expect(missing).toEqual([]);
+  });
+
+  it("offers all five effort levels for Sonnet 5.5 and Haiku 5.5", () => {
+    const resolve = (catalogKey: keyof typeof piModelCatalog) =>
+      resolvePiThinkingProfile({ catalogKey, api: "anthropic-messages" })?.map;
+    const levels = {
+      low: "low",
+      medium: "medium",
+      high: "high",
+      xhigh: "xhigh",
+      max: "max",
+    };
+    expect(resolve("anthropic/claude-sonnet-5.5")).toEqual({
+      off: null,
+      minimal: null,
+      ...levels,
+    });
+    // 没有 off：Haiku 5.5 可以关掉思考
+    expect(resolve("anthropic/claude-haiku-5.5")).toEqual({
+      minimal: null,
+      ...levels,
+    });
+  });
+
   it("does not add a generic binding for host-sensitive model families", () => {
     expect(
       piThinkingBindings.some((binding) =>

@@ -411,7 +411,7 @@ function WorkBuddyEditionAccountSection({
         {addHint === "already"
           ? t("authCenter.workbuddy.alreadyBody", {
               defaultValue:
-                "要添加另一个账号：先完全退出 {{app}}，点「登录另一个账号」（CC Switch 只在本机让 {{app}} 停在登录页，不会在服务端登出当前账号），在 {{app}} 里登录另一个账号，再回来点「添加账号」。",
+                "要添加别的账号：完全退出 {{app}} 后点「登录另一个账号」。当前账号不会在服务端登出。",
               app: appName,
             })
           : t("authCenter.workbuddy.signedOutBody", {
@@ -434,7 +434,7 @@ function WorkBuddyEditionAccountSection({
       })}
       helpSide={helpSide}
       subtitle={t("authCenter.workbuddy.editionHint", {
-        defaultValue: "当前管理{{edition}}账号，可在「应用」页切换版本。",
+        defaultValue: "{{edition}} · 在「应用」页切换",
         edition: t(
           edition === "cn"
             ? "workbuddy.chinaEdition"

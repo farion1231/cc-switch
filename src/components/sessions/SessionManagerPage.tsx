@@ -52,7 +52,7 @@ import { AppPageHeader } from "@/components/shell/AppPageHeader";
 import { AppGlyph, APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { copyText as copyToClipboard } from "@/lib/clipboard";
-import { isMac } from "@/lib/platform";
+import { isMac, isWindows } from "@/lib/platform";
 import { SearchField } from "@/components/ui/search-field";
 import {
   Select,
@@ -449,11 +449,23 @@ export function SessionManagerPage({
   }, [archiveScopedSessions]);
 
   const terminalName = useMemo(() => {
-    if (!isMac()) return null;
-    const value = settings?.preferredTerminal || "terminal";
-    const key = `settings.terminal.options.macos.${value}`;
-    const label = t(key);
-    return label === key ? value : label;
+    if (isMac()) {
+      const value = settings?.preferredTerminal || "terminal";
+      const key = `settings.terminal.options.macos.${value}`;
+      const label = t(key);
+      return label === key ? value : label;
+    }
+    if (isWindows()) {
+      const preferred = settings?.preferredTerminal;
+      const value =
+        preferred && ["cmd", "powershell", "wt"].includes(preferred)
+          ? preferred
+          : "cmd";
+      const key = `settings.terminal.options.windows.${value}`;
+      const label = t(key);
+      return label === key ? value : label;
+    }
+    return null;
   }, [settings?.preferredTerminal, t]);
 
   const copyText = useCallback(
@@ -1151,7 +1163,7 @@ export function SessionManagerPage({
             ? undefined
             : t("sessionManager.emptyAppHint", {
                 defaultValue: "CC Switch 读取 {{path}} 下的会话数据",
-                path: SESSION_SOURCE_PATHS[appFilter][0],
+                path: SESSION_SOURCE_PATHS[appFilter].join(" / "),
               })
         }
         action={t("common.refresh", { defaultValue: "刷新" })}

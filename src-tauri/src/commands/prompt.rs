@@ -12,6 +12,7 @@ use crate::services::pi_prompt_files::{
     PiPromptTemplateService,
 };
 use crate::services::prompt::PromptService;
+use crate::services::shared_prompt::{SharedPrompt, SharedPromptIssue, SharedPromptService};
 use crate::store::AppState;
 
 #[tauri::command]
@@ -64,9 +65,55 @@ pub async fn import_prompt_from_file(
 }
 
 #[tauri::command]
-pub async fn get_current_prompt_file_content(app: String) -> Result<Option<String>, AppError> {
+pub async fn get_current_prompt_file_content(
+    app: String,
+    state: State<'_, AppState>,
+) -> Result<Option<String>, AppError> {
     let app_type = AppType::from_str(&app)?;
-    PromptService::get_current_file_content(app_type)
+    PromptService::get_current_file_content(&state, app_type)
+}
+
+#[tauri::command]
+pub async fn get_shared_prompts(state: State<'_, AppState>) -> Result<Vec<SharedPrompt>, AppError> {
+    SharedPromptService::list(&state)
+}
+
+#[tauri::command]
+pub async fn upsert_shared_prompt(
+    prompt: SharedPrompt,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    SharedPromptService::upsert(&state, prompt)
+}
+
+#[tauri::command]
+pub async fn delete_shared_prompt(id: String, state: State<'_, AppState>) -> Result<(), AppError> {
+    SharedPromptService::delete(&state, &id)
+}
+
+#[tauri::command]
+pub async fn get_shared_prompt_issues(
+    state: State<'_, AppState>,
+) -> Result<Vec<SharedPromptIssue>, AppError> {
+    SharedPromptService::find_issues(&state)
+}
+
+#[tauri::command]
+pub async fn keep_shared_prompt_edit(
+    app: String,
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    SharedPromptService::keep_edit(&state, &AppType::from_str(&app)?, &id)
+}
+
+#[tauri::command]
+pub async fn discard_shared_prompt_edit(
+    app: String,
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    SharedPromptService::discard_edit(&state, &AppType::from_str(&app)?, &id)
 }
 
 /// 提示词目标文件的位置：`path` 是完整路径（复制用），`displayPath` 把主目录写成 `~`（显示用）。
@@ -75,6 +122,7 @@ pub async fn get_current_prompt_file_content(app: String) -> Result<Option<Strin
 pub struct PromptFileLocation {
     pub path: String,
     pub display_path: String,
+    pub size: Option<u64>,
 }
 
 #[tauri::command]
@@ -84,6 +132,7 @@ pub async fn get_prompt_file_location(app: String) -> Result<PromptFileLocation,
     Ok(PromptFileLocation {
         path: path.to_string_lossy().to_string(),
         display_path: crate::prompt_files::display_path(&path),
+        size: std::fs::metadata(&path).ok().map(|file| file.len()),
     })
 }
 

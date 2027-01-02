@@ -4,6 +4,7 @@
 
 use super::codex_chat_common::{chat_content_segments, ChatContentSegment};
 use super::inline_think::InlineThinkSplitter;
+use crate::proxy::handlers::error_event_message;
 use crate::proxy::sse::{strip_sse_field, SseBuffer};
 use bytes::Bytes;
 use futures::stream::{Stream, StreamExt};
@@ -36,16 +37,38 @@ struct Delta {
     /// 字符串或分段数组（Mistral 开思考后两者在同一条流里交替，#9902）。
     #[serde(default)]
     content: Option<Value>,
-    // OpenRouter/Kimi/其它 使用 reasoning，DeepSeek 使用 reasoning_content
-    #[serde(default, alias = "reasoning_content")]
+    // 思考文本：DeepSeek 用 reasoning_content，OpenRouter/Kimi/其它用 reasoning，
+    // GitHub Copilot 用 reasoning_text（#11071）。分开声明而不用 serde alias：同一个
+    // delta 带了其中两个（哪怕是 null）时，alias 会报 duplicate field，整块连正文一起丢。
+    #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
     reasoning: Option<String>,
+    #[serde(default)]
+    reasoning_text: Option<Value>,
     #[serde(default)]
     tool_calls: Option<Vec<DeltaToolCall>>,
 }
 
+impl Delta {
+    /// 第一个非空的思考字段，优先级与 `extract_reasoning_field_text` 一致。
+    fn thinking_text(&self) -> Option<&str> {
+        [
+            self.reasoning_content.as_deref(),
+            self.reasoning.as_deref(),
+            self.reasoning_text.as_ref().and_then(Value::as_str),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|text| !text.is_empty())
+    }
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 struct DeltaToolCall {
-    index: usize,
+    /// 协议里必填，但有的上游不发（如 Gemini 的 OpenAI 兼容端点）。
+    #[serde(default)]
+    index: Option<usize>,
     #[serde(default)]
     id: Option<String>,
     #[serde(rename = "type", default)]
@@ -156,6 +179,7 @@ where
 
 #[derive(Debug, Clone)]
 struct ToolBlockState {
+    upstream_index: Option<usize>,
     anthropic_index: u32,
     id: String,
     name: String,
@@ -166,6 +190,36 @@ struct ToolBlockState {
     consecutive_whitespace: usize,
     /// 是否已因无限空白 bug 被中止
     aborted: bool,
+}
+
+/// 这一帧属于哪个已有的工具调用（`blocks` 的下标）；`None` 表示是新调用。
+///
+/// 上游的 `index` 不能直接当身份：有的上游把并行调用全标成 0（Ollama v0.4.7–v0.9.x），
+/// 有的根本不发。`latest` 记录每个 `index` 最近的调用，键 `None` 是不分 `index` 的最近一个。
+fn find_tool_block(
+    blocks: &[ToolBlockState],
+    latest: &HashMap<Option<usize>, usize>,
+    tool_call: &DeltaToolCall,
+) -> Option<usize> {
+    let id = tool_call.id.as_deref().filter(|id| !id.is_empty());
+    if let Some(id) = id {
+        let same_call = blocks.iter().position(|block| {
+            block.id == id && (tool_call.index.is_none() || block.upstream_index == tool_call.index)
+        });
+        if same_call.is_some() {
+            return same_call;
+        }
+    }
+
+    let current = *latest.get(&tool_call.index)?;
+    let has_name = tool_call
+        .function
+        .as_ref()
+        .and_then(|function| function.name.as_deref())
+        .is_some_and(|name| !name.is_empty());
+    // 只换 id、不带函数名的是续帧；当前调用还没凑齐 id 和函数名时，这一帧是来补齐它的。
+    let is_new_call = id.is_some() && has_name && blocks[current].started;
+    (!is_new_call).then_some(current)
 }
 
 /// 无限空白 bug 的连续空白字符阈值
@@ -341,6 +395,57 @@ pub(crate) fn hold_block_stops_until_next_event(
     }
 }
 
+/// 上游在 HTTP 200 的流里报的错，转成 Anthropic 的 `error` 事件；没有错误消息的占位值不算
+/// （部分网关每个 chunk 都带 `"error": null` 或空消息）。客户端收到它会丢掉半截回答重试，
+/// 收到 `message_stop` 则会把半截当成完整回答（#10666）。
+pub(super) fn upstream_error_event(error: Option<&Value>) -> Option<Bytes> {
+    Some(encode_upstream_error(&error_event_message(error?)?))
+}
+
+/// 用事件名 `event: error` 标出的错误，data 可能是错误对象，也可能是纯文本，一律算失败。
+pub(super) fn named_error_event(block: &str, data: &str) -> Option<Bytes> {
+    let named = block
+        .lines()
+        .any(|line| strip_sse_field(line, "event").is_some_and(|name| name.trim() == "error"));
+    if !named {
+        return None;
+    }
+    let message = serde_json::from_str::<Value>(data).ok().and_then(|body| {
+        body.get("error")
+            .and_then(error_event_message)
+            .or_else(|| error_event_message(&body))
+    });
+    Some(encode_upstream_error(message.as_deref().unwrap_or(data)))
+}
+
+fn encode_upstream_error(message: &str) -> Bytes {
+    log::warn!("[Claude] 上游在流中途报错: {message}");
+    let event = json!({
+        "type": "error",
+        "error": { "type": "stream_error", "message": message }
+    });
+    Bytes::from(format!("event: error\ndata: {event}\n\n"))
+}
+
+/// Chat 流里的错误：`event: error`、顶层或第一个 choice 上的 `error`，或只有
+/// `finish_reason: "error"`。
+fn chat_chunk_error_event(block: &str, data: &str) -> Option<Bytes> {
+    if let Some(event) = named_error_event(block, data) {
+        return Some(event);
+    }
+    if !data.contains("\"error\"") {
+        return None;
+    }
+    let chunk: Value = serde_json::from_str(data).ok()?;
+    let choice = chunk.pointer("/choices/0");
+    upstream_error_event(chunk.get("error"))
+        .or_else(|| upstream_error_event(choice?.get("error")))
+        .or_else(|| {
+            (choice?.get("finish_reason")? == "error")
+                .then(|| encode_upstream_error("Upstream ended the stream with an error"))
+        })
+}
+
 /// 创建 Anthropic SSE 流
 pub fn create_anthropic_sse_stream<E: std::error::Error + Send + 'static>(
     stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
@@ -369,7 +474,8 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
         let mut current_non_tool_block_type: Option<&'static str> = None;
         let mut current_non_tool_block_index: Option<u32> = None;
         let mut inline_think = InlineThinkSplitter::default();
-        let mut tool_blocks_by_index: HashMap<usize, ToolBlockState> = HashMap::new();
+        let mut tool_blocks: Vec<ToolBlockState> = Vec::new();
+        let mut latest_tool_block: HashMap<Option<usize>, usize> = HashMap::new();
         let mut open_tool_block_indices: HashSet<u32> = HashSet::new();
 
         tokio::pin!(stream);
@@ -442,6 +548,31 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                     yield Ok(Bytes::from(sse_data));
                                     // [DONE] is terminal; do not read or emit anything after message_stop.
                                     return;
+                                }
+
+                                // 已经收到正常的 finish_reason 时回答是完整的，之后的报错不再算失败。
+                                if !has_emitted_message_delta {
+                                    if let Some(error_event) = chat_chunk_error_event(line, data) {
+                                        // 同下面的读取错误：先下发缓冲里的正文，再以 error 收尾。
+                                        let (thinking, text) = inline_think.flush();
+                                        for (block_type, delta) in
+                                            [("thinking", thinking), ("text", text)]
+                                        {
+                                            if let Some(delta) = &delta {
+                                                for sse_data in non_tool_block_events(
+                                                    block_type,
+                                                    delta,
+                                                    &mut next_content_index,
+                                                    &mut current_non_tool_block_type,
+                                                    &mut current_non_tool_block_index,
+                                                ) {
+                                                    yield Ok(Bytes::from(sse_data));
+                                                }
+                                            }
+                                        }
+                                        yield Ok(error_event);
+                                        return;
+                                    }
                                 }
 
                                 if let Ok(chunk) = serde_json::from_str::<OpenAIStreamChunk>(data) {
@@ -517,12 +648,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                         // 导致单个 chunk 内 text/thinking 块被反复关闭重开，正文碎片化。
                                         // 非流式路径 openai_to_anthropic 已对 reasoning_content 做同样的空值过滤，
                                         // 此处与之保持一致（也与下方 content 分支的 !content.is_empty() 对称）。
-                                        if let Some(reasoning) = choice
-                                            .delta
-                                            .reasoning
-                                            .as_ref()
-                                            .filter(|r| !r.is_empty())
-                                        {
+                                        if let Some(reasoning) = choice.delta.thinking_text() {
                                             for sse_data in non_tool_block_events(
                                                 "thinking",
                                                 reasoning,
@@ -614,33 +740,43 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                                         pending_after_start,
                                                         immediate_delta,
                                                     ) = {
-                                                        let state = tool_blocks_by_index
-                                                            .entry(tool_call.index)
-                                                            .or_insert_with(|| {
-                                                                let index = next_content_index;
-                                                                next_content_index += 1;
-                                                                ToolBlockState {
-                                                                    anthropic_index: index,
-                                                                    id: String::new(),
-                                                                    name: String::new(),
-                                                                    started: false,
-                                                                    pending_args: String::new(),
-                                                                    consecutive_whitespace: 0,
-                                                                    aborted: false,
-                                                                }
+                                                        let position = find_tool_block(
+                                                            &tool_blocks,
+                                                            &latest_tool_block,
+                                                            tool_call,
+                                                        )
+                                                        .unwrap_or_else(|| {
+                                                            tool_blocks.push(ToolBlockState {
+                                                                upstream_index: tool_call.index,
+                                                                anthropic_index: next_content_index,
+                                                                id: String::new(),
+                                                                name: String::new(),
+                                                                started: false,
+                                                                pending_args: String::new(),
+                                                                consecutive_whitespace: 0,
+                                                                aborted: false,
                                                             });
+                                                            next_content_index += 1;
+                                                            tool_blocks.len() - 1
+                                                        });
+                                                        latest_tool_block.insert(tool_call.index, position);
+                                                        latest_tool_block.insert(None, position);
+                                                        let state = &mut tool_blocks[position];
 
                                                         // 如果此 tool call 已被中止（无限空白 bug），跳过后续处理
                                                         if state.aborted {
                                                             continue;
                                                         }
 
-                                                        if let Some(id) = &tool_call.id {
-                                                            state.id = id.clone();
-                                                        }
-                                                        if let Some(function) = &tool_call.function {
-                                                            if let Some(name) = &function.name {
-                                                                state.name = name.clone();
+                                                        // 开块后 id 就是这个调用的身份，续帧里换掉的 id 不能覆盖它。
+                                                        if !state.started {
+                                                            if let Some(id) = &tool_call.id {
+                                                                state.id = id.clone();
+                                                            }
+                                                            if let Some(function) = &tool_call.function {
+                                                                if let Some(name) = &function.name {
+                                                                    state.name = name.clone();
+                                                                }
                                                             }
                                                         }
 
@@ -801,7 +937,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                             // Late start for blocks that accumulated args before id/name arrived.
                                             let mut late_tool_starts: Vec<(u32, String, String, String)> =
                                                 Vec::new();
-                                            for (tool_idx, state) in tool_blocks_by_index.iter_mut() {
+                                            for (position, state) in tool_blocks.iter_mut().enumerate() {
                                                 if state.started {
                                                     continue;
                                                 }
@@ -812,6 +948,7 @@ fn convert_openai_sse_stream<E: std::error::Error + Send + 'static>(
                                                     continue;
                                                 }
                                                 let fallback_id = if state.id.is_empty() {
+                                                    let tool_idx = state.upstream_index.unwrap_or(position);
                                                     format!("tool_call_{tool_idx}")
                                                 } else {
                                                     state.id.clone()
@@ -1251,6 +1388,186 @@ mod tests {
             event.get("type").and_then(|v| v.as_str()) == Some("message_delta")
                 && event.pointer("/delta/stop_reason").and_then(|v| v.as_str()) == Some("tool_use")
         }));
+    }
+
+    /// 每帧是一个 `delta.tool_calls` 数组；期望按内容块顺序列出 (id, 函数名, 拼好的参数)。
+    #[tokio::test]
+    async fn tool_call_frames_are_grouped_into_the_right_call() {
+        let named = |index: Option<usize>, id: &str, name: &str, args: &str| {
+            let mut call = json!({
+                "id": id,
+                "type": "function",
+                "function": { "name": name, "arguments": args }
+            });
+            if let Some(index) = index {
+                call["index"] = json!(index);
+            }
+            call
+        };
+        let args_only = |index: Option<usize>, id: Option<&str>, args: &str| {
+            let mut call = json!({ "function": { "arguments": args } });
+            if let Some(index) = index {
+                call["index"] = json!(index);
+            }
+            if let Some(id) = id {
+                call["id"] = json!(id);
+            }
+            call
+        };
+        let (a, b) = (("a", "f", "{\"x\":1}"), ("b", "g", "{\"x\":2}"));
+
+        let cases = [
+            (
+                "OpenAI: distinct indexes, interleaved id-less continuations",
+                vec![
+                    json!([named(Some(0), "a", "f", "")]),
+                    json!([named(Some(1), "b", "g", "")]),
+                    json!([args_only(Some(1), None, "{\"x\":")]),
+                    json!([args_only(Some(0), None, "{\"x\":")]),
+                    json!([
+                        args_only(Some(0), None, "1}"),
+                        args_only(Some(1), None, "2}")
+                    ]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "same index, whole calls in separate frames",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":1}")]),
+                    json!([named(Some(0), "b", "g", "{\"x\":2}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "same index, whole calls of one function in one frame",
+                vec![json!([
+                    named(Some(0), "a", "f", "{\"x\":1}"),
+                    named(Some(0), "b", "f", "{\"x\":2}")
+                ])],
+                vec![a, ("b", "f", "{\"x\":2}")],
+            ),
+            (
+                "same index, id-less continuation follows the latest call",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":1}")]),
+                    json!([named(Some(0), "b", "g", "{\"x\":")]),
+                    json!([args_only(Some(0), None, "2")]),
+                    json!([args_only(Some(0), Some(""), "}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "same index, continuation repeating an id returns to that call",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":")]),
+                    json!([named(Some(0), "b", "g", "{\"x\":")]),
+                    json!([named(Some(0), "a", "f", "1")]),
+                    json!([args_only(Some(0), None, "}")]),
+                    json!([args_only(Some(0), Some("b"), "2}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "changed id without a function name is a continuation",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":")]),
+                    json!([args_only(Some(0), Some("other"), "1")]),
+                    json!([named(Some(0), "another", "", "}")]),
+                ],
+                vec![a],
+            ),
+            (
+                "distinct indexes sharing one id stay separate",
+                vec![
+                    json!([named(Some(0), "a", "f", "{\"x\":1}")]),
+                    json!([named(Some(1), "a", "g", "{\"x\":2}")]),
+                ],
+                vec![a, ("a", "g", "{\"x\":2}")],
+            ),
+            (
+                "no index, whole calls",
+                vec![json!([
+                    named(None, "a", "f", "{\"x\":1}"),
+                    named(None, "b", "g", "{\"x\":2}")
+                ])],
+                vec![a, b],
+            ),
+            (
+                "no index, continuations follow the latest call or their id",
+                vec![
+                    json!([named(None, "a", "f", "{\"x\":")]),
+                    json!([args_only(None, None, "1")]),
+                    json!([named(None, "b", "g", "{\"x\":")]),
+                    json!([args_only(None, None, "2}")]),
+                    json!([args_only(None, Some("a"), "}")]),
+                ],
+                vec![a, b],
+            ),
+            (
+                "no index, arguments arrive before id and name",
+                vec![
+                    json!([args_only(None, None, "{\"x\":")]),
+                    json!([named(None, "a", "f", "1}")]),
+                ],
+                vec![a],
+            ),
+        ];
+
+        let mut failures = Vec::new();
+        for (case, frames, expected) in cases {
+            let mut input = String::new();
+            for tool_calls in frames {
+                let chunk = json!({
+                    "id": "chatcmpl_1",
+                    "model": "m",
+                    "choices": [{ "delta": { "tool_calls": tool_calls } }]
+                });
+                input.push_str(&format!("data: {chunk}\n\n"));
+            }
+            input.push_str(
+                "data: {\"id\":\"chatcmpl_1\",\"model\":\"m\",\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+            );
+            let events = collect_anthropic_events(&input).await;
+
+            // 内容块下标从 0 连续递增，直接当数组下标用。
+            let mut calls: Vec<(String, String, String)> = Vec::new();
+            let mut stopped = Vec::new();
+            for event in &events {
+                let index = event["index"].as_u64().unwrap_or_default() as usize;
+                match event_type(event) {
+                    Some("content_block_start") => {
+                        assert_eq!(index, calls.len(), "{case}: block index");
+                        let block = &event["content_block"];
+                        calls.push((
+                            block["id"].as_str().unwrap().to_string(),
+                            block["name"].as_str().unwrap().to_string(),
+                            String::new(),
+                        ));
+                    }
+                    Some("content_block_delta") => calls[index]
+                        .2
+                        .push_str(event["delta"]["partial_json"].as_str().unwrap()),
+                    Some("content_block_stop") => stopped.push(index),
+                    _ => {}
+                }
+            }
+            assert_eq!(
+                stopped,
+                (0..calls.len()).collect::<Vec<_>>(),
+                "{case}: every block closes once"
+            );
+            let calls: Vec<_> = calls
+                .iter()
+                .map(|(id, name, args)| (id.as_str(), name.as_str(), args.as_str()))
+                .collect();
+            if calls != expected {
+                failures.push(format!(
+                    "{case}\n  got      {calls:?}\n  expected {expected:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     #[tokio::test]
@@ -1814,6 +2131,61 @@ mod tests {
             .any(|event| event_type(event) == Some("message_stop")));
     }
 
+    /// 上游在 200 的流里报错时以 error 收尾，不能伪装成 end_turn（#10666）。
+    #[tokio::test]
+    async fn upstream_error_chunk_ends_with_error_event() {
+        for (chunk, message) in [
+            (
+                r#"{"error":{"code":502,"message":"Provider disconnected"},"choices":[{"delta":{"content":""},"finish_reason":"error"}]}"#,
+                "Provider disconnected",
+            ),
+            (r#"{"error":{"message":"overloaded"}}"#, "overloaded"),
+            (r#"{"error":"quota exceeded"}"#, "quota exceeded"),
+            (
+                r#"{"choices":[{"error":{"message":"bad gateway"},"finish_reason":"error"}]}"#,
+                "bad gateway",
+            ),
+            (
+                r#"{"choices":[{"delta":{},"finish_reason":"error"}]}"#,
+                "Upstream ended the stream with an error",
+            ),
+            // 错误只由事件名标出，data 直接是错误对象
+            (
+                "{\"message\":\"insufficient_user_quota\",\"code\":429}\nevent: error",
+                "insufficient_user_quota",
+            ),
+            ("upstream timeout\nevent: error", "upstream timeout"),
+        ] {
+            let input = format!(
+                "data: {{\"id\":\"c\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"content\":\"half\"}}}}]}}\n\ndata: {chunk}\n\ndata: [DONE]\n\n"
+            );
+            let events = collect_anthropic_events(&input).await;
+            let last = events.last().unwrap();
+            assert_eq!(event_type(last), Some("error"), "{chunk}");
+            assert_eq!(last["error"]["message"], message, "{chunk}");
+            assert!(!events
+                .iter()
+                .any(|event| matches!(event_type(event), Some("message_delta" | "message_stop"))));
+        }
+    }
+
+    /// 空的 error 字段、正文里出现的 "error"，以及正常结束之后的报错都不算失败。
+    #[tokio::test]
+    async fn empty_or_late_error_field_keeps_the_normal_ending() {
+        let input = concat!(
+            "data: {\"id\":\"c\",\"model\":\"m\",\"error\":null,\"choices\":[{\"delta\":{\"content\":\"say \\\"error\\\"\"},\"finish_reason\":null}]}\n\n",
+            "data: {\"error\":{\"message\":\"\",\"code\":0},\"choices\":[{\"delta\":{\"content\":\"!\"}}]}\n\n",
+            "data: {\"error\":{},\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: {\"error\":{\"message\":\"late\"}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let events = collect_anthropic_events(input).await;
+        assert_eq!(event_type(events.last().unwrap()), Some("message_stop"));
+        assert!(!events
+            .iter()
+            .any(|event| event_type(event) == Some("error")));
+    }
+
     #[tokio::test]
     async fn test_stream_error_does_not_emit_success_terminal_events() {
         let upstream = stream::iter(vec![Err::<Bytes, _>(std::io::Error::other(
@@ -1932,6 +2304,67 @@ mod tests {
             collect_delta_text(&events, "text_delta", "/delta/text"),
             "某个历史？"
         );
+    }
+
+    #[tokio::test]
+    async fn test_copilot_reasoning_text_becomes_thinking_block() {
+        // #11071：GitHub Copilot 的思考流在 delta.reasoning_text，签名另走 reasoning_opaque。
+        let input = concat!(
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":null,\"reasoning_text\":\"Check \"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"content\":\"\",\"reasoning_text\":\"the config.\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"reasoning_opaque\":\"opaque-signature\"}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{\"content\":\"Done\",\"reasoning_text\":null}}]}\n\n",
+            "data: {\"id\":\"chatcmpl_copilot\",\"model\":\"gemini-4-neon\",\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n\n"
+        );
+
+        let events = collect_anthropic_events(input).await;
+
+        let block_types: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event.pointer("/content_block/type")?.as_str())
+            .collect();
+        assert_eq!(block_types, vec!["thinking", "text"]);
+        assert_eq!(
+            collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+            "Check the config."
+        );
+        assert_eq!(
+            collect_delta_text(&events, "text_delta", "/delta/text"),
+            "Done"
+        );
+        assert!(!json!(events).to_string().contains("opaque-signature"));
+    }
+
+    #[tokio::test]
+    async fn test_multiple_reasoning_fields_in_one_delta_keep_the_chunk() {
+        // 同一个 delta 带多个思考字段时只取一个，且不能把同块的正文一起丢掉。
+        for (fields, expected) in [
+            (r#""reasoning":"a","reasoning_text":"b""#, "a"),
+            (r#""reasoning":null,"reasoning_text":"b""#, "b"),
+            (r#""reasoning":"","reasoning_text":"b""#, "b"),
+            (r#""reasoning":"a","reasoning_text":null"#, "a"),
+            (r#""reasoning_content":"c","reasoning":"a""#, "c"),
+            (r#""reasoning_content":null,"reasoning":null"#, ""),
+            (r#""reasoning_text":{"unexpected":true}"#, ""),
+        ] {
+            let input = format!(
+                "data: {{\"id\":\"c1\",\"model\":\"m\",\"choices\":[{{\"delta\":{{\"content\":\"hi\",{fields}}}}}]}}\n\n\
+                 data: {{\"id\":\"c1\",\"model\":\"m\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}]}}\n\n\
+                 data: [DONE]\n\n"
+            );
+            let events = collect_anthropic_events(&input).await;
+            assert_eq!(
+                collect_delta_text(&events, "thinking_delta", "/delta/thinking"),
+                expected,
+                "{fields}"
+            );
+            assert_eq!(
+                collect_delta_text(&events, "text_delta", "/delta/text"),
+                "hi",
+                "{fields}"
+            );
+        }
     }
 
     #[tokio::test]

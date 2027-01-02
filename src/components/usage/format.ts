@@ -496,9 +496,33 @@ export function formatEstimatedTokensPerSecond(
   return formatTokensPerSecond(getEstimatedTokensPerSecond(log));
 }
 
+/** 按万进位的语言里 1 亿、1 万的单位；其余语言用 K/M/B。 */
+const TEN_THOUSAND_UNITS: Record<string, [string, string]> = {
+  zh: ["亿", "万"],
+  ja: ["億", "万"],
+  ko: ["억", "만"],
+};
+
+function getTokenUnits(locale: string): Array<[number, string]> {
+  const tag = normalizeLanguageTag(locale);
+  const units = isTraditionalChineseTag(tag)
+    ? ["億", "萬"]
+    : TEN_THOUSAND_UNITS[tag.split("-")[0]];
+  return units
+    ? [
+        [1e8, units[0]],
+        [1e4, units[1]],
+      ]
+    : [
+        [1e9, "B"],
+        [1e6, "M"],
+        [1e3, "K"],
+      ];
+}
+
 /**
  * 表格和指标卡里的 Token 数：1 万以下写全（带千分位），以上压成最多 3 位有效数字
- * （48.2K、189K、18.2M），精确值放进 title。四种语言都用 K/M/B，和画板一致。
+ * （中日韩用万/亿，其他语言用 K/M/B），精确值放进 title。
  */
 export function formatTokensCompact(value: unknown, locale?: string): string {
   const num = parseFiniteNumber(value);
@@ -507,17 +531,13 @@ export function formatTokensCompact(value: unknown, locale?: string): string {
   if (abs < 10_000) {
     return new Intl.NumberFormat(locale).format(Math.round(num));
   }
-  const units: Array<[number, string]> = [
-    [1e9, "B"],
-    [1e6, "M"],
-    [1e3, "K"],
-  ];
+  const units = getTokenUnits(locale ?? "");
   for (let i = 0; i < units.length; i++) {
     const [size, suffix] = units[i];
     if (abs >= size) {
       const scaled = Number((num / size).toPrecision(3));
-      // 999.95K 进位成 1000K 时改用上一级单位
-      if (Math.abs(scaled) >= 1000 && i > 0) {
+      // 四舍五入达到上一级单位时进位（如 1000K → 1M、10000万 → 1亿）。
+      if (i > 0 && Math.abs(scaled) >= units[i - 1][0] / size) {
         const [biggerSize, biggerSuffix] = units[i - 1];
         return `${Number((num / biggerSize).toPrecision(3))}${biggerSuffix}`;
       }
@@ -589,7 +609,8 @@ export function formatTokensShort(
     normalizedLang === "ja" ||
     normalizedLang.startsWith("ja-")
   ) {
-    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 亿`;
+    const hundredMillion = normalizedLang.startsWith("ja") ? "億" : "亿";
+    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} ${hundredMillion}`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 万`;
     return value.toLocaleString();
   }

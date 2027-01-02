@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "@/lib/toast";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { HelpTip } from "@/components/ui/help-tip";
 import {
   settingsApi,
   type RectifierConfig,
@@ -80,11 +81,11 @@ export function RectifierConfigPanel() {
           {t("settings.advanced.rectifier.requestGroup")}
         </h4>
         <div className="flex items-center justify-between pl-4">
-          <div className="space-y-0.5">
+          <div className="flex items-center gap-1">
             <Label>{t("settings.advanced.rectifier.thinkingSignature")}</Label>
-            <p className="text-xs text-fg-2">
+            <HelpTip title={t("settings.advanced.rectifier.thinkingSignature")}>
               {t("settings.advanced.rectifier.thinkingSignatureDescription")}
-            </p>
+            </HelpTip>
           </div>
           <Switch
             checked={config.requestThinkingSignature}
@@ -95,11 +96,11 @@ export function RectifierConfigPanel() {
           />
         </div>
         <div className="flex items-center justify-between pl-4">
-          <div className="space-y-0.5">
+          <div className="flex items-center gap-1">
             <Label>{t("settings.advanced.rectifier.thinkingBudget")}</Label>
-            <p className="text-xs text-fg-2">
+            <HelpTip title={t("settings.advanced.rectifier.thinkingBudget")}>
               {t("settings.advanced.rectifier.thinkingBudgetDescription")}
-            </p>
+            </HelpTip>
           </div>
           <Switch
             checked={config.requestThinkingBudget}
@@ -125,11 +126,11 @@ export function RectifierConfigPanel() {
           />
         </div>
         <div className="flex items-center justify-between pl-8">
-          <div className="space-y-0.5">
+          <div className="flex items-center gap-1">
             <Label>{t("settings.advanced.rectifier.mediaHeuristic")}</Label>
-            <p className="text-xs text-fg-2">
+            <HelpTip title={t("settings.advanced.rectifier.mediaHeuristic")}>
               {t("settings.advanced.rectifier.mediaHeuristicDescription")}
-            </p>
+            </HelpTip>
           </div>
           <Switch
             checked={config.requestMediaHeuristic}
@@ -142,14 +143,9 @@ export function RectifierConfigPanel() {
       </div>
 
       <div className="border-t pt-6 mt-6">
-        <div className="space-y-1 mb-4">
-          <h3 className="text-sm font-medium">
-            {t("settings.advanced.optimizer.title")}
-          </h3>
-          <p className="text-xs text-fg-2">
-            {t("settings.advanced.optimizer.description")}
-          </p>
-        </div>
+        <h3 className="mb-4 text-sm font-medium">
+          {t("settings.advanced.optimizer.title")}
+        </h3>
 
         <div className="space-y-4">
           <div className="flex items-center justify-between">
@@ -166,15 +162,17 @@ export function RectifierConfigPanel() {
 
           <div className="space-y-4 pl-4">
             <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
+              <div className="flex items-center gap-1">
                 <Label>
                   {t("settings.advanced.optimizer.thinkingOptimizer")}
                 </Label>
-                <p className="text-xs text-fg-2">
+                <HelpTip
+                  title={t("settings.advanced.optimizer.thinkingOptimizer")}
+                >
                   {t(
                     "settings.advanced.optimizer.thinkingOptimizerDescription",
                   )}
-                </p>
+                </HelpTip>
               </div>
               <Switch
                 checked={optimizerConfig.thinkingOptimizer}
@@ -186,11 +184,13 @@ export function RectifierConfigPanel() {
             </div>
 
             <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
+              <div className="flex items-center gap-1">
                 <Label>{t("settings.advanced.optimizer.cacheInjection")}</Label>
-                <p className="text-xs text-fg-2">
+                <HelpTip
+                  title={t("settings.advanced.optimizer.cacheInjection")}
+                >
                   {t("settings.advanced.optimizer.cacheInjectionDescription")}
-                </p>
+                </HelpTip>
               </div>
               <Switch
                 checked={optimizerConfig.cacheInjection}

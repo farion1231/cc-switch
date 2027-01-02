@@ -275,6 +275,29 @@ impl PanelTexts {
                 pace_fast: "時間進度 {elapsed}%（超出進度 {diff}%，消耗極快）",
                 pace_on_pace: "時間進度 {elapsed}%（與進度持平）",
             },
+            "pt-BR" => Self {
+                switch_provider: "Alternar provedor",
+                search_placeholder: "Pesquisar provedores…",
+                in_use: "Em uso",
+                no_match: "Nenhum provedor correspondente",
+                open_main: "Abrir janela principal",
+                quit: "Sair",
+                settings: "Configurações",
+                lightweight_mode: "Modo leve",
+                open_panel: "Abrir painel rápido",
+                config_tab: "Configuração",
+                usage_tab: "Uso",
+                resets_in: "Redefine em {when}",
+                duration_days: "{n}d",
+                duration_hours: "{n}h",
+                duration_minutes: "{n}min",
+                duration_sep: " ",
+                reset_credits: "{count} redefinições disponíveis",
+                pace_behind: "{elapsed}% decorrido ({diff}% abaixo do ritmo)",
+                pace_ahead: "{elapsed}% decorrido ({diff}% acima do ritmo)",
+                pace_fast: "{elapsed}% decorrido ({diff}% acima do ritmo, muito rápido)",
+                pace_on_pace: "{elapsed}% decorrido (no ritmo)",
+            },
             _ => Self {
                 switch_provider: "切换供应商",
                 search_placeholder: "搜索供应商…",
@@ -1677,6 +1700,15 @@ mod tests {
         );
         assert_eq!(x, 200.0 + 11.0 - MAIN_WIDTH / 2.0);
         assert_eq!(placement.side, "right");
+    }
+
+    #[test]
+    fn brazilian_portuguese_has_its_own_panel_texts() {
+        let texts = PanelTexts::from_language("pt-BR");
+        assert_eq!(texts.switch_provider, "Alternar provedor");
+        assert_eq!(texts.usage_tab, "Uso");
+        assert_eq!(texts.open_panel, "Abrir painel rápido");
+        assert_ne!(texts.quit, PanelTexts::from_language("zh").quit);
     }
 
     #[test]

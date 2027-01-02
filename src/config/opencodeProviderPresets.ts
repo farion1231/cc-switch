@@ -353,10 +353,23 @@ const kimiModels = (): OpenCodeProviderConfig["models"] => ({
   // 2026-11-03 盘点：K2 系列 2026-10-31 起对新用户停售、2026-12 月底
   // 退役；默认改 K 系旗舰 kimi-k3.1-pro（1M 上下文）
   "kimi-k3.1-pro": { name: "Kimi K3.1 Pro", reasoning: true },
+  "kimi-k3.2-flash": {
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image", "video"], output: ["text"] },
+  },
   "kimi-k3": { name: "Kimi K3", reasoning: true },
 });
 
 const kimiForCodingModels = (): OpenCodeProviderConfig["models"] => ({
+  // 套餐里的 ID 没有 kimi- 前缀；不标 video：Anthropic 接口能否收视频未核实
+  "k3.2-flash": {
+    name: "Kimi K3.2 Flash",
+    reasoning: true,
+    limit: { context: 1048576, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
   "kimi-for-coding": { name: "Kimi For Coding", reasoning: true },
 });
 
@@ -524,6 +537,27 @@ const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
     name: "GPT-6 Astra",
     reasoning: true,
     limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+});
+
+const laysoModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "gpt-6.3-astra": {
+    name: "GPT-6.3 Astra",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
+  "deepseek-v4.1-flash": {
+    name: "DeepSeek V4.1 Flash",
+    reasoning: true,
+    limit: { context: 1000000, output: 384000 },
     modalities: { input: ["text", "image"], output: ["text"] },
   },
 });
@@ -702,7 +736,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -739,7 +772,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     category: "cn_official",
     partnerPromotionKey: "kimi",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -774,7 +806,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -809,7 +840,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#6366F1",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -1055,26 +1085,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.2-sol": {
-          name: "GPT-6.2 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6.3-astra": {
-          name: "GPT-6.3 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "deepseek-v4.1-flash": {
-          name: "DeepSeek V4.1 Flash",
-          reasoning: true,
-          limit: { context: 1000000, output: 384000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: laysoModels(),
     },
     category: "aggregator",
     isPartner: true,
@@ -1117,6 +1128,35 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     isPartner: true,
     partnerPromotionKey: "modelgo",
     icon: "modelgo",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "WahoAI",
+    websiteUrl: "https://www.wahoai.com",
+    apiKeyUrl: "https://www.wahoai.com/s/5",
+    // 官网「使用密钥」：OpenAI 兼容入口 /v1。模型市场（wahoai.com/market，2026-12-28）未登录时每个品牌
+    // 只显示 5 条：看得到 gpt-6.2-sol 和 deepseek-v4.1-flash；gpt-6.3-astra 只在市场页的新模型标记里。
+    // 未用真 Key 验证。窗口按中转口径封顶 272K
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "WahoAI",
+      options: {
+        baseURL: "https://www.wahoai.com/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: laysoModels(),
+    },
+    category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "wahoai",
+    icon: "wahoai",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -3197,7 +3237,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3229,7 +3268,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#16D6D2",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3274,7 +3312,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
     category: "cn_official",
     icon: "stepfun",
-    iconColor: "#005AFF",
     templateValues: {
       apiKey: {
         label: "API Key",

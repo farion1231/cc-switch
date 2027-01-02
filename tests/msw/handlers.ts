@@ -50,6 +50,10 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
+  // Codex 表单打开时探测上游目录。默认当作支持，避免没写这条的用例被未处理请求拖失败。
+  http.post("http://tauri.local/probe_codex_remote_model_catalog", () =>
+    HttpResponse.json("supported"),
+  ),
   http.post("http://tauri.local/get_qoder_auth_status", () =>
     HttpResponse.json({ installed: true, loggedIn: false }),
   ),
@@ -89,6 +93,35 @@ export const handlers = [
       recordCount: 0,
     });
   }),
+  http.post(`${TAURI_ENDPOINT}/save_usage_poster`, () =>
+    success("/tmp/cc-switch-wrapped.png"),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_usage_first_date`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_usage_hour_distribution`, () =>
+    success({
+      from: null,
+      hours: Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        tokens: 0,
+        requests: 0,
+      })),
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_agent_activity_summary`, () =>
+    success({
+      from: null,
+      totals: [],
+      mcpServers: 0,
+      mcpTotal: 0,
+      skills: 0,
+      skillsUsedOnceOrTwice: 0,
+      scanning: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_usage_summary_by_app`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_usage_trends`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_model_stats`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_provider_stats`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),
   ),
@@ -326,6 +359,9 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/get_session_usage_last_sync`, () =>
     success(null),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_grok_desktop_usage_status`, () =>
+    success({ available: false, enabled: true, blocked: false }),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/restart_app`, () => success(true)),
 
@@ -485,6 +521,8 @@ export const handlers = [
     success(true),
   ),
 
+  // 默认未配置全局代理：供应商代理字段可编辑
+  http.post(`${TAURI_ENDPOINT}/get_global_proxy_url`, () => success(null)),
   // Proxy status (for SettingsPage / ProxyPanel hooks)
   http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
     success({
@@ -626,6 +664,11 @@ export const handlers = [
   ),
   // 应用页页头的「提示词：X ›」会读各应用的提示词列表
   http.post(`${TAURI_ENDPOINT}/get_prompts`, () => success({})),
+  http.post(`${TAURI_ENDPOINT}/get_current_prompt_file_content`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_shared_prompts`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_shared_prompt_issues`, () => success([])),
   http.post(
     `${TAURI_ENDPOINT}/get_prompt_file_location`,
     async ({ request }) => {
@@ -718,8 +761,23 @@ export const handlers = [
   // Read on mount by settings, provider and account components. Values are what
   // a fresh install with nothing signed in or configured returns.
   http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
-    success({ enabled: false, filterToolResults: false }),
+    success({
+      enabled: false,
+      filterToolResults: false,
+      customRules: [],
+      builtinOverrides: {},
+    }),
   ),
+  http.post(`${TAURI_ENDPOINT}/set_privacy_filter_config`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/get_privacy_filter_builtin_rules`, () =>
+    success([]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/preview_privacy_filter`, async ({ request }) => {
+    const { sampleText = "" } = await withJson<{ sampleText?: string }>(
+      request,
+    );
+    return success({ redacted: sampleText, count: 0, errors: [] });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_codex_session_compression`, () =>
     success(false),
   ),
@@ -777,6 +835,23 @@ export const handlers = [
       signedIn: false,
       recognized: false,
       imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/grokbuild_desktop_account_live_state`, () =>
+    success({
+      running: false,
+      signedIn: false,
+      recognized: false,
+      imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_grokbuild_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_quota`, () =>

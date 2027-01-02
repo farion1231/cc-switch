@@ -218,7 +218,7 @@ export const OMO_SLIM_BUILTIN_AGENTS: OmoAgentDef[] = [
     display: "Explorer",
     descKey: "omo.slimAgentDesc.explorer",
     tooltipKey: "omo.slimAgentTooltip.explorer",
-    recommended: "grok-build-0.1",
+    recommended: "gpt-6-luna",
     group: "sub",
   },
   {

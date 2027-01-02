@@ -36,6 +36,7 @@ import {
 } from "@/utils/routeSwitchNotification";
 import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { DESKTOP_CAPABLE_APPS } from "@/lib/api/desktopApp";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { Button } from "@/components/ui/button";
 import { Notice } from "@/components/ui/notice";
@@ -263,9 +264,7 @@ export function SwitchModePanel({
           requireRunning: false,
         });
       } else {
-        toast.success(message, {
-          closeButton: true,
-        });
+        showSuccessWithDesktopRestart(app, message, t, { closeButton: true });
       }
     } catch (error) {
       toast.error(
@@ -601,7 +600,6 @@ export function SwitchModePanel({
         key="activate"
         tone="neutral"
         title={t("mode.activate.viewing", {
-          view: t(`mode.names.${view}`),
           app: appName,
           active: t(`mode.names.${active}`),
         })}

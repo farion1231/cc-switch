@@ -30,6 +30,8 @@ export interface ModelFetchOptions {
   requestHeaders?: Record<string, string>;
   /** 保留中转标成图片 / 视频 / 向量的模型（默认滤掉，见 #10026）。 */
   includeNonChatModels?: boolean;
+  /** 供应商级代理；后端在启用全局代理时忽略它 */
+  proxyUrl?: string;
 }
 
 /**
@@ -131,7 +133,23 @@ export async function fetchModelsForConfig(
     apiFormat: options?.apiFormat,
     requestHeaders: options?.requestHeaders,
     includeNonChatModels: options?.includeNonChatModels,
+    proxyUrl: options?.proxyUrl?.trim() || undefined,
   });
+}
+
+/** Codex 打开「直连时由 Codex 自动更新模型列表」时，上游目录是否可用。 */
+export type CodexRemoteCatalogProbe =
+  | "supported"
+  | "unsupported"
+  | "authFailed"
+  | "unreachable";
+
+/** 打开 Codex 供应商表单时，探测 `{base}/models` 是不是 Codex 模型目录。 */
+export async function probeCodexRemoteModelCatalog(
+  baseUrl: string,
+  apiKey: string,
+): Promise<CodexRemoteCatalogProbe> {
+  return invoke("probe_codex_remote_model_catalog", { baseUrl, apiKey });
 }
 
 /**

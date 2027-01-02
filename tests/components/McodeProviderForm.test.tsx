@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { McodeProviderForm } from "@/components/providers/forms/McodeProviderForm";
 import { mcodeProviderPresets } from "@/config/mcodeProviderPresets";
@@ -90,6 +91,85 @@ describe("McodeProviderForm", () => {
       );
     },
   );
+
+  it("changes the key in use when the provider has several keys", async () => {
+    const submit = vi.fn();
+    const settings = {
+      ...original,
+      options: {
+        ...original.options,
+        timeout: 100,
+        apiKeys: [
+          { id: "k_1", name: "Main", key: "key-one", enabled: true },
+          { id: "k_2", key: "key-two", enabled: true },
+        ],
+      },
+    };
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        providerId="existing"
+        initialData={{ name: "Existing", settingsConfig: settings }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const input = screen.getByLabelText("API Key");
+    expect(input).toHaveValue("key-one");
+    // 多 Key 列表不出现在额外选项里，否则会明文显示，改别的选项时还会把旧 Key 写回去
+    expect(screen.queryByDisplayValue("apiKeys")).toBeNull();
+    fireEvent.change(input, { target: { value: "key-new" } });
+    fireEvent.change(screen.getByDisplayValue("100"), {
+      target: { value: "200" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig).options).toEqual({
+      ...original.options,
+      timeout: 200,
+      apiKey: "key-new",
+      apiKeys: [
+        { name: "Main", key: "key-new", enabled: true },
+        { id: "k_2", key: "key-two", enabled: true },
+      ],
+    });
+  });
+
+  it("saves the provider proxy into meta without touching settings", async () => {
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        providerId="existing"
+        initialData={{
+          name: "Existing",
+          settingsConfig: original,
+          meta: { isPartner: true },
+        }}
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const proxyInput = await screen.findByPlaceholderText(
+      "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+    );
+    await waitFor(() => expect(proxyInput).toBeEnabled());
+    fireEvent.change(proxyInput, {
+      target: { value: "socks5://127.0.0.1:1080" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].meta).toEqual({
+      isPartner: true,
+      proxyUrl: "socks5://127.0.0.1:1080",
+    });
+    expect(JSON.parse(submit.mock.calls[0][0].settingsConfig)).toEqual({
+      ...original,
+      name: "Existing",
+    });
+  });
 
   it("keeps untouched extra option values verbatim when another option is edited", async () => {
     const submit = vi.fn();
@@ -181,6 +261,40 @@ describe("McodeProviderForm", () => {
       "configuration busy",
     );
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("clears the previous proxy when switching to the MiniMax preset", async () => {
+    const user = userEvent.setup();
+    const submit = vi.fn();
+    render(
+      <McodeProviderForm
+        appId="mcode"
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+      />,
+    );
+    const address = () =>
+      screen.getByPlaceholderText(
+        "http://127.0.0.1:7890 / socks5://127.0.0.1:1080",
+      );
+    await waitFor(() => expect(address()).toBeEnabled());
+    await user.click(address());
+    await user.paste("http://demo:example@127.0.0.1:7891");
+    expect(screen.getByDisplayValue("example")).toHaveAttribute(
+      "type",
+      "password",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "MiniMax" }));
+    expect(address()).toHaveValue("");
+    expect(screen.queryByDisplayValue("example")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("API Key"), {
+      target: { value: "test-key" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].providerKey).toBe("mini-max");
+    expect(submit.mock.calls[0][0].meta?.proxyUrl).toBeUndefined();
   });
 
   it("uses the shared preset and model editors and saves native API fields", async () => {

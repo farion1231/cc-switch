@@ -679,7 +679,7 @@ pub(crate) fn client_model_for_subagent(upstream: &str) -> String {
 }
 
 /// Stack 模式按档写 Stack id。包括 Haiku 在内的 1M 模型都带 `[1m]`：Stack id 不是 `claude-`
-/// 开头，不带标记 Claude Code 会按 200K 算。子代理跟随主模型，不写单独的模型。
+/// 开头，不带标记会受 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 限制。子代理跟随主模型，不写单独的模型。
 fn stack_model_fields(
     route_env: &Map<String, Value>,
     route_name: &str,
@@ -1046,7 +1046,7 @@ mod tests {
             Some(&roles),
         );
         let env = |key: &str| stacked.env.get(key).and_then(Value::as_str);
-        // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按 200K 算。
+        // haiku 档也带 1M 标记：Stack id 不是 claude- 开头，不带标记会按非 1M 模型的窗口算。
         for role in ["HAIKU", "SONNET", "OPUS", "FABLE"] {
             assert_eq!(
                 env(&format!("ANTHROPIC_DEFAULT_{role}_MODEL")),
@@ -1520,6 +1520,24 @@ mod tests {
         assert_eq!(
             doc["env"],
             json!({ "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "64000" })
+        );
+    }
+
+    #[test]
+    fn dedicated_models_leave_with_the_card_but_global_ones_stay() {
+        let prev = ClaudeProjection::of(&json!({ "env": {
+            "CLAUDE_CODE_AUTO_MODE_MODEL": "vendor-a-judge"
+        }}));
+        let next = ClaudeProjection::of(&json!({ "env": {} }));
+        // 网页搜索模型不是上一张卡带来的，是用户自己设的全局值
+        let live = json!({ "env": {
+            "CLAUDE_CODE_AUTO_MODE_MODEL": "vendor-a-judge",
+            "CLAUDE_CODE_WEB_SEARCH_MODEL": "my-search-model"
+        }});
+        let doc = project_onto(Path::new("settings.json"), &live, Some(&prev), &next).unwrap();
+        assert_eq!(
+            doc["env"],
+            json!({ "CLAUDE_CODE_WEB_SEARCH_MODEL": "my-search-model" })
         );
     }
 

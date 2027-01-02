@@ -44,6 +44,15 @@ export interface SessionSyncResult {
   errors: string[];
 }
 
+/** 用量设置里「Grok Build Desktop 用量」一行的状态 */
+export interface GrokDesktopUsageStatus {
+  /** 本机有桌面端，且 Grok Build 和用量统计都没有停用；为 false 时整行不显示 */
+  available: boolean;
+  enabled: boolean;
+  /** ~/.cursor/hooks.json 读不懂，装不上 */
+  blocked: boolean;
+}
+
 export interface PaginatedLogs {
   data: RequestLog[];
   total: number;
@@ -118,6 +127,43 @@ export interface DailyStats {
   totalOutputTokens: number;
   totalCacheCreationTokens: number;
   totalCacheReadTokens: number;
+}
+
+/** 用量按一天中的小时分布（本机时区） */
+export interface UsageHourDistribution {
+  /** 查询范围内最早有小时数据的日期 `YYYY-MM-DD`；没有时为 null */
+  from: string | null;
+  /** 固定 24 项，按小时升序；tokens 为四项 Token 之和 */
+  hours: { hour: number; tokens: number; requests: number }[];
+  /** 每天 0–5 点（不含 5 点）的 Token，只列大于 0 的日子，按日期升序 */
+  nights: { date: string; tokens: number }[];
+}
+
+export type AgentActivityKind =
+  | "command"
+  | "git_commit"
+  | "build_test"
+  | "mcp"
+  | "skill"
+  | "subagent";
+
+/** Claude Code 与 Codex 会话里的命令、提交、测试、MCP、Skill、子代理次数 */
+export interface AgentActivitySummary {
+  /** 查询范围内最早有记录的日期 `YYYY-MM-DD`；没有时为 null */
+  from: string | null;
+  /** 结果未知的只计入 total */
+  totals: {
+    kind: AgentActivityKind;
+    total: number;
+    succeeded: number;
+    failed: number;
+  }[];
+  mcpServers: number;
+  mcpTotal: number;
+  skills: number;
+  skillsUsedOnceOrTwice: number;
+  /** 扫描还在进行，上面的次数不完整 */
+  scanning: boolean;
 }
 
 export interface ProviderStats {
@@ -391,6 +437,39 @@ export function providerMultiplier(
   return multiplier != null
     ? Number((multiplier / speedRate).toPrecision(12))
     : multiplier;
+}
+
+const PLACEHOLDER_PRICING_MODELS: ReadonlySet<string> = new Set([
+  "unknown",
+  "null",
+  "none",
+]);
+
+function isPlaceholderPricingModel(modelId?: string | null): boolean {
+  if (!modelId) return true;
+  const normalized = modelId.trim().toLowerCase();
+  return !normalized || PLACEHOLDER_PRICING_MODELS.has(normalized);
+}
+
+/**
+ * 解析未定价记录实际用于计价的模型 ID（与后端 `get_log_model_pricing_cached` 保持一致）：
+ * 1. 非占位符 `pricingModel` 优先（路由接管 + 按请求计价模式）
+ * 2. 否则非占位符 `model`
+ * 3. 仅当 `model` 是占位符时才回退到非占位符 `requestModel`
+ */
+export function resolveUnpricedModelId(
+  log: Pick<RequestLog, "model" | "requestModel" | "pricingModel">,
+): string | null {
+  if (!isPlaceholderPricingModel(log.pricingModel)) {
+    return log.pricingModel!.trim();
+  }
+  if (!isPlaceholderPricingModel(log.model)) {
+    return log.model.trim();
+  }
+  if (!isPlaceholderPricingModel(log.requestModel)) {
+    return log.requestModel!.trim();
+  }
+  return null;
 }
 
 export function isUnpricedUsage(log: UsageCostLog): boolean {

@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/select";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import {
   fetchModelsForConfig,
   showFetchModelsError,
@@ -31,6 +32,7 @@ import type { ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
 import {
   emptyKimiConfig,
+  isKimiCloudType,
   kimiConfigSchema,
   kimiProviderPresets,
   kimiAccountPreset,
@@ -47,6 +49,7 @@ import {
 import {
   kimiConfigFromToml,
   kimiConfigToToml,
+  rawKimiConfigToToml,
   type KimiTomlError,
 } from "./helpers/kimiToml";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
@@ -81,6 +84,8 @@ import {
 import { fillKimiModel, metadataFilledAnything } from "./modelMetadataFill";
 import { positiveInteger } from "@/lib/modelMetadata";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import type { ProviderFormProps } from "./ProviderForm";
 import { normalizeProviderKey } from "./helpers/providerKey";
@@ -112,6 +117,7 @@ const PROVIDER_TYPE_LABELS: Record<
   anthropic: "Anthropic Messages",
   "google-genai": "Google Generative AI",
   vertexai: "Google Vertex AI",
+  bedrock: "Amazon Bedrock",
 };
 
 const PRESETS = [
@@ -134,20 +140,34 @@ export function KimiProviderForm({
   onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
-  const [config, setConfig] = useState<KimiProviderConfig>(() =>
-    kimiConfigSchema.parse(initialData?.settingsConfig ?? emptyKimiConfig()),
+  // 手写的配置可能是表单读不懂的：把原文放进编辑框、标出错误，不能让整个窗口崩掉。
+  const [initial] = useState(() =>
+    kimiConfigSchema.safeParse(
+      initialData?.settingsConfig ?? emptyKimiConfig(),
+    ),
+  );
+  const [config, setConfig] = useState<KimiProviderConfig>(
+    () => initial.data ?? emptyKimiConfig(),
   );
   const [providerKey, setProviderKey] = useState(providerId ?? "");
   // 编辑器里显示的是这一家在 config.toml 里的表；键还没填时先用 custom 占位。
   const textKey = providerKey || "custom";
   const [text, setText] = useState(() =>
-    kimiConfigToToml(config, providerId || "custom"),
+    initial.success
+      ? kimiConfigToToml(config, providerId || "custom")
+      : rawKimiConfigToToml(
+          initialData?.settingsConfig,
+          providerId || "custom",
+        ),
   );
-  const [textError, setTextError] = useState<KimiTomlError | null>(null);
+  const [textError, setTextError] = useState<KimiTomlError | null>(
+    initial.success ? null : { kind: "schema" },
+  );
   const [presetId, setPresetId] = useState("custom");
   const [category, setCategory] = useState<ProviderCategory>(
     initialData?.category ?? "custom",
   );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const { data: existing } = useProvidersQuery("kimi");
@@ -174,8 +194,10 @@ export function KimiProviderForm({
     },
   });
   const name = form.watch("name");
+  const isCloud = isKimiCloudType(config.provider.type);
   const hasApiKey = Boolean(
-    config.provider.api_key?.trim() ||
+    isCloud ||
+      config.provider.api_key?.trim() ||
       config.provider.oauth?.key ||
       config.provider.api_key_env ||
       Object.entries(config.provider.env ?? {}).some(
@@ -214,6 +236,8 @@ export function KimiProviderForm({
       ? config.provider.oauth?.key?.replace(/^oauth\//, "")
       : undefined;
   const isOfficial = Boolean(officialSlot);
+  // Kimi Code 按模型目录生成的供应商：Key 和地址取自目录，刷新时模型也跟着目录走。
+  const isFromRegistry = isEdit && Boolean(config.provider.registry?.trim());
   // 编辑框里的内容坏着时上面的字段是锁住的，先改好它（编辑框自己会显示错误）
   const issues: FormIssue[] = textError
     ? [{ field: "kimi-settings-config", message: "" }]
@@ -226,8 +250,9 @@ export function KimiProviderForm({
               duplicate,
             })),
         ...nameIssues(t, name),
-        ...apiKeyIssues(t, "kimi-api-key", hasApiKey),
-        ...(isEdit && config.provider.base_url === undefined
+        ...apiKeyIssues(t, "kimi-api-key", hasApiKey || isFromRegistry),
+        ...(isFromRegistry ||
+        ((isEdit || isCloud) && config.provider.base_url === undefined)
           ? []
           : urlIssues(t, "kimi-base-url", config.provider.base_url ?? "")),
         ...modelIssues(
@@ -240,7 +265,7 @@ export function KimiProviderForm({
           { allowDuplicates: true },
         ),
         ...Object.entries(config.models)
-          .filter(([, model]) => !(model.max_context_size > 0))
+          .filter(([, model]) => !model.max_context_size)
           .map(([key]) => ({
             field: `kimi-context-${key}`,
             message: t("providerForm.validation.contextWindowRequired"),
@@ -325,7 +350,11 @@ export function KimiProviderForm({
       undefined,
       undefined,
       findRequestHeaderValue(requestHeaders, "user-agent"),
-      { apiFormat: MODEL_FETCH_API_FORMATS[providerType], requestHeaders },
+      {
+        apiFormat: MODEL_FETCH_API_FORMATS[providerType],
+        requestHeaders,
+        proxyUrl,
+      },
     )
       .then((result) => {
         if (generation !== modelFetchGeneration.current) return;
@@ -346,8 +375,18 @@ export function KimiProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [apiKey, baseUrl, headersKey, isOfficial, providerId, providerType, t]);
+  }, [
+    apiKey,
+    baseUrl,
+    headersKey,
+    isOfficial,
+    providerId,
+    providerType,
+    proxyUrl,
+    t,
+  ]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl,
     presets: kimiPresetModelSources,
@@ -408,8 +447,15 @@ export function KimiProviderForm({
     // 弹窗里已经显示过这些参数，补完不再提示。
     for (const [key, id] of added) fillModelMetadataFor(key, id, true);
   };
-  const updateProvider = (patch: Partial<KimiProviderConfig["provider"]>) =>
-    update({ ...config, provider: { ...config.provider, ...patch } });
+  const updateProvider = (patch: Partial<KimiProviderConfig["provider"]>) => {
+    const provider = { ...config.provider, ...patch };
+    if (isKimiCloudType(provider.type)) {
+      // 留空就是不写：空字符串会被当成填了一个无效的地址或 Key。
+      if (!provider.base_url?.trim()) delete provider.base_url;
+      if (!provider.api_key?.trim()) delete provider.api_key;
+    }
+    update({ ...config, provider });
+  };
   const updateModel = (
     key: string,
     patch: Partial<KimiProviderConfig["models"][string]>,
@@ -427,6 +473,7 @@ export function KimiProviderForm({
       presetEntries={PRESETS}
       onPresetChange={(id) => {
         setPresetId(id);
+        setProxyUrl("");
         if (id === KIMI_ACCOUNT_PRESET_ID) return;
         const preset =
           id === "custom" ? undefined : kimiProviderPresets[Number(id)];
@@ -483,7 +530,10 @@ export function KimiProviderForm({
               ...identity,
               name: identity.name.trim(),
               providerKey: key,
-              meta: initialData?.meta,
+              meta:
+                category === "official"
+                  ? initialData?.meta
+                  : withProviderProxy(initialData?.meta, proxyUrl),
               presetCategory: category,
               settingsConfig: JSON.stringify({
                 ...config,
@@ -556,9 +606,13 @@ export function KimiProviderForm({
               />
             }
           />
-          {isOfficial ? (
+          {isOfficial || isFromRegistry ? (
             <p className="text-sm text-fg-2">
-              {t("kimi.oauth.connectionManaged")}
+              {t(
+                isOfficial
+                  ? "kimi.oauth.connectionManaged"
+                  : "kimi.registryManaged",
+              )}
             </p>
           ) : (
             <>
@@ -595,7 +649,7 @@ export function KimiProviderForm({
                 websiteUrl={preset?.apiKeyUrl ?? ""}
                 isPartner={preset?.isPartner}
                 partnerPromotionKey={preset?.partnerPromotionKey}
-                required={!config.provider.oauth}
+                required={!config.provider.oauth && !isCloud}
                 error={errorFor("kimi-api-key")}
               />
               <EndpointField
@@ -624,47 +678,52 @@ export function KimiProviderForm({
                   {t("kimi.modelSelectionHint")}
                 </HelpTip>
               </div>
-              <div className="flex gap-1">
-                <FetchedModelPicker
-                  models={fetchedModels}
-                  configuredModelIds={Object.values(config.models).map(
-                    (model) => model.model,
-                  )}
-                  onApply={handleApplyFetchedModels}
-                  onFetch={handleFetchModels}
-                  isFetching={isFetchingModels}
-                  metadataSource={{ baseUrl, presets: kimiPresetModelSources }}
-                />
-                <Button
-                  id="kimi-add-model"
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 gap-1"
-                  onClick={() => {
-                    let index = Object.keys(config.models).length + 1;
-                    let key = `${modelKeyPrefix}/model-${index}`;
-                    while (
-                      Object.prototype.hasOwnProperty.call(config.models, key)
-                    )
-                      key = `${modelKeyPrefix}/model-${++index}`;
-                    placeholderContextKeys.current.add(key);
-                    update({
-                      ...config,
-                      models: {
-                        ...config.models,
-                        [key]: {
-                          model: "",
-                          max_context_size: PLACEHOLDER_CONTEXT_SIZE,
+              {!isFromRegistry && (
+                <div className="flex gap-1">
+                  <FetchedModelPicker
+                    models={fetchedModels}
+                    configuredModelIds={Object.values(config.models).map(
+                      (model) => model.model,
+                    )}
+                    onApply={handleApplyFetchedModels}
+                    onFetch={handleFetchModels}
+                    isFetching={isFetchingModels}
+                    metadataSource={{
+                      baseUrl,
+                      presets: kimiPresetModelSources,
+                    }}
+                  />
+                  <Button
+                    id="kimi-add-model"
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 gap-1"
+                    onClick={() => {
+                      let index = Object.keys(config.models).length + 1;
+                      let key = `${modelKeyPrefix}/model-${index}`;
+                      while (
+                        Object.prototype.hasOwnProperty.call(config.models, key)
+                      )
+                        key = `${modelKeyPrefix}/model-${++index}`;
+                      placeholderContextKeys.current.add(key);
+                      update({
+                        ...config,
+                        models: {
+                          ...config.models,
+                          [key]: {
+                            model: "",
+                            max_context_size: PLACEHOLDER_CONTEXT_SIZE,
+                          },
                         },
-                      },
-                    });
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  {t("opencode.addModel")}
-                </Button>
-              </div>
+                      });
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {t("opencode.addModel")}
+                  </Button>
+                </div>
+              )}
             </div>
             {Object.keys(config.models).length === 0 ? (
               <NoModels
@@ -707,6 +766,9 @@ export function KimiProviderForm({
                           onChange={(e) =>
                             updateModel(key, { model: e.target.value })
                           }
+                          {...typedModelId((id) =>
+                            fillModelMetadataFor(key, id),
+                          )}
                           placeholder="model-id"
                           aria-label={t("opencode.modelId")}
                           aria-required
@@ -833,7 +895,7 @@ export function KimiProviderForm({
                               });
                             }}
                             error={
-                              model.max_context_size > 0
+                              model.max_context_size
                                 ? undefined
                                 : t(
                                     "providerForm.validation.contextWindowRequired",
@@ -853,6 +915,15 @@ export function KimiProviderForm({
             )}
           </div>
         </fieldset>
+        {category !== "official" && (
+          <ProviderProxyField
+            key={presetId}
+            id="kimi-provider-proxy-url"
+            value={proxyUrl}
+            onChange={setProxyUrl}
+            directOnly
+          />
+        )}
         <NativeConfigEditor
           appId="kimi"
           file="config.toml"

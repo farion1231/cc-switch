@@ -6,6 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 import { CodexFormFields } from "@/components/providers/forms/CodexFormFields";
 import { Form } from "@/components/ui/form";
 
+vi.mock("@/hooks/useGlobalProxy", () => ({
+  useGlobalProxyUrl: () => ({ data: null }),
+  useTestProxy: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/hooks/useModelMetadataFill", () => ({
   useModelMetadataFill: () => () => {},
 }));
@@ -51,6 +56,8 @@ function codexFormProps(
     speedTestEndpoints: [],
     customUserAgent: "",
     onCustomUserAgentChange: vi.fn(),
+    proxyUrl: "",
+    onProxyUrlChange: vi.fn(),
     localProxyHeadersOverride: "",
     onLocalProxyHeadersOverrideChange: vi.fn(),
     localProxyBodyOverride: "",
@@ -325,9 +332,7 @@ describe("CodexFormFields Auto Review model", () => {
     expect(trigger).toBeDisabled();
     expect(trigger.textContent).toBe("Codex 默认（codex-auto-review）");
     expect(
-      screen.getByText(
-        /这张卡没有模型列表：Codex 会用官方的 codex-auto-review 审批/,
-      ),
+      screen.getByText(/没有模型列表时用官方的 codex-auto-review 审批/),
     ).toBeTruthy();
   });
 

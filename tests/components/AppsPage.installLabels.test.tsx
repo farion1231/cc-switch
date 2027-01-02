@@ -129,3 +129,18 @@ it("translates the open installer without changing the selected app, commands or
   expect(mocks.getInstallManagerAvailability).toHaveBeenCalledTimes(checks);
   expect(onInstall).not.toHaveBeenCalled();
 });
+
+it("uses updated Grok Build install commands on Windows, macOS, and Linux", () => {
+  expect(getInstallChannels("grok", "windows")).toContainEqual({
+    name: "PowerShell",
+    method: "powershell",
+    command: "irm https://grok.com/product/build/install.ps1 | iex",
+  });
+  for (const platform of ["macos", "linux"] as const) {
+    const curl = getInstallChannels("grok", platform).find(
+      (channel) => channel.method === "curl",
+    );
+    expect(curl?.command).toContain("https://x.ai/cli/unified/install.sh");
+    expect(curl?.command).not.toContain("https://x.ai/cli/install.sh");
+  }
+});

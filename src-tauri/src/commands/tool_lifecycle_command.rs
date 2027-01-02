@@ -92,7 +92,7 @@ const CLAUDE_INSTALL_UNIX: &str =
 const OPENCODE_INSTALL_UNIX: &str =
     "bash -c 'tmp=$(mktemp) && curl -fsSL https://opencode.ai/install -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 pub(super) const GROK_INSTALL_UNIX: &str =
-    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
+    "bash -c 'tmp=$(mktemp) && curl -fsSL https://x.ai/cli/unified/install.sh -o $tmp && bash $tmp; status=$?; rm -f $tmp; exit $status'";
 /// MiniMax Code 官方 installer：用 npm `--prefix` 装进 `~/.minimax-code`（`MCODE_INSTALL_DIR`
 /// 可改），系统 Node 不达标时自带隔离 Node；重跑即升级（已是最新则跳过），全程无交互提示。
 pub(super) const MCODE_INSTALL_UNIX: &str =
@@ -175,8 +175,31 @@ const STEP_INSTALL_UNIX: &str =
 #[cfg(target_os = "windows")]
 const HERMES_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.ps1 | iex";
-#[cfg(target_os = "windows")]
-const GROK_INSTALL_WINDOWS_SCRIPT: &str = "irm https://x.ai/cli/install.ps1 | iex";
+#[cfg(any(target_os = "windows", test))]
+const GROK_INSTALL_WINDOWS_URL: &str = "https://grok.com/product/build/install.ps1";
+
+#[cfg(any(target_os = "windows", test))]
+fn grok_install_windows_bootstrap_script(url: &str) -> String {
+    format!(
+        "$env:PSModulePath = \"$PSHOME\\Modules;$env:PSModulePath\"; \
+         $ProgressPreference = 'SilentlyContinue'; \
+         $__cc_switch_ps1 = Join-Path ([IO.Path]::GetTempPath()) ('cc-switch-grok-install-' + [guid]::NewGuid().ToString('N') + '.ps1'); \
+         try {{ \
+           [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12; \
+           $__cc_switch_script = Invoke-RestMethod -Uri '{url}' -ErrorAction Stop; \
+           [IO.File]::WriteAllText($__cc_switch_ps1, $__cc_switch_script, (New-Object Text.UTF8Encoding $true)); \
+           $__cc_switch_ps_exe = Join-Path $PSHOME 'powershell.exe'; \
+           if (-not (Test-Path -LiteralPath $__cc_switch_ps_exe)) {{ $__cc_switch_ps_exe = (Get-Process -Id $PID).Path }}; \
+           & $__cc_switch_ps_exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $__cc_switch_ps1; \
+           if ($LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }} \
+         }} catch {{ \
+           [Console]::Error.WriteLine($_.Exception.Message); \
+           exit 1 \
+         }} finally {{ \
+           Remove-Item -LiteralPath $__cc_switch_ps1 -Force -ErrorAction SilentlyContinue \
+         }}"
+    )
+}
 #[cfg(target_os = "windows")]
 const MCODE_INSTALL_WINDOWS_SCRIPT: &str =
     "irm https://filecdn.minimax.chat/public/install.ps1 | iex";
@@ -207,8 +230,10 @@ fn hermes_install_windows_command() -> String {
 #[cfg(target_os = "windows")]
 fn grok_install_windows_command() -> String {
     format!(
-        "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand {}",
-        powershell_encoded_command(GROK_INSTALL_WINDOWS_SCRIPT)
+        "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {}",
+        powershell_encoded_command(&grok_install_windows_bootstrap_script(
+            GROK_INSTALL_WINDOWS_URL
+        ))
     )
 }
 
@@ -874,6 +899,15 @@ pub(super) fn wsl_tool_action_shell_command(
             }
         }
         ToolLifecycleAction::Update if tool == "opencode" => bare_official_update_command(tool),
+        ToolLifecycleAction::Update if tool == "grok" => Some(chain_update_commands(
+            format!(
+                "{}{}",
+                npm_scripts_env_prefix("@xai-official/grok"),
+                bare_official_update_command(tool)?
+            ),
+            GROK_INSTALL_UNIX.to_string(),
+            LifecycleCommandShell::Posix,
+        )),
         ToolLifecycleAction::Update => {
             tool_action_shell_command_for_shell(tool, action, LifecycleCommandShell::Posix)
         }
@@ -1258,15 +1292,19 @@ pub(super) fn scoop_app_from_shim_text(text: &str) -> Option<String> {
 }
 
 /// xAI's native installer uses `~/.grok/bin` for its launchers and
-/// `~/.grok/downloads/grok-<platform>` for the downloaded binary. The launcher
-/// directory also covers the default Windows layout, where the executable is
-/// copied instead of symlinked. Checking the real target additionally supports
-/// a custom `$GROK_BIN_DIR` on POSIX, whose launcher still points into the
-/// standard downloads directory.
+/// `~/.grok/downloads/grok-<platform>` (legacy) or
+/// `~/.grok/downloads/agent-host-<version>-<platform>` (unified) for the
+/// downloaded binary. The launcher directory also covers the default Windows
+/// layout, where the executable is copied instead of symlinked. Checking the
+/// real target additionally supports `~/.local/bin/grok` and a custom
+/// `$GROK_BIN_DIR` on POSIX, whose launcher still points into the standard
+/// downloads directory.
 pub(super) fn is_grok_native_install(bin_path: &str, real_target: &str) -> bool {
     [bin_path, real_target].iter().any(|path| {
         let normalized = path.replace('\\', "/").to_ascii_lowercase();
-        normalized.contains("/.grok/bin/") || normalized.contains("/.grok/downloads/grok-")
+        normalized.contains("/.grok/bin/")
+            || normalized.contains("/.grok/downloads/grok-")
+            || normalized.contains("/.grok/downloads/agent-host-")
     })
 }
 
@@ -2059,7 +2097,6 @@ fn anchored_npm_command(bin_path: &str, args: &str) -> Option<String> {
 
 /// POSIX 官方自升级内部再调 npm 时，用环境变量放行该包的 postinstall 与 optional
 /// dependency（含义同 `npm_install_extra_args`），只作用于紧随其后的那条命令。
-#[cfg(not(target_os = "windows"))]
 fn npm_scripts_env_prefix(pkg: &str) -> String {
     format!("npm_config_allow_scripts={pkg} npm_config_ignore_scripts=false npm_config_include=optional ")
 }
@@ -2781,6 +2818,12 @@ pub(super) fn plan_selected_tool_update_for_version(
     }
     if installation_update_is_manual(tool, install, target_version)
         || is_unmanaged_external_source(&install.source)
+        || is_standalone_mise_install(
+            tool,
+            Path::new(&install.path),
+            &install.real,
+            &install.source,
+        )
     {
         return None;
     }
@@ -3505,7 +3548,7 @@ pub(super) fn verified_wsl_opencode_npm_owner<'a>(
 ) -> Option<(&'a str, &'static str)> {
     let prefix = entry
         .strip_suffix("/bin/opencode")
-        .filter(|prefix| prefix.starts_with('/'))?;
+        .filter(|prefix| prefix.starts_with('/') && !is_mise_tool_dir(entry))?;
     let package = ["opencode-ai", OPENCODE_V2_NPM_PACKAGE]
         .into_iter()
         .find(|package| real.starts_with(&format!("{prefix}/lib/node_modules/{package}/")))?;
@@ -3619,6 +3662,9 @@ pub(super) fn is_standalone_mise_install(
 ) -> bool {
     if source != "mise" {
         return false;
+    }
+    if is_mise_tool_dir(&launcher.to_string_lossy()) {
+        return true;
     }
     let real_in_node_modules = real
         .to_string_lossy()
@@ -5163,7 +5209,7 @@ mod tests {
         let requested = vec!["unsupported".to_string(), "codebuddy".to_string()];
         assert_eq!(normalize_requested_tools(&requested), vec!["codebuddy"]);
         let spec = tool_spec("codebuddy");
-        assert_eq!(spec.display_name, "CodeBuddy CLI");
+        assert_eq!(spec.display_name, "WorkBuddy Code");
         assert_eq!(spec.npm_package, Some("@tencent-ai/codebuddy-code"));
         let npm = "npm i -g @tencent-ai/codebuddy-code@latest";
         // No dependency runs an install script, so npm 12 needs no `--allow-scripts`.
@@ -7113,6 +7159,135 @@ mod tests {
         }
     }
 
+    /// mise's npm backend lays each version out like an npm global prefix. Installing over
+    /// it would leave `mise ls` reporting a version whose files are gone (#11194).
+    #[test]
+    fn npm_packages_in_mise_tool_directories_are_left_to_mise() {
+        let install = |tool: &str, dir: &str| {
+            let temp = tempfile::tempdir().unwrap();
+            let package = tool_spec(tool).npm_package.unwrap();
+            let prefix = temp.path().join("mise/installs").join(dir);
+            let (bin, modules) = if cfg!(windows) {
+                (prefix.clone(), prefix.join("node_modules"))
+            } else {
+                (prefix.join("bin"), prefix.join("lib/node_modules"))
+            };
+            let package_dir = modules.join(package);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(&package_dir).unwrap();
+            std::fs::write(
+                package_dir.join("package.json"),
+                serde_json::json!({"name": package, "version": "1.0.0"}).to_string(),
+            )
+            .unwrap();
+            let entry = package_dir.join("cli.js");
+            std::fs::write(&entry, "").unwrap();
+            let name = super::super::tool_executable(tool);
+            let launcher = bin.join(if cfg!(windows) {
+                format!("{name}.cmd")
+            } else {
+                name.to_string()
+            });
+            std::fs::write(
+                &launcher,
+                format!("@\"%~dp0\\node_modules\\{package}\\cli.js\" %*\r\n"),
+            )
+            .unwrap();
+            std::fs::write(
+                bin.join(if cfg!(windows) { "npm.cmd" } else { "npm" }),
+                "fixture npm",
+            )
+            .unwrap();
+            let real = if cfg!(windows) { &launcher } else { &entry }
+                .canonicalize()
+                .unwrap();
+            let inst = ToolInstallation {
+                path: launcher.to_string_lossy().into_owned(),
+                source: infer_install_source_for_install(tool, &launcher, &real).into(),
+                real,
+                version: Some("1.0.0".into()),
+                runnable: true,
+                error: None,
+                exited_with_error: false,
+                is_path_default: true,
+            };
+            (temp, inst)
+        };
+
+        for (tool, dir) in [
+            ("dsh", "npm-deepseek-ai-dsh/1.0.0"),
+            ("claude", "npm-anthropic-ai-claude-code/1.0.0"),
+            ("codex", "npm-openai-codex/1.0.0"),
+            // A registry shorthand keeps the npm layout under its own name.
+            ("gemini", "gemini-cli/1.0.0"),
+            ("opencode", "npm-opencode-ai/1.0.0"),
+            ("openclaw", "npm-openclaw/1.0.0"),
+            ("pi", "npm-earendil-works-pi-coding-agent/1.0.0"),
+        ] {
+            let (_temp, mut inst) = install(tool, dir);
+            assert_eq!(inst.source, "mise", "{tool}");
+            // A copy that cannot run still shows the version of its package.
+            assert_eq!(
+                global_node_package_version(tool, Path::new(&inst.path), &inst.real).as_deref(),
+                Some("1.0.0"),
+                "{tool}"
+            );
+            assert!(plan_selected_tool_update(tool, &inst).is_none(), "{tool}");
+            assert!(
+                plan_selected_tool_update_for_version(tool, &inst, Some("1.1.0")).is_none(),
+                "{tool}"
+            );
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged,
+                "{tool}"
+            );
+            assert_eq!(
+                tool_version::installation_supports_update_check(
+                    tool,
+                    Path::new(&inst.path),
+                    &inst.real,
+                    Some("1.0.0"),
+                ),
+                tool_documents_install_channel(tool, "mise", current_install_platform()),
+                "{tool}"
+            );
+            // The Codex repair path must not reinstall into the directory either.
+            inst.runnable = false;
+            inst.exited_with_error = true;
+            assert_eq!(
+                resolve_update_command(tool, std::slice::from_ref(&inst)),
+                UpdateCommand::Unmanaged,
+                "{tool}"
+            );
+        }
+
+        // mise's default installer, aube, links into `<version>/node_modules` instead.
+        let (_temp, mut inst) = install("codex", "npm-openai-codex/1.0.0");
+        inst.real = Path::new(&inst.path)
+            .ancestors()
+            .nth(if cfg!(windows) { 1 } else { 2 })
+            .unwrap()
+            .join("node_modules/@openai/codex/bin/codex.js");
+        assert_eq!(
+            resolve_update_command("codex", std::slice::from_ref(&inst)),
+            UpdateCommand::Unmanaged
+        );
+
+        let wsl = "/home/me/.local/share/mise/installs/npm-opencode-ai/1.0.0";
+        assert!(verified_wsl_opencode_npm_owner(
+            &format!("{wsl}/bin/opencode"),
+            &format!("{wsl}/lib/node_modules/opencode-ai/bin/opencode"),
+        )
+        .is_none());
+
+        // Packages in a Node that mise manages still belong to that Node's npm.
+        let (_temp, inst) = install("dsh", "node/24.0.0");
+        assert_eq!(inst.source, "npm");
+        let plan = plan_selected_tool_update_for_version("dsh", &inst, Some("1.1.0")).unwrap();
+        assert!(plan.command.contains("--prefix"), "{}", plan.command);
+    }
+
     #[cfg(not(target_os = "windows"))]
     #[test]
     fn homebrew_updates_every_tool_it_owns() {
@@ -7425,6 +7600,87 @@ mod tests {
             ("/Users/测试/bin/npm", "'/Users/测试/bin/npm'"),
         ] {
             assert_eq!(quote_path_if_spaced(unsafe_path), expected, "{unsafe_path}");
+        }
+    }
+
+    #[test]
+    fn grok_unified_install_commands_and_detection() {
+        assert!(GROK_INSTALL_UNIX.contains("https://x.ai/cli/unified/install.sh"));
+        assert!(!GROK_INSTALL_UNIX.contains("https://x.ai/cli/install.sh"));
+        assert!(is_grok_native_install(
+            "/Users/me/.local/bin/grok",
+            "/Users/me/.grok/downloads/agent-host-2.0.31-macos-aarch64",
+        ));
+        let bootstrap = grok_install_windows_bootstrap_script(GROK_INSTALL_WINDOWS_URL);
+        assert!(bootstrap.contains(GROK_INSTALL_WINDOWS_URL), "{bootstrap}");
+        assert!(
+            bootstrap.contains(
+                "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File $__cc_switch_ps1"
+            ),
+            "{bootstrap}"
+        );
+        assert!(
+            bootstrap.contains("if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }"),
+            "{bootstrap}"
+        );
+        assert!(
+            !bootstrap.contains("Invoke-Expression") && !bootstrap.contains("| iex"),
+            "{bootstrap}"
+        );
+        #[cfg(target_os = "windows")]
+        {
+            use std::io::{Read, Write};
+            let wsl_install =
+                wsl_tool_action_shell_command("grok", ToolLifecycleAction::Install).unwrap();
+            let wsl_update =
+                wsl_tool_action_shell_command("grok", ToolLifecycleAction::Update).unwrap();
+            assert!(wsl_install.contains("https://x.ai/cli/unified/install.sh"));
+            assert!(wsl_update.contains("https://x.ai/cli/unified/install.sh"));
+            assert!(!wsl_update.contains("npm install -g"));
+
+            // Serve a script mimicking unified install.ps1: exits 1 only when run via -File.
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let server = std::thread::spawn(move || {
+                let body = "$failure = $true\nif ($PSCommandPath) { exit 1 }\n";
+                for _ in 0..2 {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut req = [0u8; 1024];
+                    let _ = stream.read(&mut req);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(resp.as_bytes()).unwrap();
+                }
+            });
+            let url = format!("http://{addr}/install.ps1");
+            let encoded = powershell_encoded_command(&grok_install_windows_bootstrap_script(&url));
+
+            let direct = std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-EncodedCommand",
+                    &encoded,
+                ])
+                .output()
+                .unwrap();
+            assert_eq!(direct.status.code(), Some(1), "{direct:?}");
+
+            let chained = std::process::Command::new("cmd")
+                .args(["/D", "/S", "/C"])
+                .arg(format!(
+                    "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded} || echo NPM_FALLBACK_OK"
+                ))
+                .output()
+                .unwrap();
+            server.join().unwrap();
+            assert!(chained.status.success(), "{chained:?}");
+            let stdout = String::from_utf8_lossy(&chained.stdout);
+            assert!(stdout.contains("NPM_FALLBACK_OK"), "{stdout}");
         }
     }
 }

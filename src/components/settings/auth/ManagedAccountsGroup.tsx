@@ -559,12 +559,11 @@ export function ManagedAccountsGroup({
                   {linkOnly
                     ? t("authCenter.pending.linkCodeNote", {
                         defaultValue:
-                          "登录链接已复制。在你要用的浏览器里打开并输入验证码，完成后这里会自动更新。注意 {{service}} 的使用条款。",
+                          "登录链接已复制，在你要用的浏览器里打开并输入验证码。请留意 {{service}} 的使用条款。",
                         service: name,
                       })
                     : t("authCenter.pending.note", {
-                        defaultValue:
-                          "已在浏览器打开授权页面，完成后这里会自动更新。注意 {{service}} 的使用条款。",
+                        defaultValue: "请留意 {{service}} 的使用条款。",
                         service: name,
                       })}
                 </span>

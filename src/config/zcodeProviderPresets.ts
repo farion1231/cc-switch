@@ -7,11 +7,30 @@ import { chatCompletionsPresets } from "./workbuddyProviderPresets";
  * ZCode provider "kind" options (~/.zcode/v2/provider_config.json).
  * Mirrors the values ZCode.app uses in its built-in model catalog.
  */
-export const zcodeProviderKinds = [
+const zcodeProviderKinds = [
   { value: "anthropic", label: "Anthropic" },
   { value: "openai-compatible", label: "OpenAI Compatible" },
   { value: "openai", label: "OpenAI" },
 ] as const;
+
+// 只有 ZCode 4.2 起认识的协议：旧版读到会丢掉整份配置，所以只给已经在用的供应商列出来。
+const ZCODE_GOOGLE_KINDS: Record<string, string> = {
+  "google-generative-ai": "Google Generative AI",
+  "google-interactions": "Google Interactions",
+};
+
+/** 下拉框里的协议。供应商在 ZCode 里用了别的协议时补上那一项（未知的带 `api:` 前缀）。 */
+export function zcodeKindOptions(...inUse: (string | undefined)[]) {
+  const options: { value: string; label: string }[] = [...zcodeProviderKinds];
+  for (const kind of inUse) {
+    if (!kind || options.some(({ value }) => value === kind)) continue;
+    const label =
+      ZCODE_GOOGLE_KINDS[kind] ??
+      (kind.startsWith("api:") ? kind.slice("api:".length) : undefined);
+    if (label) options.push({ value: kind, label });
+  }
+  return options;
+}
 
 export interface ZCodeProviderPreset extends PresetFamilyFields {
   name: string;
@@ -126,12 +145,12 @@ const handWrittenPresets: ZCodeProviderPreset[] = [
       models: {
         "kimi-k3.1-pro": { name: "Kimi K3.1 Pro" },
         "kimi-k3.1-pro-highspeed": { name: "Kimi K3.1 Pro HighSpeed" },
+        "kimi-k3.2-flash": { name: "Kimi K3.2 Flash" },
         "kimi-k3": { name: "Kimi K3" },
       },
     },
     category: "cn_official",
     icon: "kimi",
-    iconColor: "#1783FF",
     templateValues: {
       apiKey: {
         label: "API Key",

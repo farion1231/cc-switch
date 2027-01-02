@@ -48,6 +48,7 @@ import {
 import { fillAgyModel, metadataFilledAnything } from "./modelMetadataFill";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { PeakPricingField } from "./PeakPricingField";
+import { ProviderProxyField } from "./ProviderProxyField";
 import { RequestHeadersEditor } from "./RequestHeadersEditor";
 import {
   UpstreamStreamModeField,
@@ -351,6 +352,9 @@ interface AgyGatewayFieldsProps {
   /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
   peakPricing?: boolean;
   onPeakPricingChange?: (value: boolean | undefined) => void;
+  /** 供应商级出站代理；不传 onProxyUrlChange 就不显示 */
+  proxyUrl?: string;
+  onProxyUrlChange?: (value: string) => void;
   actionsRef?: Ref<AgyGatewayFieldsActions>;
   errorFor?: (field: string) => string | undefined;
 }
@@ -370,6 +374,8 @@ export function AgyGatewayFields({
   onBillingMultiplierChange,
   peakPricing,
   onPeakPricingChange,
+  proxyUrl = "",
+  onProxyUrlChange,
   actionsRef,
   errorFor,
 }: AgyGatewayFieldsProps) {
@@ -383,7 +389,8 @@ export function AgyGatewayFields({
     value.caCertPath.trim() !== "" ||
     upstreamStreamMode !== "auto" ||
     billingMultiplier.trim() !== "" ||
-    peakPricing !== undefined;
+    peakPricing !== undefined ||
+    proxyUrl.trim() !== "";
   const [advancedExpanded, setAdvancedExpanded] = useState(hasAdvancedValue);
   useEffect(() => {
     if (hasAdvancedValue) setAdvancedExpanded(true);
@@ -412,7 +419,7 @@ export function AgyGatewayFields({
     return () => {
       modelFetchGeneration.current += 1;
     };
-  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers]);
+  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers, proxyUrl]);
 
   const handleFetch = useCallback(() => {
     if (!apiKey.trim() || !modelBaseUrl) {
@@ -428,6 +435,7 @@ export function AgyGatewayFields({
       apiFormat:
         value.wireProtocol === "genai" ? "google-generative-ai" : undefined,
       requestHeaders: agyModelFetchHeaders(value.headers),
+      proxyUrl: proxyUrl.trim() || undefined,
     })
       .then((models) => {
         if (generation !== modelFetchGeneration.current) return;
@@ -444,7 +452,7 @@ export function AgyGatewayFields({
       .finally(() => {
         if (generation === modelFetchGeneration.current) setIsFetching(false);
       });
-  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers, t]);
+  }, [apiKey, modelBaseUrl, value.wireProtocol, value.headers, proxyUrl, t]);
 
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: modelBaseUrl,
@@ -593,6 +601,7 @@ export function AgyGatewayFields({
           <div className="space-y-2">
             {value.models.map((row) => {
               const isDefault = row === defaultRow;
+              const showHeliumHint = row.id.trim() === "gemini-4-helium";
               const idError = errorFor?.(row.rowId);
               const isExpanded = expanded.has(row.rowId);
               const issue = agyModelRowIssue(row);
@@ -620,7 +629,12 @@ export function AgyGatewayFields({
                     <Input
                       id={row.rowId}
                       aria-describedby={
-                        isDefault ? `${row.rowId}-default` : undefined
+                        [
+                          isDefault && `${row.rowId}-default`,
+                          showHeliumHint && `${row.rowId}-helium`,
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || undefined
                       }
                       {...fieldErrorProps(row.rowId, idError)}
                       value={row.id}
@@ -700,6 +714,14 @@ export function AgyGatewayFields({
                     message={idError}
                     className="ml-9 [overflow-wrap:anywhere]"
                   />
+                  {showHeliumHint && (
+                    <p
+                      id={`${row.rowId}-helium`}
+                      className="ml-10 text-caption text-fg-2"
+                    >
+                      {t("provider.form.agy.effortHeliumIdHint")}
+                    </p>
+                  )}
                   {isExpanded && (
                     <div className="ml-10 space-y-2 border-l border-border pl-3">
                       <div className="hidden grid-cols-4 gap-2 px-1 text-xs font-medium text-fg-2 sm:grid">
@@ -855,6 +877,13 @@ export function AgyGatewayFields({
               id="agy-billing-multiplier"
               value={billingMultiplier}
               onChange={onBillingMultiplierChange}
+            />
+          )}
+          {onProxyUrlChange && (
+            <ProviderProxyField
+              id="agy-provider-proxy-url"
+              value={proxyUrl}
+              onChange={onProxyUrlChange}
             />
           )}
           <RequestHeadersEditor
