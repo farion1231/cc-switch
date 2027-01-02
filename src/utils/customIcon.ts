@@ -142,7 +142,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
     img.decoding = "async";
     img.onload = () => resolve(img);
     img.onerror = () => reject(new CustomIconError("decodeFailed"));
-    // CSP 的 img-src 允许 data:，不允许 blob:，所以走 data URI
+    // src 是 readAsDataUrl 转好的 data URI，CSP 的 img-src 允许 data:
     img.src = src;
   });
 }

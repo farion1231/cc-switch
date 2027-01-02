@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import {
   extractCodexAgentsMaxThreads,
   extractCodexAgentsString,
@@ -136,9 +137,11 @@ function readCodexInitialState(
   const rawCatalogModels = Array.isArray(modelCatalog?.models)
     ? modelCatalog.models
     : [];
+  const useRemoteCatalogUrl = modelCatalog?.useRemoteCatalogUrl === true;
   return {
     config: configStr as string,
     auth: JSON.stringify(auth, null, 2),
+    useRemoteCatalogUrl,
     catalogModels: migrateLegacyOfficialSpeedTiers(
       rawCatalogModels
         .map(mapCodexCatalogModelForForm)
@@ -161,6 +164,7 @@ function readCodexInitialState(
  * Codex 配置包含两部分：auth.json (JSON) 和 config.toml (TOML 字符串)
  */
 export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
+  const { t } = useTranslation();
   // 初始值直接按 initialData 算好，不在挂载后的 effect 里再设一遍：那样每次打开编辑页
   // 整张表单都要多渲染几轮。
   const [initial] = useState(() => readCodexInitialState(initialData));
@@ -178,6 +182,9 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
   const [codexAutoReviewModel, setCodexAutoReviewModel] = useState(
     initial?.autoReviewModel ?? "",
   );
+  const [codexUseRemoteCatalogUrl, setCodexUseRemoteCatalogUrl] = useState(
+    initial?.useRemoteCatalogUrl ?? false,
+  );
   const [codexAuthError, setCodexAuthError] = useState("");
 
   const isUpdatingCodexBaseUrlRef = useRef(false);
@@ -194,6 +201,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     setCodexAuthState(next.auth);
     setCodexCatalogModels(next.catalogModels);
     setCodexAutoReviewModel(next.autoReviewModel);
+    setCodexUseRemoteCatalogUrl(next.useRemoteCatalogUrl);
     if (next.baseUrl) {
       setCodexBaseUrl(next.baseUrl);
     }
@@ -241,18 +249,21 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
   }, [codexAuth, codexConfig]);
 
   // 验证 Codex Auth JSON
-  const validateCodexAuth = useCallback((value: string): string => {
-    if (!value.trim()) return "";
-    try {
-      const parsed = JSON.parse(value);
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return "Auth JSON must be an object";
+  const validateCodexAuth = useCallback(
+    (value: string): string => {
+      if (!value.trim()) return "";
+      try {
+        const parsed = JSON.parse(value);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+          return t("jsonEditor.mustBeObject");
+        }
+        return "";
+      } catch {
+        return t("jsonEditor.invalidJson");
       }
-      return "";
-    } catch {
-      return "Invalid JSON format";
-    }
-  }, []);
+    },
+    [t],
+  );
 
   // 设置 auth 并验证
   const setCodexAuth = useCallback(
@@ -410,6 +421,7 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
       setCodexConfig(config);
       setCodexCatalogModels(modelCatalogModels);
       setCodexAutoReviewModel("");
+      setCodexUseRemoteCatalogUrl(false);
 
       const baseUrl = extractCodexBaseUrl(config);
       setCodexBaseUrl(baseUrl || "");
@@ -431,11 +443,13 @@ export function useCodexConfigState({ initialData }: UseCodexConfigStateProps) {
     codexMultiAgentV2Total,
     codexCatalogModels,
     codexAutoReviewModel,
+    codexUseRemoteCatalogUrl,
     codexAuthError,
     setCodexAuth,
     setCodexConfig,
     setCodexCatalogModels,
     setCodexAutoReviewModel,
+    setCodexUseRemoteCatalogUrl,
     handleCodexApiKeyChange,
     handleCodexBaseUrlChange,
     handleCodexModelChange,

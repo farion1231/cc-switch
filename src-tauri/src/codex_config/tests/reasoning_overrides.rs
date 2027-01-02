@@ -185,6 +185,77 @@ fn official_gpt_reasoning_overrides_survive_catalog_recovery() {
     });
 }
 
+#[test]
+fn reasoning_overrides_keep_the_official_persistent_level() {
+    let mut rows = official_gpt_rows();
+    for row in rows.iter_mut().filter(|row| row["slug"] == "gpt-6-sol") {
+        row["supported_reasoning_levels"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "effort": "persistent", "description": "p" }));
+    }
+    let efforts = |entry: &Value| -> Vec<String> {
+        entry["supported_reasoning_levels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|level| level["effort"].as_str().unwrap().to_string())
+            .collect()
+    };
+    with_official_models(rows, || {
+        let native = CodexCatalogToolProfile::NativeResponses;
+        for (spec, profile, expected) in [
+            // 没填档位：照搬官方。
+            (
+                json!({ "model": "gpt-6-sol" }),
+                native,
+                vec!["low", "xhigh", "persistent"],
+            ),
+            (
+                json!({ "model": "gpt-6-sol", "reasoningLevels": ["low", "ultra"] }),
+                native,
+                vec!["low", "ultra", "persistent"],
+            ),
+            (
+                json!({ "model": "openai/gpt-6-sol", "reasoningLevels": ["high"] }),
+                native,
+                vec!["high", "persistent"],
+            ),
+            // 官方条目没有这一档、或要转成 Chat 的，不补。
+            (
+                json!({ "model": "gpt-5.5", "reasoningLevels": ["high"] }),
+                native,
+                vec!["high"],
+            ),
+            (
+                json!({ "model": "gpt-6-sol", "reasoningLevels": ["high"] }),
+                CodexCatalogToolProfile::ProxyChat,
+                vec!["high"],
+            ),
+        ] {
+            let entries = catalog_for(json!([spec]), "", profile);
+            assert_eq!(efforts(&entries[0]), expected, "{spec}: {profile:?}");
+            assert_ne!(entries[0]["default_reasoning_level"], "persistent");
+        }
+
+        // 反向解析不把它存成用户档位，再生成时仍只有一份。
+        let entries = catalog_for(
+            json!([{ "model": "gpt-6-sol", "reasoningLevels": ["low", "ultra"] }]),
+            "",
+            native,
+        );
+        let recovered =
+            build_simplified_catalog_from_texts("", &json!({ "models": entries }).to_string())
+                .unwrap();
+        assert_eq!(
+            recovered["models"][0]["reasoningLevels"],
+            json!(["low", "ultra"])
+        );
+        let again = catalog_for(recovered["models"].clone(), "", native);
+        assert_eq!(efforts(&again[0]), ["low", "ultra", "persistent"]);
+    });
+}
+
 fn legacy_official_rows() -> Vec<Value> {
     let mut rows = official_gpt_rows();
     for row in &mut rows {

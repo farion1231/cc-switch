@@ -6,7 +6,7 @@ import type { SessionMeta, SessionTextRange } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：18 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** 会话来源：19 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -26,6 +26,7 @@ export const SESSION_APP_IDS = [
   "workbuddy",
   "zcode",
   "qoder",
+  "stepcode",
 ] as const satisfies readonly AppId[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
@@ -38,9 +39,17 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   claude: ["~/.claude/projects"],
   codex: ["~/.codex/sessions", "~/.codex/archived_sessions"],
   gemini: ["~/.gemini/tmp/<project>/chats"],
-  grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
+  grokbuild: [
+    "~/.grok/sessions",
+    "~/.grok/archived_sessions",
+    "~/.grok/agent-host/sessions",
+    "~/.grok/agent-host-daemon/sessions",
+  ],
   opencode: ["~/.local/share/opencode"],
-  openclaw: ["~/.openclaw/agents/<agent>/sessions"],
+  openclaw: [
+    "~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite",
+    "~/.openclaw/agents/<agent>/sessions",
+  ],
   hermes: ["~/.hermes/state.db", "~/.hermes/sessions"],
   pi: ["~/.pi/agent/sessions"],
   omp: ["~/.omp/agent/sessions"],
@@ -61,6 +70,7 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
     "<app data>/orca/agy-sessions/<chat>/brain/<conversation>/.system_generated/logs",
   ],
   copilot: ["~/.copilot/session-state"],
+  stepcode: ["~/.stepcode/agent/sessions"],
 };
 
 /** 这些应用的会话只能在原软件里删（后端也会拒绝）：只删文件会让它们自己的索引失效。 */
@@ -85,12 +95,32 @@ const agyDeleteBlocked = (session: SessionMeta) =>
 /** 不能在 CC Switch 里删除时，提示去哪里删的文案 key。 */
 export const nativeDeleteHintKey = (
   session: SessionMeta,
-): string | undefined =>
-  session.providerId === "agy"
-    ? agyDeleteBlocked(session)
+): string | undefined => {
+  if (session.providerId === "agy") {
+    return agyDeleteBlocked(session)
       ? "sessionManager.agyDeleteHint"
-      : undefined
-    : NATIVE_DELETE_HINT_KEYS[session.providerId];
+      : undefined;
+  }
+  // OpenClaw 数据库里的会话由它的 Gateway 管理；旧版的 JSONL 会话仍可在这里删
+  if (session.providerId === "openclaw") {
+    return session.sourcePath?.startsWith("openclaw-sqlite:")
+      ? "sessionManager.openclawDeleteHint"
+      : undefined;
+  }
+  // Grok Build 2.x：CLI（agent-host）会话可以在 CC Switch 中删除（后端会探活并级联删除子代理）；
+  // 桌面版（agent-host-daemon）的 SQLite 会话由桌面应用维护，只能在 Grok Build 里删。
+  if (session.providerId === "grokbuild") {
+    const sourcePath = session.sourcePath;
+    if (!sourcePath?.startsWith("grokbuild-sqlite:")) {
+      return undefined;
+    }
+    const isCliHost =
+      /[\\/]agent-host[\\/]sessions[\\/]/.test(sourcePath) &&
+      !/[\\/]agent-host-daemon[\\/]sessions[\\/]/.test(sourcePath);
+    return isCliHost ? undefined : "sessionManager.grokBuildHostDeleteHint";
+  }
+  return NATIVE_DELETE_HINT_KEYS[session.providerId];
+};
 
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) && !nativeDeleteHintKey(session);

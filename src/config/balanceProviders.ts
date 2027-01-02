@@ -53,6 +53,14 @@ export const BALANCE_PROVIDERS: readonly BalanceProviderEntry[] = [
     pattern: urlHostPattern(String.raw`api\.xiaomimimo\.com`),
   },
   {
+    // 按量付费余额只认控制台单独创建的 Admin Key（存 usage_script.accessToken）
+    id: "minimax",
+    label: "MiniMax",
+    pattern: urlHostPattern(
+      String.raw`api\.(?:minimaxi\.com|minimax\.(?:io|cn))`,
+    ),
+  },
+  {
     // 88api.ai 和大陆直连域名 88api.net 及其子域名，只认 HTTPS（同后端
     // api88_origin）：不把 Key 用明文发出去
     id: "88api",

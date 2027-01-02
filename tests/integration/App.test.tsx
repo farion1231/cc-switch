@@ -172,9 +172,28 @@ vi.mock("@/contexts/UpdateContext", () => ({
 }));
 
 // 设置页要 ThemeProvider，这里只看导航进去时发生了什么
-vi.mock("@/components/settings/SettingsPage", () => ({
-  SettingsPage: () => <div data-testid="settings-page" />,
-}));
+vi.mock("@/components/settings/SettingsPage", async () => {
+  const { useUnsavedChangesTracker } = await vi.importActual<
+    typeof import("@/lib/unsavedChanges")
+  >("@/lib/unsavedChanges");
+  const SettingsPage = ({
+    section,
+    onImportSuccess,
+  }: {
+    section: string;
+    onImportSuccess: () => Promise<void>;
+  }) => (
+    <div
+      data-testid="settings-page"
+      data-section={section}
+      {...useUnsavedChangesTracker()}
+    >
+      <input aria-label="settings-draft-field" />
+      <button onClick={onImportSuccess}>import-completed</button>
+    </div>
+  );
+  return { SettingsPage };
+});
 
 vi.mock("@/components/skills/UnifiedSkillsPanel", () => ({
   // v7：Skills 的页头（添加 / 检查更新 / 存储与同步）在面板自己里面
@@ -234,6 +253,7 @@ describe("App integration with MSW", () => {
     setSettings({
       firstRunNoticeConfirmed: true,
       onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
     });
     toastSuccessMock.mockReset();
@@ -483,6 +503,24 @@ describe("App integration with MSW", () => {
     });
   });
 
+  it("invalidates inactive skills queries after SQL import", async () => {
+    const { default: App } = await import("@/App");
+    const { client } = renderApp(App);
+    await screen.findByTestId("provider-list");
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    const complete = await screen.findByText("import-completed");
+    const keys = [
+      ["skills", "installed"],
+      ["skills", "backups"],
+    ];
+    for (const key of keys) client.setQueryData(key, ["old"]);
+    fireEvent.click(complete);
+    await waitFor(() => {
+      for (const key of keys)
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    });
+  });
+
   it("invalidates OpenCode membership and both OMO selections after a tray add", async () => {
     const { default: App } = await import("@/App");
     const { client } = renderApp(App);
@@ -508,6 +546,62 @@ describe("App integration with MSW", () => {
       }
     });
   });
+
+  it.each(["delete", "remove"])(
+    "cancels %s after tray navigation to the same ID in a different app",
+    async (action) => {
+      localStorage.setItem("cc-switch-last-app", "opencode");
+      for (const app of ["opencode", "openclaw"] as const) {
+        setProviders(app, {
+          shared: {
+            id: "shared",
+            name: "Provider-" + app,
+            settingsConfig: {},
+            category: "custom",
+            sortIndex: 0,
+            createdAt: 1,
+          },
+        });
+        setCurrentProviderId(app, "");
+      }
+
+      let next: { app: string } | null = null;
+      server.use(
+        http.post("http://tauri.local/take_tray_navigation", () =>
+          HttpResponse.json(next),
+        ),
+      );
+      const { default: App } = await import("@/App");
+      renderApp(App);
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list").textContent).toContain(
+          "Provider-opencode",
+        ),
+      );
+      fireEvent.click(screen.getByText(action));
+      expect(await screen.findByText("confirm-delete")).toBeInTheDocument();
+      next = { app: "openclaw" };
+      act(() => emitTauriEvent("tray-navigate", {}));
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list").textContent).toContain(
+          "Provider-openclaw",
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument(),
+      );
+      next = { app: "opencode" };
+      act(() => emitTauriEvent("tray-navigate", {}));
+      await waitFor(() =>
+        expect(screen.getByTestId("provider-list")).toHaveTextContent(
+          "Provider-opencode",
+        ),
+      );
+      await waitFor(() =>
+        expect(screen.queryByText("confirm-delete")).not.toBeInTheDocument(),
+      );
+    },
+  );
 
   it("resets provider view scroll when switching apps", async () => {
     const { default: App } = await import("@/App");
@@ -669,6 +763,54 @@ describe("App integration with MSW", () => {
     );
     fireEvent.click(screen.getByText("cancel-delete"));
     expect(await screen.findByTestId("mcp-editor")).toBeInTheDocument();
+  }, 10_000);
+
+  it("prompts before switching settings sections or exiting settings with unsaved changes", async () => {
+    const { default: App } = await import("@/App");
+    renderApp(App);
+    await waitFor(() =>
+      expect(screen.getByTestId("provider-list").textContent).toContain(
+        "claude-1",
+      ),
+    );
+
+    fireEvent.keyDown(window, { key: ",", metaKey: true });
+    const settingsPage = await screen.findByTestId("settings-page");
+    expect(settingsPage).toHaveAttribute("data-section", "general");
+
+    fireEvent.input(screen.getByLabelText("settings-draft-field"), {
+      target: { value: "draft" },
+    });
+
+    // 切换设置分节：先确认，取消后留在原分节
+    fireEvent.click(sidebarApp("settings.sections.data"));
+    expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
+      "common.unsavedLeaveMessage",
+    );
+    fireEvent.click(screen.getByText("cancel-delete"));
+    expect(screen.getByTestId("settings-page")).toHaveAttribute(
+      "data-section",
+      "general",
+    );
+
+    // 确认放弃后才切到目标分节
+    fireEvent.click(sidebarApp("settings.sections.data"));
+    fireEvent.click(await screen.findByText("confirm-delete"));
+    expect(await screen.findByTestId("settings-page")).toHaveAttribute(
+      "data-section",
+      "data",
+    );
+
+    // 再次产生草稿后，退出设置（返回按钮）也要先确认
+    fireEvent.input(screen.getByLabelText("settings-draft-field"), {
+      target: { value: "draft-2" },
+    });
+    fireEvent.click(sidebarApp("nav.back"));
+    expect(await screen.findByTestId("confirm-message")).toHaveTextContent(
+      "common.unsavedLeaveMessage",
+    );
+    fireEvent.click(screen.getByText("confirm-delete"));
+    expect(await screen.findByTestId("provider-list")).toBeInTheDocument();
   }, 10_000);
 
   it("shows toast when auto sync fails in background", async () => {
@@ -1169,6 +1311,40 @@ describe("App integration with MSW", () => {
     expect(await screen.findByTestId("unified-skills-panel")).toHaveTextContent(
       "installed",
     );
+  });
+
+  it("falls back to the provider page when the stored page's feature is turned off", async () => {
+    // 上次停在 Skills 页，之后把 Skills 功能关了（设置 → 通用）
+    localStorage.setItem("cc-switch-last-view", "skills");
+    setSettings({ disabledFeatures: ["skills", "sessions"] });
+    const { default: App } = await import("@/App");
+    renderApp(App);
+
+    expect(await screen.findByTestId("provider-list")).toBeInTheDocument();
+    expect(screen.queryByTestId("unified-skills-panel")).toBeNull();
+    await waitFor(() =>
+      expect(localStorage.getItem("cc-switch-last-view")).toBe("providers"),
+    );
+  });
+
+  it("keeps the shared prompts page open when some apps are disabled", async () => {
+    localStorage.setItem("cc-switch-last-view", "prompts");
+    setSettings({ managedApps: ["claude", "gemini"] });
+    const { default: App } = await import("@/App");
+    // 面板是懒加载的：先载好，免得机器忙时首次加载超过 findBy 的 1 秒。
+    await import("@/components/prompts/PromptPanel");
+    renderApp(App);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /prompts\.appLabel/ }),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: /prompts\.shared\.title/ }),
+    );
+
+    expect(
+      await screen.findByText("prompts.shared.emptyTitle"),
+    ).toBeInTheDocument();
   });
 
   it("navigates OpenClaw and Hermes pages with underline tabs", async () => {

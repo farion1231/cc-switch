@@ -216,13 +216,13 @@ export const piModelCatalog = {
       maxTokens: 32_768,
     },
   },
-  "longcat/longcat-2.0": {
+  "longcat/longcat-2.5": {
     capabilities: {
-      name: "LongCat 2.0",
+      name: "LongCat 2.5",
       reasoning: true,
-      input: ["text"],
-      contextWindow: 1_000_000,
-      maxTokens: 131_072,
+      input: ["text", "image"],
+      contextWindow: 1_048_576,
+      maxTokens: 262_144,
     },
   },
   "meta/llama-4-maverick": {
@@ -289,6 +289,15 @@ export const piModelCatalog = {
       input: ["text", "image"],
       contextWindow: 1_000_000,
       maxTokens: 131_072,
+    },
+  },
+  "minimax/deepseek-flash": {
+    capabilities: {
+      name: "DeepSeek Flash",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_000_000,
+      maxTokens: 393_216,
     },
   },
   // 2026-11-08 按 Pi 1.5.0 内置 mistral 目录（@earendil-works/pi-ai
@@ -368,6 +377,17 @@ export const piModelCatalog = {
   "moonshotai/kimi-k3.1-pro-highspeed": {
     capabilities: {
       name: "Kimi K3.1 Pro HighSpeed",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_048_576,
+      maxTokens: 131_072,
+    },
+  },
+  // 官方文档（2026-12-29）：1M 上下文，输出默认 131072、上限 1048576；也收视频，
+  // Pi 的 input 只有 text / image
+  "moonshotai/kimi-k3.2-flash": {
+    capabilities: {
+      name: "Kimi K3.2 Flash",
       reasoning: true,
       input: ["text", "image"],
       contextWindow: 1_048_576,
@@ -593,6 +613,16 @@ export const piModelCatalog = {
       maxTokens: 65_536,
     },
   },
+  "qwen/qwen4-max": {
+    capabilities: {
+      name: "Qwen4 Max",
+      reasoning: true,
+      input: ["text", "image"],
+      // 官方 Codex 目录的输入上限；模型页总窗口是 1M（2026-12-18）
+      contextWindow: 983_616,
+      maxTokens: 131_072,
+    },
+  },
   "qwen/qwen3.8-max": {
     capabilities: {
       name: "Qwen3.8 Max",
@@ -730,6 +760,15 @@ export const piModelCatalog = {
       maxTokens: 131_072,
     },
   },
+  "zai/glm-5.4": {
+    capabilities: {
+      name: "GLM-5.4",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1_048_576,
+      maxTokens: 131_072,
+    },
+  },
   "zai/glm-5.3": {
     capabilities: {
       name: "GLM-5.3",
@@ -809,6 +848,15 @@ export const piModelCatalog = {
       input: ["text", "image"],
       contextWindow: 1000000,
       maxTokens: 384000,
+    },
+  },
+  "stepfun/step-5": {
+    capabilities: {
+      name: "Step 5",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 1000000,
+      maxTokens: 64000,
     },
   },
   "stepfun/step-5-preview": {
@@ -904,6 +952,17 @@ export const piModelCatalog = {
   "openai/gpt-6-astra": {
     capabilities: {
       name: "GPT-6 Astra",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: 128000,
+    },
+  },
+  // 2026-12-11。API 窗口 1,050,000、最大输出 128,000，输入含音频；Codex 默认
+  // 窗口 272K。这里跟其它 openai/* 行一样按订阅封顶记，不把 API 容量写进目录。
+  "openai/gpt-6.3-astra": {
+    capabilities: {
+      name: "GPT-6.3 Astra",
       reasoning: true,
       input: ["text", "image"],
       contextWindow: 272000,

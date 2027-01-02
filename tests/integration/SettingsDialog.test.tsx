@@ -10,6 +10,7 @@ import {
   getSettings,
   setSettings,
   getAppConfigDirOverride,
+  setAppConfigDirOverrideState,
 } from "../msw/state";
 import { server } from "../msw/server";
 
@@ -442,16 +443,14 @@ describe("SettingsPage integration", () => {
 
     server.use(
       http.post("http://tauri.local/save_file_dialog", () =>
-        HttpResponse.json(null),
+        HttpResponse.json({ message: "dialog unavailable" }, { status: 500 }),
       ),
     );
     fireEvent.click(screen.getByText("settings.exportConfig"));
 
     await waitFor(() => expect(toastErrorMock).toHaveBeenCalled());
-    const cancelMessage = toastErrorMock.mock.calls.at(-1)?.[0] as string;
-    expect(cancelMessage).toMatch(
-      /settings\.selectFileFailed|请选择.*保存路径/,
-    );
+    const dialogMessage = toastErrorMock.mock.calls.at(-1)?.[0] as string;
+    expect(dialogMessage).toMatch(/settings\.exportFailedError|导出配置失败/);
 
     toastErrorMock.mockClear();
 
@@ -472,3 +471,27 @@ describe("SettingsPage integration", () => {
     expect(toastSuccessMock).not.toHaveBeenCalled();
   });
 });
+
+it("protects custom root on unrelated app path save if one lookup rejects", async () => {
+  setAppConfigDirOverrideState("/custom/data");
+  const rejected = vi.fn();
+  server.use(
+    http.post("http://tauri.local/get_config_dir", async ({ request }) => {
+      const { app } = (await request.json()) as { app: string };
+      if (app === "omp") {
+        rejected();
+        return HttpResponse.text("Invalid Oh My Pi profile", { status: 400 });
+      }
+      return HttpResponse.json("/default/" + app);
+    }),
+  );
+  renderDialog({ section: "appConfig" });
+  const input = await screen.findByPlaceholderText(
+    "settings.browsePlaceholderClaude",
+  );
+  await waitFor(() => expect(rejected).toHaveBeenCalled());
+  fireEvent.change(input, { target: { value: "/custom/claude" } });
+  fireEvent.click(screen.getByText("common.save"));
+  await waitFor(() => expect(toastSuccessMock).toHaveBeenCalled());
+  expect(getAppConfigDirOverride()).toEqual("/custom/data");
+}, 20000);

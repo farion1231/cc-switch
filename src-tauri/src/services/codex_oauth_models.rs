@@ -14,26 +14,44 @@ pub(crate) const CODEX_OAUTH_MODELS_URL: &str = "https://chatgpt.com/backend-api
 const CODEX_OAUTH_FETCH_TIMEOUT_SECS: u64 = 15;
 const ERROR_BODY_MAX_CHARS: usize = 512;
 
-pub async fn fetch_models_with_token(
+pub(crate) enum CodexOAuthModelsError {
+    Unauthorized(String),
+    Other(String),
+}
+
+impl CodexOAuthModelsError {
+    pub(crate) fn into_message(self) -> String {
+        match self {
+            Self::Unauthorized(msg) | Self::Other(msg) => msg,
+        }
+    }
+}
+
+pub(crate) async fn fetch_models_with_token_checked(
     token: &str,
     account_id: &str,
-) -> Result<Vec<FetchedModel>, String> {
+) -> Result<Vec<FetchedModel>, CodexOAuthModelsError> {
     let client = crate::proxy::http_client::get();
     let response = build_models_request(&client, token, account_id)
         .send()
         .await
-        .map_err(|e| format!("Request failed: {e}"))?;
+        .map_err(|e| CodexOAuthModelsError::Other(format!("Request failed: {e}")))?;
 
     let status = response.status();
     if !status.is_success() {
         let body = truncate_body(response.text().await.unwrap_or_default());
-        return Err(format!("HTTP {status}: {body}"));
+        let msg = format!("HTTP {status}: {body}");
+        return Err(if status == reqwest::StatusCode::UNAUTHORIZED {
+            CodexOAuthModelsError::Unauthorized(msg)
+        } else {
+            CodexOAuthModelsError::Other(msg)
+        });
     }
 
     let value: Value = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse response: {e}"))?;
+        .map_err(|e| CodexOAuthModelsError::Other(format!("Failed to parse response: {e}")))?;
 
     Ok(parse_models(value))
 }

@@ -1,0 +1,33 @@
+{
+  "version": "4.0.54",
+  "items": [
+    {
+      "type": "fix",
+      "zh": "Antigravity 用了第三方网关卡后也能切回官方卡",
+      "zh-TW": "Antigravity 用了第三方閘道卡後也能切回官方卡",
+      "en": "Antigravity can switch back to the official card after using a gateway card",
+      "ja": "Antigravity でゲートウェイカード使用後も公式カードに戻せるように"
+    },
+    {
+      "type": "fix",
+      "zh": "Codex 不再误判登录过期，新的账号模型能正常显示",
+      "zh-TW": "Codex 不再誤判登入過期，新的帳號模型能正常顯示",
+      "en": "Codex no longer mistakes a working login for expired, so new account models show up",
+      "ja": "Codex が有効なログインを期限切れと誤判定せず、新しいモデルが表示されるように"
+    },
+    {
+      "type": "fix",
+      "zh": "DeepSeek 经 Responses 接口时，带工具的对话不再报 400",
+      "zh-TW": "DeepSeek 經 Responses 介面時，帶工具的對話不再報 400",
+      "en": "DeepSeek through the Responses bridge no longer fails with 400 on tool turns",
+      "ja": "Responses 経由の DeepSeek でツールを使う会話が 400 で失敗しなくなりました"
+    },
+    {
+      "type": "improve",
+      "zh": "会话页默认显示全部应用",
+      "zh-TW": "工作階段頁預設顯示全部應用",
+      "en": "The Sessions page opens on all apps",
+      "ja": "セッションページを開くと全アプリを表示"
+    }
+  ]
+}

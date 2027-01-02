@@ -321,7 +321,10 @@ describe("useRefreshDiscoverableSkills", () => {
         repoConfig: skillRepoConfigKey([repoA]),
       }),
     );
-    apiMocks.restoreDbBackup.mockResolvedValue("restored");
+    apiMocks.restoreDbBackup.mockResolvedValue({
+      backupId: "restored",
+      warning: null,
+    });
     apiMocks.discoverAvailable.mockResolvedValue({ skills: [], failures: [] });
     const { queryClient, wrapper } = setup();
     const backup = renderHook(() => useBackupManager(), { wrapper });

@@ -39,6 +39,7 @@ export function AgyConfigEditor({
         {t("provider.form.agy.keyFieldsHint")}
       </p>
       <JsonEditor
+        id="agyConfigJson"
         value={value}
         onChange={onChange}
         darkMode={isDarkMode}

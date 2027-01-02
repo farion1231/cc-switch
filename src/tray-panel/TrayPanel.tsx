@@ -228,7 +228,7 @@ function formatTrayPaceHint(
     .replace("{diff}", String(Math.abs(pace.deltaPercent)));
 }
 
-/** 单行正余额时收进标题行右侧纵向居中展示，省去一整行高度。 */
+/** 单行余额（含 0 / 欠费）收进标题行右侧纵向居中展示，省去一整行高度。 */
 function singleInlineBalance(quota: PanelQuota | null) {
   if (!quota || quota.note || (quota.resetCredits ?? 0) > 0) return null;
   if (quota.lines.length !== 1) return null;
@@ -254,15 +254,17 @@ function ResetCreditsBadge({
   );
 }
 
-/** 只给数值上绿色（「余额 82.10 CNY」里的金额），和主界面 `TONE_TEXT.normal` 同色。 */
+/** 只给未预警时的数值上绿色（「余额 82.10 CNY」里的金额），和主界面 `TONE_TEXT.normal` 同色。 */
 function EmphasizedText({
   text,
   emphasis,
+  warn = false,
 }: {
   text: string;
   emphasis: string | null;
+  warn?: boolean;
 }) {
-  const at = emphasis ? text.lastIndexOf(emphasis) : -1;
+  const at = !warn && emphasis ? text.lastIndexOf(emphasis) : -1;
   if (!emphasis || at < 0) return <>{text}</>;
   return (
     <>
@@ -313,17 +315,19 @@ function QuotaBlock({
   const display = quota.showsUsed ? "used" : "left";
   // 每档都显示，同主界面卡片（Antigravity 有 4–5 档，截断会丢掉周限）；面板超高时滚动
   const lines = quota.lines.map((line) => {
-    const pace = computeQuotaPace({
-      left: line.left,
-      resetsAt: line.resetsAt,
-      windowMs:
-        line.windowSeconds != null && line.windowSeconds > 0
-          ? line.windowSeconds * 1000
-          : null,
-      now: nowMs,
-      queriedAt: quota.queriedAt,
-      display,
-    });
+    const pace = quota.hidePace
+      ? null
+      : computeQuotaPace({
+          left: line.left,
+          resetsAt: line.resetsAt,
+          windowMs:
+            line.windowSeconds != null && line.windowSeconds > 0
+              ? line.windowSeconds * 1000
+              : null,
+          now: nowMs,
+          queriedAt: quota.queriedAt,
+          display,
+        });
     const when = line.resetsAt
       ? formatResetIn(line.resetsAt, now, texts)
       : null;
@@ -443,7 +447,11 @@ function QuotaBlock({
                 line.warn ? "text-amber-500" : "text-muted-foreground",
               )}
             >
-              <EmphasizedText text={line.text} emphasis={line.emphasis} />
+              <EmphasizedText
+                text={line.text}
+                emphasis={line.emphasis}
+                warn={line.warn}
+              />
             </span>
             {line.left == null ? (
               <span />
@@ -489,6 +497,33 @@ function QuotaBlock({
         </span>
       )}
     </div>
+  );
+}
+
+/**
+ * 单行文字，放不下就省略结尾。同一邮箱的几个账号只有 workspace 名称不同，带名称时反过来
+ * 先省略前面的卡片名和邮箱；名称自己就放不下时，也给前面留一点宽度。
+ */
+function RowText({
+  text,
+  workspace,
+  className,
+}: {
+  text: string;
+  workspace?: string | null;
+  className?: string;
+}) {
+  const split = workspace ? text.lastIndexOf(` · ${workspace}`) : -1;
+  if (split < 0) {
+    return <span className={cn("truncate", className)}>{text}</span>;
+  }
+  return (
+    <span title={text} className={cn(className, "flex min-w-0")}>
+      <span className="truncate">{text.slice(0, split)}</span>
+      <span className="max-w-[calc(100%-1.5rem)] shrink-0 truncate whitespace-pre">
+        {text.slice(split)}
+      </span>
+    </span>
   );
 }
 
@@ -568,12 +603,24 @@ function AppRow({
             <ResetCreditsBadge count={resetCredits} texts={texts} />
           )}
         </span>
-        <span className="block truncate text-xs text-muted-foreground">
+        <span
+          className={cn(
+            "text-xs text-muted-foreground",
+            app.currentWorkspace ? "flex whitespace-pre" : "block truncate",
+          )}
+        >
           {app.addId ? (
             app.addText
           ) : (
             <>
-              {app.current}
+              {app.currentWorkspace ? (
+                <RowText
+                  text={`${app.current} · ${app.currentWorkspace}`}
+                  workspace={app.currentWorkspace}
+                />
+              ) : (
+                app.current
+              )}
               {app.current && app.mode && " · "}
               {app.mode && (
                 <span className={cn("font-medium", MODE_TEXT[app.modeKind])}>
@@ -588,7 +635,12 @@ function AppRow({
         {balanceLine && (
           <span
             title={balanceLine.text}
-            className="whitespace-nowrap text-[12px] font-medium tabular-nums text-green-600 dark:text-green-400"
+            className={cn(
+              "whitespace-nowrap text-[12px] font-medium tabular-nums",
+              balanceLine.warn
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-green-600 dark:text-green-400",
+            )}
           >
             {balanceLine.emphasis}
           </span>
@@ -655,8 +707,14 @@ function SubRow({
     );
   }
   const provider = row.provider;
+  // workspace 名称可能正好是卡片名里邮箱的一段（me@acme.com 的 acme），带上分隔符再比
+  const hintInText = provider?.workspace
+    ? ` · ${provider.hint}`
+    : provider?.hint;
   const hint =
-    provider?.hint && !row.text.includes(provider.hint) ? provider.hint : null;
+    provider?.hint && hintInText && !row.text.includes(hintInText)
+      ? provider.hint
+      : null;
   const inUse = row.checked && provider != null;
   const balanceLine = singleInlineBalance(provider?.quota ?? null);
   const resetCredits =
@@ -697,15 +755,21 @@ function SubRow({
       </span>
       <span className="min-w-0">
         <span className="flex items-center gap-1.5">
-          <span className="truncate text-[13px] font-medium">{row.text}</span>
+          <RowText
+            text={row.text}
+            workspace={provider?.workspace}
+            className="text-[13px] font-medium"
+          />
           {resetCredits != null && (
             <ResetCreditsBadge count={resetCredits} texts={texts} />
           )}
         </span>
         {hint && (
-          <span className="block truncate text-[11px] text-muted-foreground">
-            {hint}
-          </span>
+          <RowText
+            text={hint}
+            workspace={provider?.workspace}
+            className="block text-[11px] text-muted-foreground"
+          />
         )}
       </span>
       {hasRightCol && (
@@ -713,7 +777,12 @@ function SubRow({
           {balanceLine && (
             <span
               title={balanceLine.text}
-              className="whitespace-nowrap text-[11.5px] font-medium tabular-nums text-green-600 dark:text-green-400"
+              className={cn(
+                "whitespace-nowrap text-[11.5px] font-medium tabular-nums",
+                balanceLine.warn
+                  ? "text-amber-600 dark:text-amber-400"
+                  : "text-green-600 dark:text-green-400",
+              )}
             >
               {balanceLine.emphasis}
             </span>
@@ -889,7 +958,10 @@ export function TrayPanel() {
     [nativePlacement, coordinateScale],
   );
   const [state, setState] = useState<TrayPanelState | null>(null);
-  const [tab, setTab] = useState<Tab>(readTab);
+  const [storedTab, setTab] = useState<Tab>(readTab);
+  // 用量统计功能关着（设置 → 通用）：没有「用量」页，标签条也不用显示
+  const usageTabOn = state?.usageEnabled !== false;
+  const tab: Tab = usageTabOn ? storedTab : "config";
   const [openApp, setOpenApp] = useState<string | null>(null);
   /** 子面板是从另一个应用换过来的（不是刚展开）：内容做一次很短的淡入 */
   const [swapped, setSwapped] = useState(false);
@@ -1428,7 +1500,10 @@ export function TrayPanel() {
           </button>
         </div>
 
-        <div data-other-item className="shrink-0 px-3 pb-2">
+        <div
+          data-other-item
+          className={cn("shrink-0 px-3 pb-2", !usageTabOn && "hidden")}
+        >
           <div
             role="tablist"
             className="flex rounded-lg bg-black/[0.06] p-0.5 dark:bg-white/[0.08]"

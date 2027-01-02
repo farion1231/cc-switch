@@ -23,6 +23,11 @@ const modelFetchApiMock = vi.hoisted(() => ({
   showFetchModelsError: vi.fn(),
 }));
 
+vi.mock("@/hooks/useGlobalProxy", () => ({
+  useGlobalProxyUrl: () => ({ data: null }),
+  useTestProxy: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/lib/api/copilot", () => ({
   copilotGetModels: copilotApiMock.copilotGetModels,
   copilotGetModelsForAccount: copilotApiMock.copilotGetModelsForAccount,
@@ -109,6 +114,8 @@ const renderCopilotForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) => {
     onFullUrlChange: vi.fn(),
     customUserAgent: "",
     onCustomUserAgentChange: vi.fn(),
+    proxyUrl: "",
+    onProxyUrlChange: vi.fn(),
     localProxyHeadersOverride: "",
     onLocalProxyHeadersOverrideChange: vi.fn(),
     localProxyBodyOverride: "",
@@ -164,7 +171,6 @@ describe("ClaudeFormFields", () => {
       const control = screen.getByRole("combobox", { name: "上游格式" });
       expect(control).toBeDisabled();
       expect(control).toHaveTextContent("copilot.automaticFormat");
-      expect(screen.getByText(/copilot.automaticFormatHint/)).toBeVisible();
     },
   );
 
@@ -193,8 +199,8 @@ describe("ClaudeFormFields", () => {
     expect(screen.queryByRole("combobox", { name: "思考档位" })).toBeNull();
   });
 
-  it("点击获取模型列表后才请求当前 Copilot 账号的模型", async () => {
-    renderCopilotForm();
+  it("点击获取模型列表后才通过供应商代理请求当前 Copilot 账号的模型", async () => {
+    renderCopilotForm({ proxyUrl: " http://localhost:7890 " });
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -205,6 +211,7 @@ describe("ClaudeFormFields", () => {
     await waitFor(() => {
       expect(copilotApiMock.copilotGetModelsForAccount).toHaveBeenCalledWith(
         "gh-1",
+        "http://localhost:7890",
       );
     });
     expect(copilotApiMock.copilotGetModels).not.toHaveBeenCalled();

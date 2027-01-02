@@ -54,6 +54,8 @@ mcp:
           - "src-tauri/src/claude_mcp.rs"
           - "src-tauri/src/gemini_mcp.rs"
           - "src-tauri/src/commands/mcp.rs"
+          - "src-tauri/src/services/mcp.rs"
+          - "src-tauri/src/services/mcp_connectivity*"
 
 skills:
   - changed-files:
@@ -62,6 +64,7 @@ skills:
           - "src/lib/api/skills.ts"
           - "src-tauri/src/commands/skill.rs"
           - "src-tauri/src/services/skill.rs"
+          - "src-tauri/src/services/skill/**"
           - "src-tauri/src/database/dao/skills.rs"
 
 proxy:

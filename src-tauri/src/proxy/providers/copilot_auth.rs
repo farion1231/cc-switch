@@ -421,9 +421,6 @@ fn extract_copilot_reasoning_effort(
 /// Copilot 认证错误
 #[derive(Debug, thiserror::Error)]
 pub enum CopilotAuthError {
-    #[error("设备码流程未启动")]
-    DeviceFlowNotStarted,
-
     #[error("等待用户授权中")]
     AuthorizationPending,
 
@@ -548,6 +545,9 @@ pub struct GitHubAccount {
     /// Codex：缺少持久化 id_token 的旧账号为 true；Copilot 恒为 false。
     #[serde(default)]
     pub reauth_required: bool,
+    /// Codex 专用：同一邮箱登录了多个 workspace 时用来区分的名称；Copilot 恒为 None。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
 }
 
 impl From<&GitHubAccountData> for GitHubAccount {
@@ -559,6 +559,7 @@ impl From<&GitHubAccountData> for GitHubAccount {
             authenticated_at: data.authenticated_at,
             github_domain: data.github_domain.clone(),
             reauth_required: false,
+            workspace_name: None,
         }
     }
 }
@@ -1262,7 +1263,10 @@ impl CopilotAuthManager {
 
         log::info!("[CopilotAuth] 获取账号 {account_id} 的 Copilot 可用模型");
 
-        let response = crate::proxy::http_client::get()
+        // Only the model catalogue belongs to the provider. Account authentication
+        // and subscription requests continue to use the global client.
+        let response = crate::proxy::http_client::provider_scoped_for_url(&models_url)
+            .map_err(CopilotAuthError::NetworkError)?
             .get(&models_url)
             .header("Authorization", format!("Bearer {copilot_token}"))
             .header("Content-Type", "application/json")
@@ -1382,16 +1386,6 @@ impl CopilotAuthManager {
     pub async fn fetch_model_options(&self) -> Result<CopilotModelOptions, CopilotAuthError> {
         match self.resolve_default_account_id().await {
             Some(id) => self.fetch_model_options_for_account(&id).await,
-            None => Err(CopilotAuthError::GitHubTokenInvalid),
-        }
-    }
-
-    pub async fn get_model_vendor(
-        &self,
-        model_id: &str,
-    ) -> Result<Option<String>, CopilotAuthError> {
-        match self.resolve_default_account_id().await {
-            Some(id) => self.get_model_vendor_for_account(&id, model_id).await,
             None => Err(CopilotAuthError::GitHubTokenInvalid),
         }
     }
@@ -2386,6 +2380,7 @@ mod tests {
                 authenticated_at: 1234567890,
                 github_domain: DEFAULT_GITHUB_DOMAIN.to_string(),
                 reauth_required: false,
+                workspace_name: None,
             }],
             default_account_id: Some("12345".to_string()),
             migration_error: None,

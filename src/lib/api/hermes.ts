@@ -21,14 +21,15 @@ export const hermesApi = {
   },
 
   /**
-   * Probe the local Hermes Web UI and open it in the system browser.
+   * Open the local Hermes Web UI in the system browser. Rejects as offline when
+   * it is not running, or needs a one-use link from Hermes itself.
    * Optional `path` lets callers deep-link to specific pages like `/config`.
    */
   async openWebUI(path?: string): Promise<void> {
     await invoke("open_hermes_web_ui", { path: path ?? null });
   },
 
-  /** Open the preferred terminal and run `hermes dashboard` (non-blocking). */
+  /** Start the Hermes Web UI in the preferred terminal (non-blocking). */
   async launchDashboard(): Promise<void> {
     await invoke("launch_hermes_dashboard");
   },

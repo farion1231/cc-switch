@@ -630,7 +630,8 @@ async fn fetch_expiries<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
     for (id, (path, body)) in (3..).zip(requests) {
         bodies.push(fetch(writer, reader, channel, id, path, body).await?);
     }
-    parse_packages(&bodies, chrono::Utc::now().timestamp_millis())
+    parse_package_expiries(&bodies, summary, chrono::Utc::now().timestamp_millis())
+        .map_err(FetchError::Failed)
 }
 
 /// 汇总里出现了哪类套餐，就查哪个明细接口（WorkBuddy 对只有免费套餐的号也不查 paid），
@@ -671,12 +672,16 @@ pub(crate) fn package_detail_requests(
     requests
 }
 
-/// [`parse_packages`] 给别的模块用：错误换成一句话。
+/// 套餐明细的对外入口：错误换成一句话。只保留汇总 `Packages` 里出现的套餐，
+/// 明细接口可能带回升级前旧套餐的残留资源包（不计入汇总额度，不该出现在到期行）。
 pub(crate) fn parse_package_expiries(
     bodies: &[Vec<u8>],
+    summary: &[u8],
     now: i64,
 ) -> Result<Vec<WorkBuddyCreditExpiry>, String> {
-    parse_packages(bodies, now).map_err(|error| match error {
+    let allowed: std::collections::HashSet<String> =
+        summary_package_codes(summary).into_iter().collect();
+    parse_packages_filtered(bodies, now, &allowed).map_err(|error| match error {
         FetchError::Failed(message) => message,
         other => format!("{other:?}"),
     })
@@ -852,9 +857,10 @@ fn billing_time(value: Option<&Value>) -> Option<i64> {
 /// `CapacityRemainPrecise`，否则用本周期的剩余。到期取「资源到期」（`DeductionEndTime`，没有时
 /// `ExpiredTime`）和「本周期结束」（`CycleEndTime`）里早的那个：按月发放的套餐资源要到 2035 年才
 /// 到期，但这个月没用完的积分月底就作废了。
-pub(super) fn parse_packages(
+fn parse_packages_filtered(
     bodies: &[Vec<u8>],
     now: i64,
+    allowed_codes: &std::collections::HashSet<String>,
 ) -> Result<Vec<WorkBuddyCreditExpiry>, FetchError> {
     let mut seen = std::collections::HashSet::new();
     let mut expiries = Vec::new();
@@ -868,6 +874,10 @@ pub(super) fn parse_packages(
             .into_iter()
             .flatten()
         {
+            let code = package.get("PackageCode").and_then(Value::as_str);
+            if !code.is_some_and(|code| allowed_codes.contains(code)) {
+                continue;
+            }
             // 两个接口可能都回同一个资源（同 WorkBuddy 按 ResourceId 去重）
             if let Some(id) = package.get("ResourceId").filter(|id| !id.is_null()) {
                 if !seen.insert(id.to_string()) {

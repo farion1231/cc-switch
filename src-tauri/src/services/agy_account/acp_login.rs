@@ -17,6 +17,7 @@ use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::ChildStdin;
 use tokio::sync::{oneshot, watch, Mutex};
+use tokio::task::JoinHandle;
 
 #[cfg(test)]
 pub(crate) use crate::agy_config::is_windows_native_exe;
@@ -31,10 +32,47 @@ const MAX_CODE_LEN: usize = 2_048;
 
 const HELP_TIMEOUT: Duration = Duration::from_secs(15);
 const LINK_WAIT: Duration = Duration::from_secs(30);
+const PLAN_SELECTION_PROMPT_MARKER: &[u8] = b"Enter plan number (";
+/// 每路输出只留结尾这么多，用来在 agy 失败后找它的报错行。
+const OUTPUT_TAIL_LIMIT: usize = 16 * 1024;
+/// 进程组清掉后管道会马上关；逃出进程组的后代可能还占着，不能一直等。
+const OUTPUT_DRAIN_WAIT: Duration = Duration::from_secs(1);
+const MAX_ERROR_DETAIL_CHARS: usize = 300;
+
+/// 前端 `useManagedAuth` 按这两个错误码显示翻译好的说明，改动须与 `src/lib/api/auth.ts` 同步。
+pub(crate) const VERIFICATION_REQUIRED_ERROR: &str = "agy_login_verification_required";
+pub(crate) const LOGIN_FAILED_ERROR_PREFIX: &str = "agy_login_failed:";
 
 type ProbeCacheEntry = (Option<SystemTime>, u64, bool);
 static ACP_LOGIN_SUPPORT_CACHE: LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>> =
     LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+static CLI_LOGIN_SUPPORT_CACHE: LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>> =
+    LazyLock::new(|| std::sync::Mutex::new(HashMap::new()));
+
+/// 应用内 OAuth 登录调用的 `agy` 子命令模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InAppLoginMode {
+    /// `agy login --no-browser`（agy 1.5.28+，同时兼容 Unified Google Session 与旧会话）。
+    CliLoginNoBrowser,
+    /// `agy acp --login`（旧版支持 ACP 登录但尚无 `agy login --no-browser` 的 agy）。
+    AcpLogin,
+}
+
+impl InAppLoginMode {
+    pub(crate) fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::CliLoginNoBrowser => &["login", "--no-browser"],
+            Self::AcpLogin => &["acp", "--login"],
+        }
+    }
+
+    pub(crate) fn display_cmd(self) -> &'static str {
+        match self {
+            Self::CliLoginNoBrowser => "agy login --no-browser",
+            Self::AcpLogin => "agy acp --login",
+        }
+    }
+}
 
 /// 从 `agy acp --login` 的 stdout 提取并校验过的授权链接信息。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,7 +82,7 @@ pub struct ParsedAuthUrl {
     pub state: String,
 }
 
-/// `agy acp --login` 进程退出后的结果（不含原始 stdout/stderr）。
+/// `agy acp --login` 进程退出后的结果（不含原始 stdout/stderr，报错行已脱敏）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpLoginExit {
     pub success: bool,
@@ -148,22 +186,31 @@ fn bin_fingerprint(bin: &Path) -> Option<(Option<SystemTime>, u64)> {
     Some((meta.modified().ok(), meta.len()))
 }
 
-/// 探测 `agy` 是否支持 `acp --login`（15 秒超时，不弹控制台窗口、不保留后代进程），
-/// 并按二进制的修改时间与大小在当前进程内缓存确定性的探测结果。
-pub async fn supports_acp_login(bin: &Path) -> bool {
+#[derive(Debug)]
+pub(crate) enum HelpProbeError {
+    Io(std::io::Error),
+    Timeout,
+}
+
+async fn probe_help_flag_detailed(
+    bin: &Path,
+    cache: &LazyLock<std::sync::Mutex<HashMap<PathBuf, ProbeCacheEntry>>>,
+    help_args: &[&str],
+    expected_flag: &str,
+) -> Result<bool, HelpProbeError> {
     let fingerprint = bin_fingerprint(bin);
     if let Some((modified, len)) = fingerprint {
-        let cache = ACP_LOGIN_SUPPORT_CACHE.lock_recover();
+        let cache = cache.lock_recover();
         if let Some(&(cached_mod, cached_len, supported)) = cache.get(bin) {
             if cached_mod == modified && cached_len == len {
-                return supported;
+                return Ok(supported);
             }
         }
     }
 
     let mut command = crate::agy_config::background_command(bin);
     command
-        .args(["acp", "--help"])
+        .args(help_args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -171,9 +218,7 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
     isolate_windows_background_exe(&mut command, bin);
 
     let mut wrapped = wrap_acp_command(command);
-    let Ok(child) = wrapped.spawn() else {
-        return false;
-    };
+    let child = wrapped.spawn().map_err(HelpProbeError::Io)?;
 
     let mut guard = ChildTreeGuard(Some(child));
     let outcome = tokio::time::timeout(HELP_TIMEOUT, async {
@@ -208,20 +253,64 @@ pub async fn supports_acp_login(bin: &Path) -> bool {
     match outcome {
         Ok(Ok((status, stdout, stderr))) => {
             let supported = status.success()
-                && (String::from_utf8_lossy(&stdout).contains("--login")
-                    || String::from_utf8_lossy(&stderr).contains("--login"));
+                && (String::from_utf8_lossy(&stdout).contains(expected_flag)
+                    || String::from_utf8_lossy(&stderr).contains(expected_flag));
             if let Some((modified, len)) = fingerprint {
-                ACP_LOGIN_SUPPORT_CACHE
+                cache
                     .lock_recover()
                     .insert(bin.to_path_buf(), (modified, len, supported));
             }
-            supported
+            Ok(supported)
         }
-        _ => {
+        Ok(Err(error)) => {
             guard.kill_and_wait().await;
-            false
+            Err(HelpProbeError::Io(error))
+        }
+        Err(_) => {
+            guard.kill_and_wait().await;
+            Err(HelpProbeError::Timeout)
         }
     }
+}
+
+/// 探测 `agy` 是否支持 `login --no-browser`（agy 1.5.28+，同时支持 Unified Google Session），
+/// 区分「确认不支持（旧版 CLI）」与「启动/超时失败」，并按二进制修改时间与大小缓存确定性结果。
+pub(crate) async fn probe_cli_login(bin: &Path) -> Result<bool, HelpProbeError> {
+    probe_help_flag_detailed(
+        bin,
+        &CLI_LOGIN_SUPPORT_CACHE,
+        &["login", "--help"],
+        "--no-browser",
+    )
+    .await
+}
+
+/// 探测 `agy` 是否支持 `login --no-browser`（agy 1.5.28+，兼容 Unified Google Session），
+/// 并按二进制修改时间与大小在当前进程内缓存确定性的探测结果。
+pub async fn supports_cli_login(bin: &Path) -> bool {
+    matches!(probe_cli_login(bin).await, Ok(true))
+}
+
+/// 探测 `agy` 是否支持 `acp --login`（15 秒超时，不弹控制台窗口、不保留后代进程），
+/// 并按二进制的修改时间与大小在当前进程内缓存确定性的探测结果。
+pub async fn supports_acp_login(bin: &Path) -> bool {
+    matches!(
+        probe_help_flag_detailed(bin, &ACP_LOGIN_SUPPORT_CACHE, &["acp", "--help"], "--login")
+            .await,
+        Ok(true)
+    )
+}
+
+/// 解析可用的应用内 OAuth 登录模式：优先 `agy login --no-browser`（支持 Unified Google Session
+/// 且在旧会话下同样可用），旧版 agy 回退到 `agy acp --login`。
+pub async fn resolve_in_app_login_mode(bin: &Path) -> Option<InAppLoginMode> {
+    if supports_cli_login(bin).await {
+        return Some(InAppLoginMode::CliLoginNoBrowser);
+    }
+    if supports_acp_login(bin).await {
+        return Some(InAppLoginMode::AcpLogin);
+    }
+    None
 }
 
 /// 严格校验 `agy acp --login` 打出的 Google 授权链接。
@@ -385,6 +474,38 @@ async fn submit_paste_with(
     Ok(())
 }
 
+/// agy 没给登录链接就退出了。Enterprise Gateway 开着时 agy 走网关、不登录 Google（#10539），
+/// 这时「确认 agy 版本」是误导：改说网关，告诉用户先切回官方卡。只读文件判断，不碰 agy。
+fn no_auth_url_error() -> AppError {
+    if let Some(path) = crate::agy_config::admin_gateway_path() {
+        log::warn!("[AgyAcpLogin] 系统级配置开着 Enterprise Gateway，agy 不会登录 Google");
+        return AppError::localized(
+            "agy.account.acp_admin_gateway",
+            format!(
+                "系统级配置 {} 开着 Enterprise Gateway，agy 不会登录 Google。请联系管理员关闭网关后再添加账号",
+                path.display()
+            ),
+            format!(
+                "The system-wide config {} turns on an Enterprise Gateway, so agy won't sign in to Google. Ask your administrator to turn the gateway off, then add the account.",
+                path.display()
+            ),
+        );
+    }
+    if crate::agy_config::live_gateway_enabled() {
+        log::warn!("[AgyAcpLogin] 第三方网关卡在用，agy 不会登录 Google");
+        return AppError::localized(
+            "agy.account.acp_gateway_in_use",
+            "Antigravity 现在用的是第三方网关卡，网关开着时 agy 不会登录 Google。请先在供应商列表切到官方卡「Antigravity」，再添加账号",
+            "Antigravity is using a third-party gateway card, and agy won't sign in to Google while the gateway is on. Switch to the official \"Antigravity\" card in the provider list first, then add the account.",
+        );
+    }
+    AppError::localized(
+        "agy.account.acp_no_auth_url",
+        "Antigravity CLI 未返回有效的登录链接，请确认 agy 版本或重试",
+        "Antigravity CLI did not return a valid sign-in URL. Check your agy version and try again.",
+    )
+}
+
 fn login_over_error() -> AppError {
     AppError::localized(
         "agy.account.login_over",
@@ -411,7 +532,7 @@ pub(crate) mod unix_browser_shim {
 
     const BROWSER_SHIM_DIRNAME: &str = "agy-no-browser";
     const NOOP_OPENER_SCRIPT: &str = "#!/bin/sh\nexit 0\n";
-    const BROWSER_OPENER_BIN: &str = if cfg!(target_os = "macos") {
+    pub(super) const BROWSER_OPENER_BIN: &str = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
@@ -558,6 +679,9 @@ pub(crate) mod unix_browser_shim {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) const BROWSER_OPENER_BIN: &str = unix_browser_shim::BROWSER_OPENER_BIN;
+
 /// 拦截 `agy acp --login` 内部的 `auth.OpenBrowser(authURL)` 调用，避免绕过 CC Switch 的
 /// 「登录时自动打开浏览器」开关或在开关开启时重复打开浏览器。
 pub(crate) fn apply_browser_suppression(
@@ -585,18 +709,207 @@ pub(crate) fn apply_browser_suppression(
     }
 }
 
+pub(super) async fn wait_for_plan_prompt(mut rx: watch::Receiver<bool>) {
+    while !*rx.borrow_and_update() {
+        if rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+/// 持续排空子进程输出（避免后续输出触发 BrokenPipe），返回结尾的一段（未脱敏，只能交给
+/// [`login_error_detail`]），
+/// 并在 `agy login --no-browser` 输出多 Plan 交互选择提示（无尾随换行）时通知上层中止等待。
+pub(super) async fn drain_output_with_plan_detection<R: AsyncRead + Unpin>(
+    mut reader: R,
+    detect_plan_prompt: bool,
+    mut plan_prompt_tx: Option<watch::Sender<bool>>,
+) -> Vec<u8> {
+    let mut buf = [0u8; 4096];
+    let mut output: Vec<u8> = Vec::new();
+    let mut tail: Vec<u8> = Vec::new();
+    let keep = PLAN_SELECTION_PROMPT_MARKER.len().saturating_sub(1);
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                output.extend_from_slice(&buf[..n]);
+                if output.len() > OUTPUT_TAIL_LIMIT {
+                    output.drain(..output.len() - OUTPUT_TAIL_LIMIT);
+                }
+                if detect_plan_prompt && plan_prompt_tx.is_some() {
+                    tail.extend_from_slice(&buf[..n]);
+                    if tail
+                        .windows(PLAN_SELECTION_PROMPT_MARKER.len())
+                        .any(|window| window == PLAN_SELECTION_PROMPT_MARKER)
+                    {
+                        if let Some(tx) = plan_prompt_tx.take() {
+                            let _ = tx.send(true);
+                        }
+                        tail.clear();
+                    } else if tail.len() > keep {
+                        let drain_len = tail.len() - keep;
+                        tail.drain(..drain_len);
+                    }
+                }
+            }
+        }
+    }
+    output
+}
+
+/// 一个词能不能原样显示：普通单词、`oauth2` 这样的短词、短数字和 `127.0.0.1:7890` 可以；
+/// 带路径或参数的、字母数字混在一起又稍长的（授权码、令牌、账号 ID）都不行。
+fn is_plain_word(word: &str) -> bool {
+    let core = word
+        .trim_start_matches(['"', '\'', '`', '(', '[', '{', '<'])
+        .trim_end_matches(|c: char| !c.is_alphanumeric());
+    if core == "i/o" {
+        return true;
+    }
+    let count = core.chars().count();
+    let has_letter = core.chars().any(char::is_alphabetic);
+    let has_digit = core.chars().any(|c| c.is_ascii_digit());
+    count <= 24
+        && !(has_letter && has_digit && count > 8)
+        && core.chars().all(|c| {
+            c.is_alphanumeric()
+                || matches!(c, '_' | '-' | '\'' | '\u{2019}' | '.')
+                || (c == ':' && !has_letter)
+        })
+        && core
+            .split(|c: char| !c.is_ascii_digit())
+            .all(|digits| digits.len() <= 5)
+}
+
+/// 链接只留协议和域名：agy 的验证链接、OAuth 链接的路径和参数里都有凭据。
+fn redact_link(word: &str) -> String {
+    let start = ["https://", "http://"]
+        .iter()
+        .filter_map(|scheme| word.find(scheme))
+        .min();
+    start
+        .and_then(|start| url::Url::parse(&word[start..]).ok())
+        .and_then(|url| Some(format!("{}://{}/…", url.scheme(), url.host_str()?)))
+        .unwrap_or_else(|| "[link]".to_string())
+}
+
+/// agy 的报错里可能有授权码、令牌、带参数的链接、邮箱和本机路径，写日志和显示前只放行
+/// 认得出是普通文字的部分。
+fn redact_error_line(line: &str) -> String {
+    // 引号里的路径可能带空格（`C:\Users\Alice Smith`），拆词前先整段去掉
+    static QUOTED_PATH: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#""[^"]*[/\\][^"]*""#).expect("valid quoted path regex")
+    });
+    let line = QUOTED_PATH.replace_all(line, |found: &regex::Captures| {
+        if found[0].contains("://") {
+            found[0].to_string()
+        } else {
+            "[redacted]".to_string()
+        }
+    });
+    let mut words: Vec<String> = Vec::new();
+    for word in line.split_whitespace() {
+        let shown = if word.contains("://") {
+            redact_link(word)
+        } else if word.contains('@') {
+            "[email]".to_string()
+        } else if is_plain_word(word) {
+            word.to_string()
+        } else {
+            "[redacted]".to_string()
+        };
+        words.push(shown);
+    }
+    let text = words.join(" ");
+    if text.chars().count() <= MAX_ERROR_DETAIL_CHARS {
+        return text;
+    }
+    let mut cut: String = text.chars().take(MAX_ERROR_DETAIL_CHARS).collect();
+    cut.push('…');
+    cut
+}
+
+/// 从一路输出里取最后一行 `Error: …`（去掉前缀并脱敏）；其他输出一律不外传。
+pub(super) fn login_error_detail(output: &[u8]) -> Option<String> {
+    static ESCAPES: LazyLock<regex::Regex> = LazyLock::new(|| {
+        // CSI 颜色和 OSC 超链接（后者里也藏着完整链接）
+        regex::Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+            .expect("valid escape regex")
+    });
+    let text = String::from_utf8_lossy(output);
+    let text = ESCAPES.replace_all(&text, "");
+    text.lines()
+        .rev()
+        .filter_map(|line| {
+            let line = line.trim();
+            let prefix = line.get(..6)?;
+            prefix
+                .eq_ignore_ascii_case("error:")
+                .then(|| redact_error_line(&line[6..]))
+        })
+        .find(|detail| !detail.is_empty())
+}
+
+/// 进程组已清理后收两路输出，取 agy 的报错；stderr 优先。
+async fn collect_login_error(
+    drains: impl IntoIterator<Item = JoinHandle<Vec<u8>>>,
+) -> Option<String> {
+    for drain in drains {
+        if let Ok(Ok(output)) = tokio::time::timeout(OUTPUT_DRAIN_WAIT, drain).await {
+            if let Some(detail) = login_error_detail(&output) {
+                return Some(detail);
+            }
+        }
+    }
+    None
+}
+
+/// 把 agy 的报错换成前端认得的错误码；没有报错行时仍是原来的笼统提示。
+pub(super) fn login_failed_message(detail: Option<&str>) -> String {
+    let Some(detail) = detail else {
+        return AppError::localized(
+            "agy.account.acp_failed",
+            "Antigravity 登录未完成，请重试",
+            "Antigravity sign-in did not complete. Please try again.",
+        )
+        .to_string();
+    };
+    let lower = detail.to_ascii_lowercase();
+    if lower.starts_with("account verification is required")
+        || lower.starts_with("verify your account")
+    {
+        return VERIFICATION_REQUIRED_ERROR.to_string();
+    }
+    format!("{LOGIN_FAILED_ERROR_PREFIX}{detail}")
+}
+
 impl RunningAcpLogin {
-    /// 启动 `agy acp --login`，等到 stdout 给出合法 Google OAuth 链接再返回。
+    /// 启动 `agy acp --login`，等到 stdout 给出合法 Google OAuth 链接再返回（只给测试用）。
+    #[cfg(all(test, unix))]
     pub async fn start(bin: &Path, data_dir: &Path, timeout: Duration) -> Result<Self, AppError> {
+        Self::start_with_mode(bin, data_dir, timeout, InAppLoginMode::AcpLogin).await
+    }
+
+    /// 按指定子命令模式（`agy login --no-browser` 或 `agy acp --login`）启动应用内登录，
+    /// 等到 stdout 给出合法 Google OAuth 链接再返回。
+    pub async fn start_with_mode(
+        bin: &Path,
+        data_dir: &Path,
+        timeout: Duration,
+        mode: InAppLoginMode,
+    ) -> Result<Self, AppError> {
+        let display_cmd = mode.display_cmd();
         let mut command = crate::agy_config::background_command(bin);
-        // 显式移除 SSH_* 与强制文件存储开关，确保 agy 1.5 把令牌写回系统钥匙串而不是文件。
+        // 显式移除网关/Key、SSH_* 与强制文件存储开关，确保 agy 走 Google OAuth 并把令牌写回系统钥匙串。
         // 无 SSH 环境时 agy 1.5 的 `acp --login` 仍会按 $PATH 调起系统浏览器，
         // 这里始终通过 `apply_browser_suppression` 拦截，让前端 `deliverLoginLink()`
         // （配合 `browser_opened: false`）成为打开浏览器的唯一控制点。
+        for key in crate::agy_config::LAUNCH_CLEARED_ENV {
+            command.env_remove(key);
+        }
         command
-            .args(["acp", "--login"])
-            .env_remove("GEMINI_API_KEY")
-            .env_remove("GOOGLE_GEMINI_BASE_URL")
+            .args(mode.args())
             .env_remove("SSH_CONNECTION")
             .env_remove("SSH_CLIENT")
             .env_remove("SSH_TTY")
@@ -609,7 +922,7 @@ impl RunningAcpLogin {
 
         let mut wrapped = wrap_acp_command(command);
         let child = wrapped.spawn().map_err(|error| {
-            log::warn!("[AgyAcpLogin] 启动 agy acp --login 失败: {error}");
+            log::warn!("[AgyAcpLogin] 启动 {display_cmd} 失败: {error}");
             AppError::localized(
                 "agy.account.acp_spawn_failed",
                 "无法启动 agy 登录进程，请确认 agy 安装正常后重试",
@@ -622,20 +935,19 @@ impl RunningAcpLogin {
         let stdout_pipe = guard.0.as_mut().expect("child present").stdout().take();
         let stderr_pipe = guard.0.as_mut().expect("child present").stderr().take();
 
-        if let Some(mut stderr) = stderr_pipe {
-            tokio::spawn(async move {
-                let mut sink = tokio::io::sink();
-                let _ = tokio::io::copy(&mut stderr, &mut sink).await;
-            });
-        }
+        let detect_plan_prompt = mode == InAppLoginMode::CliLoginNoBrowser;
+        let (plan_prompt_tx, plan_prompt_rx) = watch::channel(false);
+        let stderr_drain = stderr_pipe.map(|stderr| {
+            tokio::spawn(drain_output_with_plan_detection(
+                stderr,
+                detect_plan_prompt,
+                Some(plan_prompt_tx.clone()),
+            ))
+        });
 
         let Some(stdout) = stdout_pipe else {
             guard.kill_and_wait().await;
-            return Err(AppError::localized(
-                "agy.account.acp_no_auth_url",
-                "Antigravity CLI 未返回有效的登录链接，请确认 agy 版本或重试",
-                "Antigravity CLI did not return a valid sign-in URL. Check your agy version and try again.",
-            ));
+            return Err(no_auth_url_error());
         };
 
         let mut stdout_reader = BufReader::new(stdout);
@@ -661,12 +973,12 @@ impl RunningAcpLogin {
             Ok(Ok(None)) | Ok(Err(())) => {
                 // stdout 关闭或读取失败不代表进程退出，必须先杀掉进程组再等待。
                 guard.kill_and_wait().await;
-                log::warn!("[AgyAcpLogin] agy acp --login 在给出登录链接前关闭输出");
-                return Err(AppError::localized(
-                    "agy.account.acp_no_auth_url",
-                    "Antigravity CLI 未返回有效的登录链接，请确认 agy 版本或重试",
-                    "Antigravity CLI did not return a valid sign-in URL. Check your agy version and try again.",
-                ));
+                let detail = collect_login_error(stderr_drain).await;
+                log::warn!(
+                    "[AgyAcpLogin] {display_cmd} 在给出登录链接前关闭输出: {}",
+                    detail.as_deref().unwrap_or("无报错行")
+                );
+                return Err(no_auth_url_error());
             }
             Err(_) => {
                 guard.kill_and_wait().await;
@@ -678,11 +990,11 @@ impl RunningAcpLogin {
             }
         };
 
-        // 继续排空 stdout，避免 agy 后续写入提示时遇到 BrokenPipe
-        tokio::spawn(async move {
-            let mut sink = tokio::io::sink();
-            let _ = tokio::io::copy(&mut stdout_reader, &mut sink).await;
-        });
+        let stdout_drain = tokio::spawn(drain_output_with_plan_detection(
+            stdout_reader,
+            detect_plan_prompt,
+            Some(plan_prompt_tx),
+        ));
 
         let stdin = Arc::new(Mutex::new(stdin_pipe));
         let stdin_for_waiter = Arc::clone(&stdin);
@@ -698,29 +1010,40 @@ impl RunningAcpLogin {
                             message: String::new(),
                         },
                         Ok(s) => {
-                            log::warn!("[AgyAcpLogin] agy acp --login 异常退出 (exit={:?})", s.code());
+                            // 先清掉后代，管道关了才收得全输出。
+                            guard.kill_and_wait().await;
+                            let detail =
+                                collect_login_error(stderr_drain.into_iter().chain([stdout_drain]))
+                                    .await;
+                            log::warn!(
+                                "[AgyAcpLogin] {display_cmd} 异常退出 (exit={:?}): {}",
+                                s.code(),
+                                detail.as_deref().unwrap_or("无报错行")
+                            );
                             AcpLoginExit {
                                 success: false,
-                                message: AppError::localized(
-                                    "agy.account.acp_failed",
-                                    "Antigravity 登录未完成，请重试",
-                                    "Antigravity sign-in did not complete. Please try again.",
-                                )
-                                .to_string(),
+                                message: login_failed_message(detail.as_deref()),
                             }
                         }
                         Err(error) => {
-                            log::warn!("[AgyAcpLogin] 等待 agy acp --login 退出失败: {error}");
+                            log::warn!("[AgyAcpLogin] 等待 {display_cmd} 退出失败: {error}");
                             AcpLoginExit {
                                 success: false,
-                                message: AppError::localized(
-                                    "agy.account.acp_failed",
-                                    "Antigravity 登录未完成，请重试",
-                                    "Antigravity sign-in did not complete. Please try again.",
-                                )
-                                .to_string(),
+                                message: login_failed_message(None),
                             }
                         }
+                    }
+                }
+                _ = wait_for_plan_prompt(plan_prompt_rx) => {
+                    log::warn!("[AgyAcpLogin] {display_cmd} 需要交互选择订阅计划，终止应用内登录");
+                    AcpLoginExit {
+                        success: false,
+                        message: AppError::localized(
+                            "agy.account.unified_plan_selection_required",
+                            "此账号关联了多个 Antigravity 订阅计划，需要在终端手动选择。请在终端运行 agy login 完成登录后，再到授权中心导入。",
+                            "This account has multiple Antigravity plans and requires interactive selection. Run `agy login` in a terminal to sign in, then import it in Auth Center.",
+                        )
+                        .to_string(),
                     }
                 }
                 _ = wait_for_cancel(&mut cancel_rx) => {

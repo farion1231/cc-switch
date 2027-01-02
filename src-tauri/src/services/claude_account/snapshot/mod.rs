@@ -63,8 +63,8 @@ pub const ACCOUNT_KEYS: &[&str] = &[
     "cloudSessionsOauth",
 ];
 
-/// 默认 `.claude.json` 里跟账号走的缓存：和 Claude Code 登出时清的一致（2.1.309），换号后
-/// 由它重新拉。
+/// 默认 `.claude.json` 里跟账号走的缓存：Claude Code 登出时清的都在这里（2.1.353 实测），
+/// 换号后由它重新拉。最后两个 2.1.309 会清、2.1.353 不再清，旧版仍要。
 pub const ACCOUNT_CACHE_KEYS: &[&str] = &[
     "additionalModelOptionsCache",
     "additionalModelOptionsAnsweredAt",
@@ -83,6 +83,13 @@ pub const ACCOUNT_CACHE_KEYS: &[&str] = &[
     "githubWebConnectionStatusCache",
     "unusedLimitResetStatusCache",
     "startupPrefetchedAt",
+    "apiCreditLinkStatusCache",
+    "promoCreditCheck",
+    "stopHoldSecondsByAccount",
+    "leadRecipePointerCache",
+    "codeReviewOffer",
+    "codeReviewOffOrgUuid",
+    "firstWeek",
     "cachedExtraUsageDisabledReason",
     "penguinModeOrgEnabled",
 ];

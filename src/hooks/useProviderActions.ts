@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { showSuccessWithDesktopRestart } from "@/lib/grokDesktopSync";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import {
@@ -29,15 +30,22 @@ import {
   useDeleteProviderMutation,
   useSwitchProviderMutation,
 } from "@/lib/query";
-import { usageKeys } from "@/lib/query/usage";
-import { routeSwitchNotification } from "@/utils/routeSwitchNotification";
-import { extractErrorMessage } from "@/utils/errorUtils";
+import { providerUsageKeys } from "@/lib/query/usage";
+import {
+  routeSwitchNeedsRestart,
+  routeSwitchNotification,
+} from "@/utils/routeSwitchNotification";
+import {
+  extractErrorMessage,
+  translatePiProviderMutationError,
+} from "@/utils/errorUtils";
 import { openclawKeys } from "@/hooks/useOpenClaw";
 import { qoderApi } from "@/lib/api/qoder";
 import { supportsOfficialProxyTakeover } from "@/utils/providerCapabilities";
 import { getRoutingReason } from "@/utils/routingReason";
 import { logFrontendInfo } from "@/lib/frontendLogger";
 import { codexHistorySplitToastExtras } from "@/utils/codexHistorySplitHint";
+import { showDesktopRestartableToast } from "@/utils/desktopRestartToast";
 import { appHas } from "@/config/appSpecs";
 
 /**
@@ -102,13 +110,13 @@ export function useProviderActions(
       );
       await addProviderMutation.mutateAsync(enhanced);
 
-      // OpenClaw: register models to allowlist after adding provider
+      // OpenClaw: register models in the /model catalog after adding provider
       if (activeApp === "openclaw" && provider.suggestedDefaults) {
         const { model, modelCatalog } = provider.suggestedDefaults;
         let modelsRegistered = false;
 
         try {
-          // 1. Merge model catalog (allowlist)
+          // 1. Merge model catalog
           if (modelCatalog && Object.keys(modelCatalog).length > 0) {
             const existingCatalog = (await openclawApi.getModelCatalog()) || {};
             // 新补的空条目不覆盖已有条目（别名、手加的字段）；预设条目照旧覆盖
@@ -147,10 +155,7 @@ export function useProviderActions(
           }
         } catch (error) {
           // Log warning but don't block main flow - provider config is already saved
-          console.warn(
-            "[OpenClaw] Failed to register models to allowlist:",
-            error,
-          );
+          console.warn("[OpenClaw] Failed to register models:", error);
         }
       }
     },
@@ -189,10 +194,7 @@ export function useProviderActions(
             await queryClient.invalidateQueries({ queryKey: openclawKeys.all });
           }
         } catch (error) {
-          console.warn(
-            "[OpenClaw] Failed to register edited models to allowlist:",
-            error,
-          );
+          console.warn("[OpenClaw] Failed to register edited models:", error);
         }
       }
 
@@ -317,7 +319,7 @@ export function useProviderActions(
             defaultMessage = "切换成功，请重启 Gemini CLI 以生效";
           } else if (activeApp === "grokbuild") {
             messageKey = "notifications.grokBuildRestartRequired";
-            defaultMessage = "切换成功，请重启 Grok Build 以生效";
+            defaultMessage = "切换成功，请重启 Grok Build CLI 以生效";
           } else if (activeApp === "claude-desktop") {
             // 直连、路由换一家都改了 Desktop 的配置文件，它只在启动时读
             messageKey = "notifications.claudeDesktopRestartRequired";
@@ -339,10 +341,25 @@ export function useProviderActions(
           const message = result?.route
             ? routeSwitchNotification(result.route, activeApp, provider.name, t)
             : t(messageKey, { defaultValue: defaultMessage });
-          toast.success(message, {
+          const toastOptions = {
             closeButton: true,
             ...splitExtras,
-          });
+          };
+          if (
+            appHas(activeApp, "desktopApp") &&
+            (!result?.route || routeSwitchNeedsRestart(result.route, activeApp))
+          ) {
+            showDesktopRestartableToast({
+              app: activeApp,
+              message,
+              t,
+              options: toastOptions,
+              queryClient,
+              requireRunning: false,
+            });
+          } else {
+            showSuccessWithDesktopRestart(activeApp, message, t, toastOptions);
+          }
         } else if (splitExtras?.description) {
           // 没弹「切换成功」时单独提醒一句，仍然只是一行
           toast.info(splitExtras.description as string, {
@@ -354,7 +371,14 @@ export function useProviderActions(
         // 错误提示由 mutation 处理
       }
     },
-    [switchProviderMutation, syncClaudePlugin, activeApp, isProxyTakeover, t],
+    [
+      switchProviderMutation,
+      syncClaudePlugin,
+      activeApp,
+      isProxyTakeover,
+      queryClient,
+      t,
+    ],
   );
 
   // 删除供应商
@@ -388,7 +412,7 @@ export function useProviderActions(
         // 🔧 保存用量脚本后，也应该失效该 provider 的用量查询缓存
         // 这样主页列表会使用新配置重新查询，而不是使用测试时的缓存
         await queryClient.invalidateQueries({
-          queryKey: usageKeys.script(provider.id, activeApp),
+          queryKey: providerUsageKeys.script(provider.id, activeApp),
         });
         await queryClient.invalidateQueries({
           queryKey: ["subscription", "quota", activeApp],
@@ -461,7 +485,7 @@ export function useProviderActions(
     [queryClient, t],
   );
 
-  // Set provider as default model (OpenClaw / OpenCode / Qoder)
+  // Set provider as default model (OpenClaw / OpenCode / Qoder / Step Code)
   const setAsDefaultModel = useCallback(
     async (provider: Provider, modelId?: string) => {
       if (activeApp === "opencode") {
@@ -479,8 +503,10 @@ export function useProviderActions(
             { closeButton: true },
           );
         } catch (error) {
+          const raw = extractErrorMessage(error);
           toast.error(
-            extractErrorMessage(error) ||
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
               t("notifications.openclawDefaultModelSetFailed", {
                 defaultValue: "设置默认模型失败",
               }),
@@ -490,6 +516,30 @@ export function useProviderActions(
             queryKey: ["providers", "qoder"],
           });
           await providersApi.updateTrayMenu().catch(() => {});
+        }
+        return;
+      }
+      if (activeApp === "stepcode") {
+        try {
+          await piApi.setStepcodeDefaultModel(provider.id, modelId ?? null);
+          await queryClient.invalidateQueries({
+            queryKey: ["stepcode", "currentState"],
+          });
+          toast.success(
+            t("notifications.openclawDefaultModelSet", {
+              defaultValue: "已设为默认模型",
+            }),
+            { closeButton: true },
+          );
+        } catch (error) {
+          const raw = extractErrorMessage(error);
+          toast.error(
+            translatePiProviderMutationError(raw, t) ||
+              raw ||
+              t("notifications.openclawDefaultModelSetFailed", {
+                defaultValue: "设置默认模型失败",
+              }),
+          );
         }
         return;
       }

@@ -56,6 +56,8 @@ import { extractProviderBaseUrl } from "@/utils/codexConfigUtils";
 import { usePiCurrentState } from "@/lib/query/pi";
 import { useQoderOfficialCards } from "@/lib/query/qoder";
 import { useCodebuddyOfficialCards } from "@/lib/query/codebuddy";
+import { useStepcodeOfficialCards } from "@/lib/query/stepcode";
+import { resolveManagedAccountId } from "@/lib/authBinding";
 import { isOfficialAccount } from "@/utils/providerCapabilities";
 import { isHermesReadOnlyProvider } from "@/config/hermesProviderMeta";
 import { isWorkBuddyOfficial } from "@/components/providers/workbuddyOfficial";
@@ -65,6 +67,7 @@ import {
   accountName as dshAccountName,
   useDshAccountStatus,
 } from "@/components/providers/DshAccount";
+import { PiLoginProviderCard } from "@/components/providers/PiLoginProviderCard";
 import {
   buildAdditiveSections,
   buildSwitchSections,
@@ -185,9 +188,16 @@ export function ProviderList({
     error: piCurrentStateError,
   } = usePiCurrentState(
     appHas(appId, "piFamily"),
-    appId === "omp" ? "omp" : "pi",
+    appHas(appId, "piFamily") ? appId : "pi",
   );
   const isPiStateReady = !appHas(appId, "piFamily") || isPiCurrentStateSuccess;
+  const piLoginProviders = useMemo(
+    () =>
+      appId === "pi" && isPiStateReady
+        ? (piCurrentState?.loginProviders ?? [])
+        : [],
+    [appId, isPiStateReady, piCurrentState?.loginProviders],
+  );
   // WorkBuddy 官方登录卡：有这种卡时才去读账号和运行状态
   const hasWorkBuddyOfficial =
     appId === "workbuddy" &&
@@ -210,6 +220,16 @@ export function ProviderList({
     );
   const { state: qoderAccounts, switchAccount: switchQoderAccount } =
     useQoderOfficialCards(hasQoderOfficial);
+  // Step Code 官方 Step Plan 卡：绑定的账号是否是当前激活账号
+  const hasStepcodeOfficial =
+    appId === "stepcode" &&
+    Object.values(providers).some(
+      (provider) =>
+        provider.category === "official" ||
+        provider.meta?.authBinding?.authProvider === "stepcode_oauth",
+    );
+  const { state: stepcodeAccounts, switchAccount: switchStepcodeAccount } =
+    useStepcodeOfficialCards(hasStepcodeOfficial);
   // 累加式应用要等 live 里有哪些供应商读回来（成功或失败）才知道卡片该进哪个分区；
   // 在那之前按加载中画骨架，不然卡片先全落进「可添加」，读回来再整体搬到「已添加」。
   // 一张卡都没有时不用等，直接出空状态
@@ -241,6 +261,7 @@ export function ProviderList({
           return zcodeLiveIds?.includes(provider.id) ?? false;
         case "pi":
         case "omp":
+        case "stepcode":
           return isPiStateReady
             ? (piCurrentState?.enabledProviderIds.includes(provider.id) ??
                 false)
@@ -392,6 +413,17 @@ export function ProviderList({
           .toLowerCase()
           .includes(searchKeyword)),
   );
+  const filteredPiLoginProviders = useMemo(() => {
+    if (!searchKeyword) return piLoginProviders;
+    return piLoginProviders.filter((provider) =>
+      [provider.id, provider.name]
+        .join("\n")
+        .toLowerCase()
+        .includes(searchKeyword),
+    );
+  }, [piLoginProviders, searchKeyword]);
+  const showPiLoginProviderCards = filteredPiLoginProviders.length > 0;
+  const showExtraAddedCards = showDshAccountCard || showPiLoginProviderCards;
 
   // 关掉面板就不再过滤：搜索词留着，下次打开还在，但列表不会悄悄少几家
   const filteredProviders = useMemo(() => {
@@ -416,36 +448,6 @@ export function ProviderList({
         queue: switchMode.queue.filter((id) => known.has(id)),
       });
     }
-    if (appId === "agy") {
-      // Antigravity 只有直连：经 config.json 的 Enterprise Gateway 块切换，没有路由和聚合
-      const none = () => undefined;
-      return buildSwitchSections({
-        app: appId,
-        t,
-        providers: filteredProviders,
-        active: "direct",
-        view: "direct",
-        directId: currentProviderId || null,
-        routeId: null,
-        failoverOn: false,
-        queue: [],
-        stackMembers: new Map(),
-        routingReason: () => "",
-        serviceRunning: false,
-        actions: {
-          switchDirect: onSwitch,
-          needsRouteDialog: onSwitch,
-          exitAndUse: onSwitch,
-          routeTo: none,
-          queueAdd: none,
-          queueRemove: none,
-          queueMove: none,
-          stackAdd: none,
-          stackRemove: none,
-          stackSetDefault: none,
-        },
-      });
-    }
     const defaultPrimary =
       (appId === "openclaw"
         ? openclawDefaultModel?.primary
@@ -453,6 +455,20 @@ export function ProviderList({
           ? opencodeDefaultModel
           : null) ?? "";
     const slash = defaultPrimary.indexOf("/");
+    const defaultModel =
+      appId === "stepcode"
+        ? piCurrentState?.defaultProviderId
+          ? {
+              providerId: piCurrentState.defaultProviderId,
+              model: piCurrentState.defaultModel ?? "",
+            }
+          : null
+        : slash > 0
+          ? {
+              providerId: defaultPrimary.slice(0, slash),
+              model: defaultPrimary.slice(slash + 1),
+            }
+          : null;
     return buildAdditiveSections({
       app: appId,
       t,
@@ -460,13 +476,7 @@ export function ProviderList({
       isInConfig,
       currentOmoId,
       currentOmoSlimId,
-      defaultModel:
-        slash > 0
-          ? {
-              providerId: defaultPrimary.slice(0, slash),
-              model: defaultPrimary.slice(slash + 1),
-            }
-          : null,
+      defaultModel,
       defaultModelOptions: (provider) => {
         if (appId === "opencode") {
           return getOpencodeDeclaredModels(
@@ -492,10 +502,13 @@ export function ProviderList({
       kimiCurrentId: currentProviderId,
       workbuddyOfficial,
       codebuddyAccounts,
+      stepcodeAccounts,
+      stepcodeReservedModelIds: piCurrentState?.reservedDefaultModelIds,
       copilotDefaultId: appId === "copilot" ? currentProviderId : null,
       qoderCurrentId: appId === "qoder" ? currentProviderId : null,
       qoderAccounts,
-      extraAdded: showDshAccountCard ? 1 : 0,
+      extraAdded:
+        (showDshAccountCard ? 1 : 0) + filteredPiLoginProviders.length,
       actions: {
         add: onSwitch,
         remove: (provider) =>
@@ -510,9 +523,11 @@ export function ProviderList({
         switchAccount: (provider) =>
           appId === "codebuddy"
             ? switchCodebuddyAccount(provider)
-            : appId === "qoder"
-              ? switchQoderAccount(provider)
-              : void switchWorkBuddyAccount(provider),
+            : appId === "stepcode"
+              ? switchStepcodeAccount(provider)
+              : appId === "qoder"
+                ? switchQoderAccount(provider)
+                : void switchWorkBuddyAccount(provider),
         openTerminal: (provider) => onOpenTerminal?.(provider),
       },
     });
@@ -526,6 +541,9 @@ export function ProviderList({
     onOpenTerminal,
     openclawDefaultModel?.primary,
     opencodeDefaultModel,
+    piCurrentState?.defaultProviderId,
+    piCurrentState?.defaultModel,
+    piCurrentState?.reservedDefaultModelIds,
     isInConfig,
     currentOmoId,
     currentOmoSlimId,
@@ -538,7 +556,10 @@ export function ProviderList({
     switchCodebuddyAccount,
     qoderAccounts,
     switchQoderAccount,
+    stepcodeAccounts,
+    switchStepcodeAccount,
     showDshAccountCard,
+    filteredPiLoginProviders.length,
     onRemoveFromConfig,
     onDelete,
     onDisableOmo,
@@ -620,7 +641,11 @@ export function ProviderList({
     );
   }
 
-  if (sortedProviders.length === 0 && !dshAccountCard) {
+  if (
+    sortedProviders.length === 0 &&
+    !dshAccountCard &&
+    piLoginProviders.length === 0
+  ) {
     return (
       <div className="space-y-4">
         {piStateErrorNotice}
@@ -648,6 +673,15 @@ export function ProviderList({
   // 「当前」只用来决定官方订阅 / OAuth 额度自动刷新：Pi 没有当前项，OMO / Hermes 各看自己的当前项；
   // Copilot CLI 没有「启用」，只有官方卡有额度，额度一律照常显示
   const isCurrentFor = (provider: Provider) => {
+    if (appId === "stepcode" && isOfficialAccount(appId, provider)) {
+      const boundId = resolveManagedAccountId(provider.meta, "stepcode_oauth");
+      return Boolean(
+        boundId &&
+          stepcodeAccounts.status === "ready" &&
+          stepcodeAccounts.currentAccountId === boundId &&
+          piCurrentState?.defaultProviderId === "step",
+      );
+    }
     if (appHas(appId, "piFamily")) return false;
     if (appId === "copilot") return true;
     if (provider.category === "omo") return provider.id === currentOmoId;
@@ -745,9 +779,6 @@ export function ProviderList({
       {section.help && (
         <HelpTip title={section.help.title}>{section.help.body}</HelpTip>
       )}
-      {section.note && (
-        <span className="ms-1 font-normal text-fg-3">{section.note}</span>
-      )}
     </div>
   );
 
@@ -758,7 +789,7 @@ export function ProviderList({
   const liftLeadTitle =
     !hostedSearch &&
     Boolean(leadSection?.title) &&
-    (filteredProviders.length > 0 || showDshAccountCard);
+    (filteredProviders.length > 0 || showExtraAddedCards);
   const showListHeader =
     !hostedSearch && (Boolean(leadSection?.title) || isSearchOpen);
 
@@ -783,7 +814,7 @@ export function ProviderList({
         </div>
       )}
 
-      {filteredProviders.length === 0 && !showDshAccountCard ? (
+      {filteredProviders.length === 0 && !showExtraAddedCards ? (
         <div className="rounded-panel border border-dashed border-border px-6 py-8 text-center text-body text-fg-2">
           {t("provider.noSearchResults", {
             defaultValue: "No providers match your search.",
@@ -804,9 +835,16 @@ export function ProviderList({
               {section.key === "added" &&
                 showDshAccountCard &&
                 dshAccountCard && <DshAccountCard status={dshAccountCard} />}
+              {section.key === "added" &&
+                filteredPiLoginProviders.map((provider) => (
+                  <PiLoginProviderCard
+                    key={`pi-login-${provider.id}`}
+                    provider={provider}
+                  />
+                ))}
               {section.items.length === 0 &&
               section.emptyText &&
-              !(section.key === "added" && showDshAccountCard) ? (
+              !(section.key === "added" && showExtraAddedCards) ? (
                 <div className="rounded-panel border border-dashed border-border px-4 py-3 text-caption text-fg-3">
                   {section.emptyText}
                 </div>

@@ -59,8 +59,10 @@ export interface CopilotModelOptions {
  *
  * @returns 可用模型列表
  */
-export async function copilotGetModels(): Promise<CopilotModelOptions> {
-  return invoke<CopilotModelOptions>("copilot_get_models");
+export async function copilotGetModels(
+  proxyUrl?: string,
+): Promise<CopilotModelOptions> {
+  return invoke<CopilotModelOptions>("copilot_get_models", { proxyUrl });
 }
 
 /**
@@ -131,9 +133,11 @@ export async function copilotCliSignedInAccount(): Promise<CopilotCliSignedInAcc
  */
 export async function copilotGetModelsForAccount(
   accountId: string,
+  proxyUrl?: string,
 ): Promise<CopilotModelOptions> {
   return invoke<CopilotModelOptions>("copilot_get_models_for_account", {
     accountId,
+    proxyUrl,
   });
 }
 

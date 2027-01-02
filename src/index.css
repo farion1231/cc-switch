@@ -344,47 +344,6 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.glass-card {
-  background: rgba(255, 255, 255, 0.8);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.dark .glass-card {
-  background: linear-gradient(
-    145deg,
-    rgba(255, 255, 255, 0.05) 0%,
-    rgba(255, 255, 255, 0.01) 100%
-  );
-  border: 1px solid rgba(255, 255, 255, 0.05);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
-}
-
-.glass-card-active {
-  background: rgba(59, 130, 246, 0.08);
-  border: 1px solid rgba(59, 130, 246, 0.4);
-}
-
-.dark .glass-card-active {
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.3);
-}
-
-.glass-header {
-  background: hsl(var(--background));
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  border: none;
-  border-top: 2px solid hsl(var(--border));
-}
-
-.dark .glass-header {
-  background: hsl(var(--background));
-  border: none;
-  border-top: 2px solid hsl(var(--border));
-}
-
 /* Windows 使用 Tauri 的事件拖拽。原生拖拽 CSS 会触发 WebView2 的
    UpdateDraggableRegions，可能导致高 CPU 或挂起 */
 .is-mac [data-tauri-drag-region] {
@@ -478,23 +437,6 @@ html.dark {
   color-scheme: dark;
 }
 
-.status-heartbeat {
-  opacity: 1;
-  transition-property: color, opacity;
-  transition-duration: 150ms, 300ms;
-  transition-timing-function: ease, ease-out;
-}
-
-html[data-window-active="true"][data-status-heartbeat="true"]
-  .status-heartbeat {
-  opacity: 0.5;
-}
-
-html[data-window-active="false"] .status-heartbeat {
-  opacity: 1;
-  transition-duration: 0s;
-}
-
 @keyframes pi-thinking-popover-in {
   0% {
     opacity: 0;
@@ -535,16 +477,6 @@ html[data-window-active="false"] .status-heartbeat {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .status-heartbeat {
-    opacity: 1;
-    transition-property: color;
-  }
-
-  html[data-window-active="true"][data-status-heartbeat="true"]
-    .status-heartbeat {
-    opacity: 1;
-  }
-
   .pi-thinking-popover[data-state] {
     animation: none;
   }
@@ -613,29 +545,8 @@ html:not([data-keyboard]) [tabindex]:focus {
     overflow-y: scroll;
   }
 
-  .border-default {
-    border-width: 1px;
-    border-color: hsl(var(--border));
-  }
-
-  .border-active {
-    border-width: 2px;
-  }
-
   .border-border-default {
     border-color: hsl(var(--border));
-  }
-
-  .border-border-active {
-    border-color: hsl(var(--primary));
-  }
-
-  .border-border-hover {
-    border-color: hsl(var(--primary) / 0.4);
-  }
-
-  .border-border-dragging {
-    border-color: hsl(var(--primary) / 0.6);
   }
 }
 
@@ -813,4 +724,134 @@ code,
   user-select: text;
   -webkit-user-select: text;
   cursor: auto;
+}
+
+/* 年度报告入口按钮的流动渐变 */
+.annual-flow-btn {
+  background: linear-gradient(115deg, #fb923c 0%, #f97316 52%, #ea620a 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
+    0 3px 12px -2px rgba(249, 115, 22, 0.48),
+    0 1px 4px -1px rgba(234, 98, 10, 0.35);
+}
+
+.annual-flow-btn:hover {
+  filter: brightness(1.07) saturate(1.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.46),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.28),
+    0 5px 18px -2px rgba(249, 115, 22, 0.62),
+    0 2px 10px -1px rgba(234, 98, 10, 0.48);
+}
+
+.annual-flow-btn-mesh-a,
+.annual-flow-btn-mesh-b {
+  position: absolute;
+  inset: -65%;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.annual-flow-btn-mesh-a {
+  background:
+    radial-gradient(
+      circle closest-side at 26% 42%,
+      #fdba74 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 68% 36%,
+      #f97316 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 54% 72%,
+      #c2410c 0%,
+      transparent 100%
+    );
+  animation: annualBtnFlowA 6.5s ease-in-out infinite alternate;
+}
+
+.annual-flow-btn-mesh-b {
+  background:
+    radial-gradient(
+      circle closest-side at 32% 68%,
+      #fb923c 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 76% 62%,
+      #ea620a 0%,
+      transparent 100%
+    ),
+    radial-gradient(
+      circle closest-side at 50% 24%,
+      #fed7aa 0%,
+      transparent 100%
+    );
+  opacity: 0.72;
+  animation: annualBtnFlowB 8.5s ease-in-out infinite alternate-reverse;
+}
+
+.annual-flow-btn-grain {
+  position: absolute;
+  inset: -32px;
+  pointer-events: none;
+  background-repeat: repeat;
+  background-size: 96px 96px;
+  mix-blend-mode: overlay;
+  opacity: 0.14;
+  will-change: transform;
+  animation: annualBtnGrain 0.85s steps(4) infinite;
+}
+
+@keyframes annualBtnFlowA {
+  0% {
+    transform: translate3d(-10%, -8%, 0) rotate(-6deg) scale(1);
+  }
+  50% {
+    transform: translate3d(12%, 6%, 0) rotate(8deg) scale(1.12);
+  }
+  100% {
+    transform: translate3d(-4%, 10%, 0) rotate(16deg) scale(1.04);
+  }
+}
+
+@keyframes annualBtnFlowB {
+  0% {
+    transform: translate3d(12%, 6%, 0) rotate(10deg) scale(1.06);
+  }
+  50% {
+    transform: translate3d(-10%, -6%, 0) rotate(-8deg) scale(1.14);
+  }
+  100% {
+    transform: translate3d(6%, -10%, 0) rotate(-18deg) scale(1);
+  }
+}
+
+@keyframes annualBtnGrain {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  25% {
+    transform: translate3d(-14px, 9px, 0);
+  }
+  50% {
+    transform: translate3d(11px, -13px, 0);
+  }
+  75% {
+    transform: translate3d(-8px, -11px, 0);
+  }
+  100% {
+    transform: translate3d(9px, 7px, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .annual-flow-btn-mesh-a,
+  .annual-flow-btn-mesh-b,
+  .annual-flow-btn-grain {
+    animation: none;
+  }
 }

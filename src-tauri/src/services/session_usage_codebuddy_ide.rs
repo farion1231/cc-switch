@@ -124,7 +124,7 @@ fn sync_root_with_cursors(
             match sync_conversation(db, &conversation, workspace_index, &key, modified, size) {
                 Ok(part) => result.merge(part),
                 Err(error) => result.errors.push(format!(
-                    "CodeBuddy IDE conversation {}: {error}",
+                    "WorkBuddy Code IDE conversation {}: {error}",
                     path.display()
                 )),
             }
@@ -315,6 +315,7 @@ fn sync_conversation(
                 INPUT_TOKEN_SEMANTICS_FRESH,
             ],
         )?;
+        Database::apply_session_peak_pricing(&tx, &entry.request_id, &entry.model, None, None)?;
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, size)?;

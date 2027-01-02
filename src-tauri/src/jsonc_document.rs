@@ -205,7 +205,7 @@ fn json5_key_name(key: &RtJSONValue) -> Result<String, AppError> {
         .ok_or_else(|| AppError::Config("Missing JSONC key".into()))
 }
 
-fn extract_trailing_indent(separator_ws: &str) -> String {
+pub(crate) fn extract_trailing_indent(separator_ws: &str) -> String {
     separator_ws
         .rsplit_once('\n')
         .map(|(_, tail)| {

@@ -5,6 +5,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { usageApi } from "@/lib/api/usage";
+import { pricingSyncConfigQueryOptions } from "@/lib/modelsDevAutoSync";
 import { resolveUsageRange } from "@/lib/usageRange";
 import type {
   LogFilters,
@@ -159,10 +160,13 @@ export const usageKeys = {
   pricing: () => [...usageKeys.all, "pricing"] as const,
   session: (appType: string, sessionId: string) =>
     [...usageKeys.all, "session", appType, sessionId] as const,
-  limits: (providerId: string, appType: string) =>
-    [...usageKeys.all, "limits", providerId, appType] as const,
+};
+
+// 供应商余额和套餐查询会访问上游，刷新本地用量统计时不能让它们一起失效。
+export const providerUsageKeys = {
+  all: ["provider-usage"] as const,
   script: (providerId: string, appType: string) =>
-    [...usageKeys.all, providerId, appType] as const,
+    [...providerUsageKeys.all, providerId, appType] as const,
 };
 
 /** 把 UI 侧的 "all" 哨兵归一成 undefined（后端语义：不过滤）。 */
@@ -201,6 +205,7 @@ export function useUsageSummary(
         effective.model,
       );
     },
+    enabled: options?.enabled ?? true,
     placeholderData: keepPreviousData,
     refetchInterval: options?.refetchInterval ?? DEFAULT_REFETCH_INTERVAL_MS,
     refetchIntervalInBackground: options?.refetchIntervalInBackground ?? false,
@@ -417,6 +422,10 @@ export function useModelPricing() {
   });
 }
 
+export function usePricingSyncConfig() {
+  return useQuery(pricingSyncConfigQueryOptions);
+}
+
 export function useUpdateModelPricing() {
   const queryClient = useQueryClient();
 
@@ -438,7 +447,7 @@ export function useUpdateModelPricing() {
         params.cacheCreationCost,
       ),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usageKeys.all });
+      return queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
   });
 }
@@ -449,7 +458,28 @@ export function useDeleteModelPricing() {
   return useMutation({
     mutationFn: (modelId: string) => usageApi.deleteModelPricing(modelId),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: usageKeys.all });
+      return queryClient.invalidateQueries({ queryKey: usageKeys.all });
     },
+  });
+}
+
+const grokDesktopUsageKey = ["grok-desktop-usage"] as const;
+
+export function useGrokDesktopUsageStatus(enabled: boolean) {
+  return useQuery({
+    queryKey: grokDesktopUsageKey,
+    queryFn: usageApi.getGrokDesktopUsageStatus,
+    enabled,
+  });
+}
+
+export function useSetGrokDesktopUsageEnabled() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: usageApi.setGrokDesktopUsageEnabled,
+    // 失败也重读：多半是 hooks.json 刚被改坏，要显示原因
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: grokDesktopUsageKey }),
   });
 }

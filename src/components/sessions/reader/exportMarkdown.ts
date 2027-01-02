@@ -11,7 +11,9 @@ import {
   type StepMeta,
   type Translate,
 } from "./toolSummary";
+import { isChangeStep } from "./turns";
 import type {
+  ReaderFilter,
   SessionTurn,
   TimelineStep,
   TurnChapter,
@@ -23,6 +25,7 @@ import type {
 /**
  * 「复制这一轮 / 复制整段为 Markdown」（§3.4 旧功能落点）：提问原文、步骤写成
  * `- ⏺ Bash(cargo build) — 失败 · exit 101 · 12s` 列表、最终回复原文；思考默认不含（决策 D14）。
+ * 内容跟随阅读器当前的视图（#10596）：取舍规则与 turns.ts 的 turnRows 一致，改一处要改两处。
  */
 
 export interface MarkdownExportOptions {
@@ -34,6 +37,8 @@ export interface MarkdownExportOptions {
   /** 费用按用户选的显示币种写，和界面上看到的一致 */
   formatCost: (usd: number) => string;
   includeThinking?: boolean;
+  /** 阅读器当前的视图，默认「全部」 */
+  filter?: ReaderFilter;
 }
 
 const metaText = (meta: StepMeta, { t, formatCost }: MarkdownExportOptions) => {
@@ -132,12 +137,27 @@ export const turnToMarkdown = (
   turn: SessionTurn,
   options: MarkdownExportOptions,
 ): string => {
-  const { t } = options;
-  const sections: string[] = [];
-  turn.leadingEvents.forEach((event) => sections.push(eventLine(event, t)));
-  if (turn.question) {
-    sections.push(messageSection(options.youLabel, turn.question, t));
+  const { t, filter = "all" } = options;
+  const question = turn.question
+    ? [messageSection(options.youLabel, turn.question, t)]
+    : [];
+  const final = turn.final
+    ? [messageSection(options.appName, turn.final, t)]
+    : [];
+  if (filter === "conversation") {
+    return [...question, ...turn.chapters.map(chapterSection), ...final].join(
+      "\n\n",
+    );
   }
+  if (filter === "changes") {
+    const changes = turn.steps.filter(isChangeStep);
+    if (changes.length === 0) return "";
+    const lines = changes.flatMap((step) => stepLines(step, options));
+    return [...question, lines.join("\n")].join("\n\n");
+  }
+
+  const sections = turn.leadingEvents.map((event) => eventLine(event, t));
+  sections.push(...question);
   // 步骤列表在章节处断开：章节小标题插在它后面第一个步骤之前
   let lines: string[] = [];
   const flush = () => {
@@ -157,9 +177,7 @@ export const turnToMarkdown = (
   });
   pushChapters();
   flush();
-  if (turn.final) {
-    sections.push(messageSection(options.appName, turn.final, t));
-  }
+  sections.push(...final);
   turn.trailingEvents.forEach((event) => sections.push(eventLine(event, t)));
   return sections.join("\n\n");
 };

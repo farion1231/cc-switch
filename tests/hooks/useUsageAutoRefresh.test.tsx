@@ -14,6 +14,7 @@ import {
   vi,
   type MockInstance,
 } from "vitest";
+import { useAnnualReportData } from "@/components/usage/annual-report/useAnnualReport";
 import { useUsageAutoRefresh } from "@/hooks/useUsageAutoRefresh";
 import { usageApi } from "@/lib/api/usage";
 import { usageKeys } from "@/lib/query/usage";
@@ -21,7 +22,19 @@ import type { SessionSyncResult } from "@/types/usage";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
 vi.mock("@/lib/api/usage", () => ({
-  usageApi: { syncSessionUsage: vi.fn() },
+  usageApi: {
+    syncSessionUsage: vi.fn(),
+    getUsageSummaryByApp: vi.fn(async () => []),
+    getUsageTrends: vi.fn(async () => []),
+    getModelStats: vi.fn(async () => []),
+    getProviderStats: vi.fn(async () => []),
+    getUsageHourDistribution: vi.fn(async () => ({
+      from: null,
+      hours: [],
+      nights: [],
+    })),
+    getAgentActivitySummary: vi.fn(),
+  },
 }));
 
 const syncResult: SessionSyncResult = {
@@ -46,6 +59,13 @@ describe("useUsageAutoRefresh", () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
   }
+
+  // 同步还会让年度报告过期，这里只数「上次同步」的刷新
+  const lastSyncRefreshes = () =>
+    invalidate.mock.calls.filter(
+      ([filters]) =>
+        JSON.stringify(filters?.queryKey) === JSON.stringify(lastSyncKey),
+    ).length;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -77,8 +97,7 @@ describe("useUsageAutoRefresh", () => {
       await flush();
       expect(syncMock).toHaveBeenCalledTimes(1);
       // 新用量由后端事件刷新，这里只刷新「上次同步」时间
-      expect(invalidate).toHaveBeenCalledTimes(1);
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: lastSyncKey });
+      expect(lastSyncRefreshes()).toBe(1);
       await advance(refreshIntervalMs - 1);
       expect(syncMock).toHaveBeenCalledTimes(1);
       await advance(1);
@@ -151,7 +170,7 @@ describe("useUsageAutoRefresh", () => {
       finish(syncResult);
       await manualSync;
     });
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(lastSyncRefreshes()).toBe(1);
     await advance(5000);
     expect(syncMock).toHaveBeenCalledTimes(2);
   });
@@ -204,7 +223,7 @@ describe("useUsageAutoRefresh", () => {
         finish(syncResult);
       });
       await advance(60000);
-      expect(invalidate).not.toHaveBeenCalled();
+      expect(lastSyncRefreshes()).toBe(0);
       expect(syncMock).toHaveBeenCalledTimes(1);
     },
   );
@@ -246,10 +265,55 @@ describe("useUsageAutoRefresh", () => {
     );
     await flush();
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(lastSyncRefreshes()).toBe(1);
     await advance(5000);
     expect(syncMock).toHaveBeenCalledTimes(2);
-    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(lastSyncRefreshes()).toBe(2);
+  });
+
+  it("refetches the annual report on reopen after a successful sync only", async () => {
+    const activity = vi.mocked(usageApi.getAgentActivitySummary);
+    activity.mockReset().mockResolvedValue({
+      from: null,
+      totals: [],
+      mcpServers: 0,
+      mcpTotal: 0,
+      skills: 0,
+      skillsUsedOnceOrTwice: 0,
+      scanning: false,
+    });
+    const { result, rerender } = renderHook(
+      ({ open }) => ({
+        report: useAnnualReportData(2025, open),
+        sync: useUsageAutoRefresh({
+          refreshIntervalMs: 5000,
+          sessionAutoSyncEnabled: false,
+        }).syncSessionUsage,
+      }),
+      { wrapper, initialProps: { open: true } },
+    );
+    await flush();
+    expect(activity).toHaveBeenCalledTimes(1);
+
+    syncMock.mockRejectedValueOnce(new Error("scan failed"));
+    rerender({ open: false });
+    await act(async () => {
+      await result.current.sync().catch(() => {});
+    });
+    rerender({ open: true });
+    await flush();
+    expect(activity).toHaveBeenCalledTimes(1);
+
+    // 报告开着时只标记过期，不跟着每轮扫描重查
+    await act(async () => {
+      await result.current.sync();
+    });
+    await flush();
+    expect(activity).toHaveBeenCalledTimes(1);
+    rerender({ open: false });
+    rerender({ open: true });
+    await flush();
+    expect(activity).toHaveBeenCalledTimes(2);
   });
 
   it("pauses rolling-range queries during a usage rebuild", async () => {

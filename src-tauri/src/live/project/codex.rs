@@ -15,6 +15,9 @@ use std::path::Path;
 use serde_json::Value;
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value as TomlValue};
 
+use crate::codex_config::{
+    codex_remote_model_catalog_url_for_base, codex_uses_remote_model_catalog,
+};
 use crate::error::AppError;
 use crate::live::floor;
 use crate::live::patch::toml::{same_value, shape_error, TomlDocPatch};
@@ -59,6 +62,21 @@ pub(crate) const ROW_TOP_FIELDS: &[&str] = &[
     "model_reasoning_effort",
     "plan_mode_reasoning_effort",
 ];
+
+/// 行可以带的模型字段的位置：顶层的 [`ROW_TOP_FIELDS`]，和嵌在用户表里的模型名。
+pub(crate) fn model_field_paths() -> impl Iterator<Item = Vec<String>> {
+    let top = ROW_TOP_FIELDS.iter().map(|key| vec![(*key).to_string()]);
+    let nested = floor::CODEX_FLOOR_NESTED
+        .iter()
+        .map(|segments| segments.iter().map(|s| (*s).to_string()).collect());
+    top.chain(nested)
+}
+
+/// [`model_field_paths`] 里的推理档位（其余是模型名）。
+pub(crate) fn is_effort_field(path: &[String]) -> bool {
+    path.last()
+        .is_some_and(|key| key.ends_with("reasoning_effort"))
+}
 
 fn is_built_in_id(id: &str) -> bool {
     BUILT_IN_IDS.contains(&id)
@@ -112,6 +130,8 @@ pub enum Route {
 #[derive(Debug, Clone)]
 pub struct CodexProjection {
     pub route: Route,
+    /// 官方直连镜像的显式传输偏好；未设置时沿用内置 OpenAI 的默认值。
+    pub official_supports_websockets: Option<bool>,
     /// 顶层关键字段（模型名、推理档位）。
     pub top: Vec<(String, TomlValue)>,
     /// 嵌在用户表里的模型名（`agents.default_subagent_model` 等）。
@@ -190,12 +210,28 @@ impl CodexProjection {
         } else {
             third_party_route(&doc, input)?
         };
+        if codex_uses_remote_model_catalog(input.settings)
+            && matches!(&route, Route::Custom { table, .. } if table.contains_key("model_catalog_url"))
+        {
+            top.retain(|(key, _)| key != MODEL_CATALOG_JSON);
+        }
         Ok(Self {
             route,
+            official_supports_websockets: if input.official {
+                official_websocket_preference(&doc)
+            } else {
+                None
+            },
             top,
             nested,
             exclusive,
         })
+    }
+
+    /// 行里写没写这个模型字段（位置见 [`model_field_paths`]）。
+    pub(crate) fn has_model_field(&self, path: &[String]) -> bool {
+        self.top.iter().any(|(key, _)| path == [key.as_str()])
+            || self.nested.iter().any(|(nested, _)| nested == path)
     }
 
     /// 给模型目录和 `web_search` 判定用的归一化配置：选路、路由表地址、模型名、窗口。
@@ -214,6 +250,16 @@ impl CodexProjection {
         }
         doc.to_string()
     }
+}
+
+/// 只读取官方镜像的传输布尔值，不采纳行里的地址、协议或认证字段。
+pub fn official_websocket_preference(doc: &DocumentMut) -> Option<bool> {
+    doc.get("model_providers")?
+        .as_table_like()?
+        .get(ROUTE_ID)?
+        .as_table_like()?
+        .get("supports_websockets")?
+        .as_bool()
 }
 
 fn undecorated(mut value: TomlValue) -> TomlValue {
@@ -266,6 +312,22 @@ fn declares_authorization_header(item: Option<&Item>) -> bool {
             .iter()
             .any(|(key, _)| key.eq_ignore_ascii_case("authorization"))
     })
+}
+
+/// Codex 决定给不给模型生图工具时看的请求头：没有 ChatGPT 登录时，当前 provider 表的
+/// `http_headers` 里要有它且非空（codex-rs `uses_openai_actor_authorization`，0.180 实测）。
+/// 它只是给客户端看的标记，不是凭据。
+pub const ACTOR_AUTHORIZATION_HEADER: &str = "x-openai-actor-authorization";
+
+/// 表里配的 [`ACTOR_AUTHORIZATION_HEADER`]；和 Codex 一样不分大小写，空值不算。
+pub fn actor_authorization(table: &dyn TableLike) -> Option<&str> {
+    table
+        .get("http_headers")?
+        .as_table_like()?
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(ACTOR_AUTHORIZATION_HEADER))
+        .and_then(|(_, value)| value.as_str())
+        .filter(|value| !value.trim().is_empty())
 }
 
 /// 表自己带的凭据来源。`requires_openai_auth = true` 时 `Authorization` 头不算：官方
@@ -437,6 +499,13 @@ fn custom_route(
     if matches!(auth, RouteAuth::Headers | RouteAuth::None) {
         table.remove("requires_openai_auth");
     }
+    if codex_uses_remote_model_catalog(input.settings) {
+        table.remove("model_catalog_json");
+        if let Some(base) = non_empty_str(table.get("base_url")) {
+            let catalog_url = codex_remote_model_catalog_url_for_base(&base)?;
+            table.insert("model_catalog_url", toml_edit::value(catalog_url));
+        }
+    }
     Ok(Route::Custom { id, table, auth })
 }
 
@@ -484,7 +553,7 @@ pub enum RouteWrite {
     /// Key）：Codex 按 provider id 给会话分桶，表一删，第三方的旧会话就 resume 不了。
     Official { dormant_base_url: String },
     /// 官方直连且开了「统一会话历史」：选路写 custom，表是官方镜像（认证走官方登录）。
-    OfficialMirror,
+    OfficialMirror { supports_websockets: bool },
     /// 第三方（直连或代理契约）：选路写 custom。
     Custom(Table),
     /// 直连用户自己起 id 的第三方卡：选路和表都用这个 id。live 里已有 custom 表时和官方
@@ -508,7 +577,7 @@ impl RouteWrite {
     fn selector(&self) -> Option<&str> {
         match self {
             Self::Official { .. } | Self::Default => None,
-            Self::OfficialMirror | Self::Custom(_) => Some(ROUTE_ID),
+            Self::OfficialMirror { .. } | Self::Custom(_) => Some(ROUTE_ID),
             Self::BuiltIn { id, .. } | Self::Own { id, .. } => Some(id),
             Self::OfficialProxy { unified, .. } => unified.then_some(ROUTE_ID),
         }
@@ -572,6 +641,8 @@ pub struct CodexConfigPatch {
     pub exclusive: Vec<(String, TomlValue)>,
     /// 上一家带进来的独有字段：live 里的值还相同才删。
     pub outgoing: Vec<(String, TomlValue)>,
+    /// 不清的模型字段：重写正在用的同一张卡时，行里没写的留着 live 的值。
+    pub keep: Vec<Vec<String>>,
     pub route: RouteWrite,
     /// 生成了模型目录：行里没有自己的指针时，`model_catalog_json` 写成 CC Switch 的目录。
     pub catalog: bool,
@@ -709,6 +780,7 @@ impl CodexConfigPatch {
                 floor::CODEX_FLOOR_TOP.contains(&key.as_str())
                     && !target_top.contains(&key.as_str())
                     && !route_keys.contains(&key.as_str())
+                    && !self.keep.iter().any(|path| *path == [key.as_str()])
             })
             .collect();
         for key in doomed {
@@ -724,7 +796,9 @@ impl CodexConfigPatch {
             let targeted = self
                 .nested
                 .iter()
-                .any(|(path, _)| path.iter().map(String::as_str).eq(segments.iter().copied()));
+                .map(|(path, _)| path)
+                .chain(&self.keep)
+                .any(|path| path.iter().map(String::as_str).eq(segments.iter().copied()));
             if targeted {
                 continue;
             }
@@ -881,11 +955,13 @@ impl CodexConfigPatch {
             } => {
                 put_table(providers, id, table.clone(), container_inline);
             }
-            RouteWrite::OfficialMirror => {
+            RouteWrite::OfficialMirror {
+                supports_websockets,
+            } => {
                 put_table(
                     providers,
                     ROUTE_ID,
-                    official_mirror_table(None, true),
+                    official_mirror_table(None, *supports_websockets),
                     container_inline,
                 );
             }
@@ -936,7 +1012,9 @@ impl CodexConfigPatch {
     fn owned_table(&self) -> Option<(&str, Table)> {
         match &self.route {
             RouteWrite::Custom(table) => Some((ROUTE_ID, table.clone())),
-            RouteWrite::OfficialMirror => Some((ROUTE_ID, official_mirror_table(None, true))),
+            RouteWrite::OfficialMirror {
+                supports_websockets,
+            } => Some((ROUTE_ID, official_mirror_table(None, *supports_websockets))),
             RouteWrite::OfficialProxy {
                 base_url,
                 unified: true,
@@ -1119,6 +1197,20 @@ mod tests {
         );
         assert_eq!(table.get("name").and_then(Item::as_str), Some("Relay"));
         assert_eq!(projection.top[0].0, "model");
+    }
+
+    #[test]
+    fn a_remote_catalog_replaces_the_top_level_catalog_pointer() {
+        let config = format!("model_catalog_json = '/catalog.json'\n{RELAY}");
+        let mut settings = row(json!({ "OPENAI_API_KEY": "sk-relay" }), &config);
+        settings["modelCatalog"] = json!({ "useRemoteCatalogUrl": true });
+        let projection = project(&settings).unwrap();
+        let (table, _) = custom(&projection);
+        assert_eq!(
+            table.get("model_catalog_url").and_then(Item::as_str),
+            Some("https://relay.example/v1/models?format=codex")
+        );
+        assert!(row_catalog_pointer(&projection.top).is_none());
     }
 
     #[test]
@@ -1323,6 +1415,7 @@ mod tests {
             nested: Vec::new(),
             exclusive: Vec::new(),
             outgoing: Vec::new(),
+            keep: Vec::new(),
             route,
             catalog: false,
             retired: Vec::new(),
@@ -1394,6 +1487,7 @@ command = "keep"
             nested: Vec::new(),
             exclusive: Vec::new(),
             outgoing: Vec::new(),
+            keep: Vec::new(),
             route: RouteWrite::Default,
             catalog: true,
             retired: Vec::new(),

@@ -227,6 +227,38 @@ fn api_key_helper_does_not_outlive_its_provider() {
     switch_and_check(&state, "helper");
 }
 
+/// `customHeadersHelper` 打印的网关令牌会加到每个模型请求里，留下来就会发给下一家。
+#[test]
+fn custom_headers_helper_does_not_outlive_its_provider() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let gateway = provider(
+        "gateway",
+        json!({
+            "customHeadersHelper": "~/bin/gateway-headers.sh",
+            "env": {
+                "ANTHROPIC_BASE_URL": "https://gateway.example",
+                "CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS": "60000"
+            }
+        }),
+        None,
+    );
+    let state = setup(&[gateway, relay("b", None)], "gateway");
+
+    switch_and_check(&state, "b");
+    let live = read_home_json(LIVE);
+    assert!(live.get("customHeadersHelper").is_none(), "{live}");
+    assert!(live["env"]
+        .get("CLAUDE_CODE_CUSTOM_HEADERS_HELPER_TTL_MS")
+        .is_none());
+
+    switch_and_check(&state, "gateway");
+    assert_eq!(
+        read_home_json(LIVE)["customHeadersHelper"],
+        json!("~/bin/gateway-headers.sh")
+    );
+}
+
 #[test]
 fn official_roundtrip_through_third_party() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());

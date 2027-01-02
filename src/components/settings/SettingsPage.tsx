@@ -36,6 +36,7 @@ import { ImportExportSection } from "@/components/settings/ImportExportSection";
 import { BackupListSection } from "@/components/settings/BackupListSection";
 import { WebdavSyncSection } from "@/components/settings/WebdavSyncSection";
 import { AboutSection } from "@/components/settings/AboutSection";
+import { isFeatureEnabled } from "@/config/features";
 import { RoutingSection } from "@/components/settings/sections/RoutingSection";
 import { PrivacyFilterConfigPanel } from "@/components/settings/PrivacyFilterConfigPanel";
 import { GlobalProxySettings } from "@/components/settings/GlobalProxySettings";
@@ -692,6 +693,7 @@ export function SettingsPage({
           <AboutSection
             isPortable={isPortable}
             autoUpdateEnabled={settings?.autoUpdateEnabled ?? false}
+            usageEnabled={isFeatureEnabled(settings ?? savedSettings, "usage")}
             onAutoSave={handleAutoSave}
           />
         );

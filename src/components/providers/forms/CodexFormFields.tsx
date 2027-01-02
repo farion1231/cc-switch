@@ -1,10 +1,12 @@
 import {
   useCallback,
   useEffect,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import {
@@ -62,6 +64,7 @@ import {
   FullUrlToggle,
   GptContextWindowHint,
   ModelDropdown,
+  TokenLimitInput,
   type DirectModeFormatNotice,
 } from "./shared";
 import {
@@ -83,10 +86,13 @@ import {
   fetchModelsForConfig,
   fetchXaiOauthModels,
   modelFetchRequestHeaders,
+  probeCodexRemoteModelCatalog,
   showFetchModelsError,
+  type CodexRemoteCatalogProbe,
   type FetchedModel,
 } from "@/lib/api/model-fetch";
 import { CustomUserAgentField } from "./CustomUserAgentField";
+import { ProviderProxyField } from "./ProviderProxyField";
 import {
   FetchedModelPicker,
   type FetchedModelSelection,
@@ -97,9 +103,11 @@ import {
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
+import { PeakPricingField } from "./PeakPricingField";
 import { cn } from "@/lib/utils";
 import { useCommittableRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { codexPresetModelSources } from "@/config/presetModelMetadata";
 import {
   fillCodexCatalogModel,
@@ -225,6 +233,9 @@ interface CodexFormFieldsProps {
   onPromptCacheRoutingChange: (value: PromptCacheRoutingMode) => void;
 
   // Model Catalog
+  /** 用上游 model_catalog_url 拉模型列表，不生成 cc-switch-model-catalog.json */
+  useRemoteCatalogUrl?: boolean;
+  onUseRemoteCatalogUrlChange?: (enabled: boolean) => void;
   catalogModels?: CodexCatalogModel[];
   onCatalogModelsChange?: (models: CodexCatalogModel[]) => void;
   // Auto Review (approval reviewer) model: `modelCatalog.autoReviewModel`, one of
@@ -241,6 +252,12 @@ interface CodexFormFieldsProps {
   /** 供应商费用倍率；不传 onBillingMultiplierChange 时不显示（官方卡等）。 */
   billingMultiplier?: string;
   onBillingMultiplierChange?: (value: string) => void;
+  /** DeepSeek 峰谷计价；不传 onPeakPricingChange 就不显示 */
+  peakPricing?: boolean;
+  onPeakPricingChange?: (value: boolean | undefined) => void;
+  // Per-provider outbound proxy
+  proxyUrl: string;
+  onProxyUrlChange: (value: string) => void;
   localProxyHeadersOverride: string;
   onLocalProxyHeadersOverrideChange: (value: string) => void;
   localProxyBodyOverride: string;
@@ -256,6 +273,17 @@ interface CodexFormFieldsProps {
   variant?: "classic" | "stack";
   /** 应用实际在直连时传：选了要靠路由转换的格式就在格式下面提示后果。 */
   directModeFormatNotice?: DirectModeFormatNotice;
+
+  /** 保存校验（`useFormIssues`）：字段现在该显示的红字 */
+  errorFor?: (field: string) => string | undefined;
+  /** 凭据写在别处（Grok Build 的 `env_key`）时传 false，不标必填 */
+  apiKeyRequired?: boolean;
+  actionsRef?: Ref<CodexFormFieldsActions>;
+}
+
+export interface CodexFormFieldsActions {
+  /** 展开「高级选项」，好聚焦里面出错的字段 */
+  expandAdvanced: () => void;
 }
 
 type CodexCatalogRow = CodexCatalogModel & { rowId: string };
@@ -428,6 +456,25 @@ type CatalogTier = (typeof CATALOG_TIERS)[number];
 const TIER_DEFAULT = "__default__";
 // 自动审批模型下拉的「不写覆盖、用 Codex 的默认」（Radix Select 不收空值）。
 const AUTO_REVIEW_DEFAULT = "__codex_default__";
+
+const REMOTE_CATALOG_PROBE_TEXT = {
+  checking: {
+    key: "codexConfig.remoteCatalogChecking",
+    defaultValue: "正在确认这家供应商是否支持…",
+  },
+  unsupported: {
+    key: "codexConfig.remoteCatalogUnsupported",
+    defaultValue: "这家供应商没有提供 Codex 能用的模型列表。",
+  },
+  authFailed: {
+    key: "codexConfig.remoteCatalogAuthFailed",
+    defaultValue: "API Key 无效或没有权限，暂时无法确认是否支持。",
+  },
+  unreachable: {
+    key: "codexConfig.remoteCatalogUnreachable",
+    defaultValue: "暂时连不上这家供应商，请稍后再试。",
+  },
+} as const;
 // Codex 不写覆盖时用的审批模型（codex-rs `DEFAULT_APPROVAL_REVIEW_PREFERRED_MODEL`）。
 const CODEX_AUTO_REVIEW_MODEL = "codex-auto-review";
 
@@ -483,6 +530,8 @@ export function CodexFormFields({
   onCodexChatReasoningChange,
   promptCacheRouting,
   onPromptCacheRoutingChange,
+  useRemoteCatalogUrl = false,
+  onUseRemoteCatalogUrlChange,
   catalogModels = [],
   autoReviewModel = "",
   onAutoReviewModelChange,
@@ -492,6 +541,10 @@ export function CodexFormFields({
   onCustomUserAgentChange,
   billingMultiplier = "",
   onBillingMultiplierChange,
+  peakPricing,
+  onPeakPricingChange,
+  proxyUrl,
+  onProxyUrlChange,
   localProxyHeadersOverride,
   onLocalProxyHeadersOverrideChange,
   localProxyBodyOverride,
@@ -500,6 +553,9 @@ export function CodexFormFields({
   onUpstreamStreamModeChange,
   variant = "classic",
   directModeFormatNotice,
+  errorFor,
+  apiKeyRequired = true,
+  actionsRef,
 }: CodexFormFieldsProps) {
   const { t } = useTranslation();
 
@@ -518,6 +574,7 @@ export function CodexFormFields({
     isFullUrl,
     codexApiKey,
     customUserAgent,
+    proxyUrl,
     isCopilotPreset,
     copilotApiFormat,
     isCopilotAuthenticated,
@@ -536,6 +593,7 @@ export function CodexFormFields({
     : apiFormat;
   const isChatFormat = effectiveApiFormat === "openai_chat";
   const isAnthropicFormat = effectiveApiFormat === "anthropic";
+  const isGeminiNativeFormat = effectiveApiFormat === "gemini_native";
   // Grok Build 复用本表单，但语义与 Codex 有差异（无模型映射、协议由 TOML 的
   // api_backend 声明、请求体也不是 Codex 发出的）——提示文案按 appId 分流，
   // 对应词条在 grokBuild.* 下。
@@ -544,6 +602,72 @@ export function CodexFormFields({
   // 有模型列表的卡（两种布局）：列表第一行就是默认模型，没有单独的默认模型框；列表为空时
   // 直连布局才显示默认模型框。Grok Build 没有列表，官方卡不显示列表。
   const firstRowIsDefault = canEditCatalog && category !== "official";
+  // 「直连时由 Codex 自动更新模型列表」只出现在 Codex 经典布局。打开表单时探测
+  // `{base}/models`，不支持就不能打开。Copilot、xAI 和 Grok Build 不走这条。
+  const probeRemoteCatalog =
+    variant !== "stack" &&
+    !isGrokBuild &&
+    !isCopilotPreset &&
+    !isXaiOauthPreset &&
+    firstRowIsDefault &&
+    Boolean(onUseRemoteCatalogUrlChange);
+  const probeInputs = useMemo(
+    () => ({ baseUrl: codexBaseUrl.trim(), apiKey: codexApiKey.trim() }),
+    [codexBaseUrl, codexApiKey],
+  );
+  const [openingProbeInputs] = useState(() =>
+    probeRemoteCatalog ? probeInputs : undefined,
+  );
+  const [probeStatus, setProbeStatus] = useState<{
+    inputs: typeof probeInputs;
+    result: CodexRemoteCatalogProbe | "checking";
+  }>();
+  const activeProbe = useRef<symbol | null>(null);
+  const runRemoteCatalogProbe = useCallback(
+    async (inputs: typeof probeInputs, onAllowed?: () => void) => {
+      const probe = Symbol();
+      activeProbe.current = probe;
+      setProbeStatus({ inputs, result: "checking" });
+      const result = await probeCodexRemoteModelCatalog(
+        inputs.baseUrl,
+        inputs.apiKey,
+      ).catch(() => "unreachable" as const);
+      if (activeProbe.current !== probe) return;
+      setProbeStatus({ inputs, result });
+      if (result === "supported") onAllowed?.();
+    },
+    [],
+  );
+  useEffect(() => {
+    return () => {
+      activeProbe.current = null;
+    };
+  }, [probeInputs, probeRemoteCatalog]);
+  useEffect(() => {
+    if (!openingProbeInputs?.baseUrl || !openingProbeInputs.apiKey) return;
+    // The timer lets Strict Mode clean up its first mount before sending a request.
+    const timer = window.setTimeout(() => {
+      if (!activeProbe.current) void runRemoteCatalogProbe(openingProbeInputs);
+    });
+    return () => window.clearTimeout(timer);
+  }, [openingProbeInputs, runRemoteCatalogProbe]);
+  const remoteCatalogProbe =
+    probeStatus?.inputs === probeInputs ? probeStatus.result : "idle";
+  // 只拦打开：已经开着的随时能关。
+  const remoteCatalogBlocked =
+    remoteCatalogProbe === "checking" ||
+    (!useRemoteCatalogUrl &&
+      (!probeInputs.baseUrl ||
+        !probeInputs.apiKey ||
+        remoteCatalogProbe === "unsupported" ||
+        remoteCatalogProbe === "authFailed"));
+  // 开着时重新确认不显示「正在确认」，免得每次打开表单都闪一行。
+  const remoteCatalogNotice =
+    remoteCatalogProbe === "idle" ||
+    remoteCatalogProbe === "supported" ||
+    (useRemoteCatalogUrl && remoteCatalogProbe === "checking")
+      ? undefined
+      : REMOTE_CATALOG_PROBE_TEXT[remoteCatalogProbe];
   const canEditReasoning = Boolean(onCodexChatReasoningChange);
   const supportsThinking =
     codexChatReasoning.supportsThinking === true ||
@@ -561,8 +685,11 @@ export function CodexFormFields({
     isCopilotPreset ||
     !!customUserAgent ||
     !!billingMultiplier ||
+    peakPricing !== undefined ||
+    !!proxyUrl.trim() ||
     hasRequestOverrides ||
     isAnthropicFormat ||
+    isGeminiNativeFormat ||
     supportsThinking ||
     supportsEffort ||
     promptCacheRouting !== "auto" ||
@@ -583,13 +710,26 @@ export function CodexFormFields({
     }
   }, [hasAnyAdvancedValue, isXaiOauthPreset]);
 
-  // Stack 布局的高级区（思考能力、Anthropic 专有项、User-Agent、请求覆盖）：填了 UA 或请求
+  // Stack 布局的高级区（思考能力、Anthropic 专有项、代理、User-Agent、请求覆盖）：填了代理、UA 或请求
   // 覆盖才展开，其余多是预设自带的。
   const [stackAdvancedExpanded, setStackAdvancedExpanded] = useState(
     isFullUrl ||
       !!customUserAgent ||
       !!billingMultiplier ||
+      peakPricing !== undefined ||
+      !!proxyUrl.trim() ||
       hasRequestOverrides,
+  );
+
+  useImperativeHandle(
+    actionsRef,
+    () => ({
+      expandAdvanced: () => {
+        setAdvancedExpanded(true);
+        setStackAdvancedExpanded(true);
+      },
+    }),
+    [],
   );
 
   // 显示用的顺序。挪动默认那一行不算修改：没动过列表时保存仍是原来的顺序。
@@ -722,8 +862,11 @@ export function CodexFormFields({
       runModelFetch(
         () =>
           selectedGitHubAccountId
-            ? copilotGetModelsForAccount(selectedGitHubAccountId)
-            : copilotGetModels(),
+            ? copilotGetModelsForAccount(
+                selectedGitHubAccountId,
+                proxyUrl.trim() || undefined,
+              )
+            : copilotGetModels(proxyUrl.trim() || undefined),
         (options) => {
           const usableModels = options.models.filter((model) =>
             isCopilotModelSupportedByCodex(model, copilotApiFormat),
@@ -857,7 +1000,11 @@ export function CodexFormFields({
           undefined,
           customUserAgent,
           {
+            apiFormat: isGeminiNativeFormat
+              ? "google-generative-ai"
+              : undefined,
             requestHeaders: modelFetchRequestHeaders(localProxyHeadersOverride),
+            proxyUrl: proxyUrl.trim() || undefined,
           },
         ),
       receiveFetchedModels,
@@ -871,7 +1018,9 @@ export function CodexFormFields({
     codexModel,
     catalogModels,
     isFullUrl,
+    isGeminiNativeFormat,
     customUserAgent,
+    proxyUrl,
     isCopilotPreset,
     copilotApiFormat,
     isCopilotAuthenticated,
@@ -885,6 +1034,7 @@ export function CodexFormFields({
     t,
   ]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: codexBaseUrl,
     presets: codexPresetModelSources,
@@ -1291,7 +1441,8 @@ export function CodexFormFields({
           } else if (
             value === "openai_chat" ||
             value === "openai_responses" ||
-            value === "anthropic"
+            value === "anthropic" ||
+            value === "gemini_native"
           ) {
             onApiFormatChange(value);
           }
@@ -1319,18 +1470,25 @@ export function CodexFormFields({
                 })}
           </SelectItem>
           {!isCopilotPreset && (
-            <SelectItem value="anthropic">
-              {t("codexConfig.upstreamFormatAnthropic", {
-                defaultValue: "Anthropic Messages（需转换）",
-              })}
-            </SelectItem>
+            <>
+              <SelectItem value="anthropic">
+                {t("codexConfig.upstreamFormatAnthropic", {
+                  defaultValue: "Anthropic Messages（需转换）",
+                })}
+              </SelectItem>
+              <SelectItem value="gemini_native">
+                {t("codexConfig.upstreamFormatGeminiNative", {
+                  defaultValue: "Gemini Native（需转换）",
+                })}
+              </SelectItem>
+            </>
           )}
         </SelectContent>
       </Select>
-      {/* 直连下 Chat / Anthropic 发不出请求，按实际模式提示后果；Copilot 恒需路由，单独提示。 */}
+      {/* 直连下 Chat / Anthropic / Gemini Native 发不出请求，按实际模式提示后果；Copilot 恒需路由，单独提示。 */}
       {directModeFormatNotice &&
         !isCopilotPreset &&
-        (isChatFormat || isAnthropicFormat) && (
+        (isChatFormat || isAnthropicFormat || isGeminiNativeFormat) && (
           <DirectModeFormatWarning notice={directModeFormatNotice} />
         )}
       {isCopilotPreset && (
@@ -1399,8 +1557,8 @@ export function CodexFormFields({
   const maxOutputTokensField = (
     <div className="space-y-1.5 border-t border-border pt-3">
       {labelWithHelp(
-        t("codexConfig.maxOutputTokensLabel", {
-          defaultValue: "最大输出 tokens",
+        t("providerForm.tokenLimits.maxOutputTokens", {
+          defaultValue: "最大输出 Token",
         }),
         isGrokBuild
           ? t("grokBuild.maxOutputTokensHint", {
@@ -1413,15 +1571,11 @@ export function CodexFormFields({
             }),
         "codex-anthropic-max-output-tokens",
       )}
-      <Input
+      <TokenLimitInput
+        kind="output"
         id="codex-anthropic-max-output-tokens"
-        type="number"
-        min={1}
-        inputMode="numeric"
         value={maxOutputTokens}
-        onChange={(event) =>
-          onMaxOutputTokensChange(event.target.value.replace(/[^\d]/g, ""))
-        }
+        onChange={onMaxOutputTokensChange}
         placeholder={t("codexConfig.maxOutputTokensPlaceholder", {
           defaultValue: "留空则使用默认 32000",
         })}
@@ -1571,11 +1725,19 @@ export function CodexFormFields({
     </>
   );
 
-  // 这一组都只在路由模式下生效：在分组开头说一次，各自的作用收进字段名后的「?」。
+  // 峰谷计价之后的几项只在路由模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
   // Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过，不显示。
   const userAgentAndOverrides = isCopilotPreset ? null : (
     <>
-      <p className="text-xs leading-relaxed text-fg-2">
+      {onPeakPricingChange && (
+        <PeakPricingField
+          id="codex-peak-pricing"
+          value={peakPricing}
+          baseUrl={codexBaseUrl}
+          onChange={onPeakPricingChange}
+        />
+      )}
+      <p className="border-t border-border pt-3 text-xs leading-relaxed text-fg-2">
         {isGrokBuild
           ? t("grokBuild.routeOnlySettingsHint", {
               defaultValue: "以下设置只在路由模式下生效。",
@@ -1636,7 +1798,7 @@ export function CodexFormFields({
           })}
         </span>
         <span>
-          {t("codexConfig.catalogColumnContext", {
+          {t("providerForm.tokenLimits.contextWindow", {
             defaultValue: "上下文窗口",
           })}
         </span>
@@ -1676,7 +1838,7 @@ export function CodexFormFields({
                     placeholder={t(
                       "codexConfig.catalogDisplayNamePlaceholder",
                       {
-                        defaultValue: "例如: DeepSeek V4 Flash",
+                        defaultValue: "例如: DeepSeek V4.1 Flash",
                       },
                     )}
                     aria-label={t("codexConfig.catalogColumnDisplay", {
@@ -1691,8 +1853,11 @@ export function CodexFormFields({
                           model: event.target.value,
                         })
                       }
+                      {...typedModelId((id) =>
+                        fillCatalogRowMetadata(row.rowId, id.trim()),
+                      )}
                       placeholder={t("codexConfig.catalogModelPlaceholder", {
-                        defaultValue: "例如: deepseek-v4-flash",
+                        defaultValue: "例如: deepseek-flash",
                       })}
                       aria-label={t("codexConfig.catalogColumnModel", {
                         defaultValue: "实际请求模型",
@@ -1708,22 +1873,12 @@ export function CodexFormFields({
                       />
                     )}
                   </div>
-                  <Input
-                    type="number"
-                    min={1}
-                    inputMode="numeric"
-                    value={row.contextWindow ?? ""}
-                    onChange={(event) =>
-                      handleUpdateCatalogRow(index, {
-                        contextWindow: event.target.value.replace(/[^\d]/g, ""),
-                      })
+                  <TokenLimitInput
+                    kind="context"
+                    value={row.contextWindow}
+                    onChange={(contextWindow) =>
+                      handleUpdateCatalogRow(index, { contextWindow })
                     }
-                    placeholder={t("codexConfig.contextWindowPlaceholder", {
-                      defaultValue: "例如: 128000",
-                    })}
-                    aria-label={t("codexConfig.catalogColumnContext", {
-                      defaultValue: "上下文窗口",
-                    })}
                   />
                   <ReasoningLevelsPicker
                     levels={row.reasoningLevels}
@@ -1811,7 +1966,8 @@ export function CodexFormFields({
           value={codexApiKey}
           onChange={onApiKeyChange}
           category={category}
-          required
+          required={apiKeyRequired}
+          error={errorFor?.("codexApiKey")}
           shouldShowLink={shouldShowApiKeyLink}
           websiteUrl={websiteUrl}
           isPartner={isPartner}
@@ -1838,8 +1994,17 @@ export function CodexFormFields({
           label={t("codexConfig.apiUrlLabel")}
           value={codexBaseUrl}
           onChange={onBaseUrlChange}
-          placeholder={t("providerForm.codexApiEndpointPlaceholder")}
-          help={t("providerForm.codexApiHint")}
+          placeholder={
+            isGeminiNativeFormat
+              ? "https://generativelanguage.googleapis.com"
+              : t("providerForm.codexApiEndpointPlaceholder")
+          }
+          help={
+            isGeminiNativeFormat
+              ? t("providerForm.apiHintGeminiNative")
+              : t("providerForm.codexApiHint")
+          }
+          error={errorFor?.("codexBaseUrl")}
           onManageClick={() => onEndpointModalToggle(true)}
         />
       )}
@@ -1853,6 +2018,7 @@ export function CodexFormFields({
     <FullUrlToggle
       checked={isFullUrl}
       onCheckedChange={onFullUrlChange}
+      geminiNative={isGeminiNativeFormat}
       className="border-t border-border pt-3"
     />
   );
@@ -1872,6 +2038,7 @@ export function CodexFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
     </>
@@ -2071,7 +2238,7 @@ export function CodexFormFields({
                     defaultValue: "例如: grok-4.7",
                   })
                 : t("codexConfig.defaultModelPlaceholder", {
-                    defaultValue: "例如: gpt-5.6",
+                    defaultValue: "例如: gpt-6.2-sol",
                   })
             }
             className="flex-1"
@@ -2109,12 +2276,6 @@ export function CodexFormFields({
   if (variant === "stack") {
     const showFormatFields = shouldShowSpeedTest && !isXaiOauthPreset;
     const showReasoning = isChatFormat && canEditReasoning;
-    // Copilot 不显示 UA 和请求覆盖，Responses 格式下高级区就空了。
-    const hasStackAdvancedContent =
-      showFullUrlToggle ||
-      (showFormatFields && isAnthropicFormat) ||
-      showReasoning ||
-      userAgentAndOverrides !== null;
     return (
       <>
         {oauthSections}
@@ -2171,68 +2332,70 @@ export function CodexFormFields({
         )}
         {defaultModelField}
 
-        {hasStackAdvancedContent && (
-          <Collapsible
-            open={stackAdvancedExpanded}
-            onOpenChange={setStackAdvancedExpanded}
-            className="rounded-lg border border-border p-4"
-          >
-            <CollapsibleTrigger asChild>
-              <Button
-                type="button"
-                variant={null}
-                size="sm"
-                className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
-              >
-                {stackAdvancedExpanded ? (
-                  <ChevronDown className="h-4 w-4" />
-                ) : (
-                  <ChevronRight className="h-4 w-4" />
+        <Collapsible
+          open={stackAdvancedExpanded}
+          onOpenChange={setStackAdvancedExpanded}
+          className="rounded-lg border border-border p-4"
+        >
+          <CollapsibleTrigger asChild>
+            <Button
+              type="button"
+              variant={null}
+              size="sm"
+              className="h-8 w-full justify-start gap-1.5 px-0 text-sm font-medium text-fg-1 hover:opacity-70 active:scale-100"
+            >
+              {stackAdvancedExpanded ? (
+                <ChevronDown className="h-4 w-4" />
+              ) : (
+                <ChevronRight className="h-4 w-4" />
+              )}
+              {t("providerForm.advancedOptionsToggle", {
+                defaultValue: "高级选项",
+              })}
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent className="space-y-3 pt-3">
+            {showFullUrlToggle && (
+              <FullUrlToggle
+                checked={isFullUrl}
+                onCheckedChange={onFullUrlChange}
+                geminiNative={isGeminiNativeFormat}
+              />
+            )}
+            {showFormatFields &&
+              isAnthropicFormat &&
+              impersonateClaudeCodeToggle}
+            {showFormatFields && isAnthropicFormat && maxOutputTokensField}
+            {showReasoning && (
+              <div
+                className={cn(
+                  "space-y-3",
+                  showFormatFields &&
+                    isAnthropicFormat &&
+                    "border-t border-border pt-3",
                 )}
-                {t("providerForm.advancedOptionsToggle", {
-                  defaultValue: "高级选项",
-                })}
-              </Button>
-            </CollapsibleTrigger>
-            <CollapsibleContent className="space-y-3 pt-3">
-              {showFullUrlToggle && (
-                <FullUrlToggle
-                  checked={isFullUrl}
-                  onCheckedChange={onFullUrlChange}
-                />
+              >
+                {reasoningFields}
+              </div>
+            )}
+            <div
+              className={cn(
+                "space-y-3",
+                (showFullUrlToggle ||
+                  (showFormatFields && isAnthropicFormat) ||
+                  showReasoning) &&
+                  "border-t border-border pt-3",
               )}
-              {showFormatFields &&
-                isAnthropicFormat &&
-                impersonateClaudeCodeToggle}
-              {showFormatFields && isAnthropicFormat && maxOutputTokensField}
-              {showReasoning && (
-                <div
-                  className={cn(
-                    "space-y-3",
-                    showFormatFields &&
-                      isAnthropicFormat &&
-                      "border-t border-border pt-3",
-                  )}
-                >
-                  {reasoningFields}
-                </div>
-              )}
-              {userAgentAndOverrides && (
-                <div
-                  className={cn(
-                    "space-y-3",
-                    (showFullUrlToggle ||
-                      (showFormatFields && isAnthropicFormat) ||
-                      showReasoning) &&
-                      "border-t border-border pt-3",
-                  )}
-                >
-                  {userAgentAndOverrides}
-                </div>
-              )}
-            </CollapsibleContent>
-          </Collapsible>
-        )}
+            >
+              <ProviderProxyField
+                id="codex-provider-proxy-url"
+                value={proxyUrl}
+                onChange={onProxyUrlChange}
+              />
+              {userAgentAndOverrides}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
 
         {speedTestModal}
       </>
@@ -2281,6 +2444,49 @@ export function CodexFormFields({
               })}
             </p>
           </div>
+
+          {probeRemoteCatalog && (
+            <div className="flex items-center justify-between gap-3">
+              <div className="space-y-1">
+                <FormLabel htmlFor="codexRemoteCatalog">
+                  {t("codexConfig.useRemoteCatalogUrlLabel", {
+                    defaultValue: "直连时由 Codex 自动更新模型列表",
+                  })}
+                </FormLabel>
+                {(useRemoteCatalogUrl || !remoteCatalogNotice) && (
+                  <p className="text-xs leading-relaxed text-fg-2">
+                    {t("codexConfig.useRemoteCatalogUrlHint", {
+                      defaultValue: "打开后，下方列表只用于路由和聚合。",
+                    })}
+                  </p>
+                )}
+                {remoteCatalogNotice && (
+                  <p
+                    role="status"
+                    className="text-xs leading-relaxed text-fg-2"
+                  >
+                    {t(remoteCatalogNotice.key, {
+                      defaultValue: remoteCatalogNotice.defaultValue,
+                    })}
+                  </p>
+                )}
+              </div>
+              <Switch
+                id="codexRemoteCatalog"
+                checked={useRemoteCatalogUrl}
+                disabled={remoteCatalogBlocked}
+                onCheckedChange={(enabled) => {
+                  if (!enabled) {
+                    onUseRemoteCatalogUrlChange?.(false);
+                    return;
+                  }
+                  void runRemoteCatalogProbe(probeInputs, () =>
+                    onUseRemoteCatalogUrlChange?.(true),
+                  );
+                }}
+              />
+            </div>
+          )}
 
           {defaultModelNotInListNotice}
           {catalogRows.length > 0 && renderCatalogRows()}
@@ -2445,7 +2651,7 @@ export function CodexFormFields({
             <p className="text-xs leading-relaxed text-fg-2">
               {t("codexConfig.autoReviewModelNoList", {
                 defaultValue:
-                  "这张卡没有模型列表：Codex 会用官方的 codex-auto-review 审批，只有部分转发 ChatGPT 账号的中转认它，不认就会报 404。在上面的模型列表里加上模型后就能选。",
+                  "没有模型列表时用官方的 codex-auto-review 审批，中转不支持就会报 404。先在上面添加模型才能选。",
               })}
             </p>
           )}
@@ -2500,17 +2706,22 @@ export function CodexFormFields({
               </div>
             )}
 
-            {userAgentAndOverrides && (
-              <div
-                className={cn(
-                  "space-y-3",
-                  (shouldShowSpeedTest || (isChatFormat && canEditReasoning)) &&
-                    "border-t border-border pt-3",
-                )}
-              >
-                {userAgentAndOverrides}
-              </div>
-            )}
+            <div
+              className={cn(
+                "space-y-3",
+                (shouldShowSpeedTest ||
+                  isCopilotPreset ||
+                  (isChatFormat && canEditReasoning)) &&
+                  "border-t border-border pt-3",
+              )}
+            >
+              <ProviderProxyField
+                id="codex-provider-proxy-url"
+                value={proxyUrl}
+                onChange={onProxyUrlChange}
+              />
+              {userAgentAndOverrides}
+            </div>
           </CollapsibleContent>
         </Collapsible>
       )}

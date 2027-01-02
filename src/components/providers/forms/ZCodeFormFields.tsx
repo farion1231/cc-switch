@@ -1,6 +1,13 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  type ComponentProps,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from "react";
 import { useTranslation } from "react-i18next";
 import { FormLabel } from "@/components/ui/form";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,59 +28,33 @@ import {
   FetchedModelPicker,
   type FetchedModelSelection,
 } from "./FetchedModelPicker";
-import { ApiKeySection, EndpointField } from "./shared";
+import {
+  ApiKeySection,
+  EndpointField,
+  GptContextWindowHint,
+  ModelIdInput,
+  TokenLimitInput,
+} from "./shared";
 import EndpointSpeedTest from "./EndpointSpeedTest";
-import { zcodeProviderKinds } from "@/config/zcodeProviderPresets";
+import { zcodeKindOptions } from "@/config/zcodeProviderPresets";
 import { cn } from "@/lib/utils";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
 import { fillZCodeModel, metadataFilledAnything } from "./modelMetadataFill";
 import type { EndpointCandidate, ProviderCategory, ZCodeModel } from "@/types";
-
-/**
- * Model ID input with local state to prevent focus loss on key change.
- * Mirrors the OpenCode ModelIdInput pattern.
- */
-function ModelIdInput({
-  modelId,
-  onChange,
-  placeholder,
-}: {
-  modelId: string;
-  onChange: (newId: string) => void;
-  placeholder?: string;
-}) {
-  const [localValue, setLocalValue] = useState(modelId);
-
-  useEffect(() => {
-    setLocalValue(modelId);
-  }, [modelId]);
-
-  return (
-    <Input
-      value={localValue}
-      onChange={(e) => setLocalValue(e.target.value)}
-      onBlur={() => {
-        if (localValue !== modelId && localValue.trim()) {
-          onChange(localValue);
-        }
-      }}
-      placeholder={placeholder}
-      className="flex-1"
-    />
-  );
-}
 
 interface ZCodeFormFieldsProps {
   // Provider Kind
   kind: string;
   onKindChange: (value: string) => void;
 
-  // Provider display name (config.json provider.<id>.name)
+  // Provider display name (~/.zcode/v2/provider_config.json)
   name: string;
   onNameChange: (value: string) => void;
 
   // API Key
   apiKey: string;
+  /** 留空时保存会问一句，标星 */
+  apiKeyRequired?: boolean;
   onApiKeyChange: (value: string) => void;
   category?: ProviderCategory;
   shouldShowApiKeyLink: boolean;
@@ -97,6 +78,12 @@ interface ZCodeFormFieldsProps {
   // Models
   models: Record<string, ZCodeModel>;
   onModelsChange: (models: Record<string, ZCodeModel>) => void;
+
+  errorFor?: (field: string) => string | undefined;
+  onModelIdIssue?: ComponentProps<typeof ModelIdInput>["onIssue"];
+
+  /** 供应商级代理，测速与获取模型列表时使用（后端在启用全局代理时忽略） */
+  proxyUrl?: string;
 }
 
 export function ZCodeFormFields({
@@ -105,6 +92,7 @@ export function ZCodeFormFields({
   name,
   onNameChange,
   apiKey,
+  apiKeyRequired,
   onApiKeyChange,
   category,
   shouldShowApiKeyLink,
@@ -122,8 +110,12 @@ export function ZCodeFormFields({
   onAutoSelectChange,
   models,
   onModelsChange,
+  errorFor,
+  onModelIdIssue,
+  proxyUrl,
 }: ZCodeFormFieldsProps) {
   const { t } = useTranslation();
+  const [initialKind] = useState(kind);
 
   // Track which models have expanded details panel
   const [expandedModels, setExpandedModels] = useState<Set<string>>(new Set());
@@ -156,9 +148,15 @@ export function ZCodeFormFields({
     const generation = ++modelFetchGeneration.current;
     setFetchedModels([]);
     setIsFetchingModels(true);
-    // Anthropic 协议的模型列表要用 x-api-key 认证，其余按默认的 Bearer
+    // Anthropic 和 Google 协议的模型列表各用自己的认证头，其余按默认的 Bearer
     fetchModelsForConfig(baseUrl, apiKey, undefined, undefined, undefined, {
-      apiFormat: kind === "anthropic" ? "anthropic-messages" : undefined,
+      apiFormat:
+        kind === "anthropic"
+          ? "anthropic-messages"
+          : kind.startsWith("google-")
+            ? "google-generative-ai"
+            : undefined,
+      proxyUrl: proxyUrl?.trim() || undefined,
     })
       .then((result) => {
         if (generation !== modelFetchGeneration.current) return;
@@ -180,7 +178,7 @@ export function ZCodeFormFields({
           setIsFetchingModels(false);
         }
       });
-  }, [baseUrl, apiKey, kind, t]);
+  }, [baseUrl, apiKey, kind, proxyUrl, t]);
 
   // 预设不带窗口参数：只从 models.dev 补。手填的在 Model ID 提交（blur）那一刻补，
   // 从列表选的在加入时补。
@@ -252,8 +250,9 @@ export function ZCodeFormFields({
     });
   };
 
+  const isModelIdTaken = (id: string) =>
+    Object.prototype.hasOwnProperty.call(models, id);
   const handleModelIdChange = (oldKey: string, newKey: string) => {
-    if (oldKey === newKey || !newKey.trim()) return;
     const newModels: Record<string, ZCodeModel> = {};
     for (const [k, v] of Object.entries(models)) {
       if (k === oldKey) {
@@ -316,14 +315,14 @@ export function ZCodeFormFields({
       <div className="rounded-md border border-border-default bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
         {t("zcode.activationHint", {
           defaultValue:
-            "ZCode keeps all providers live at once. After saving, switch to this provider inside ZCode's provider picker to actually use it.",
+            "After saving, select this provider in ZCode's provider picker for it to take effect.",
         })}
       </div>
 
       {/* Provider Kind Selector */}
       <div className="space-y-2">
         <FormLabel htmlFor="zcode-kind">
-          {t("zcode.kind", { defaultValue: "Provider Kind" })}
+          {t("zcode.kind", { defaultValue: "API Format" })}
         </FormLabel>
         <Select value={kind} onValueChange={onKindChange}>
           <SelectTrigger id="zcode-kind">
@@ -334,25 +333,19 @@ export function ZCodeFormFields({
             />
           </SelectTrigger>
           <SelectContent>
-            {zcodeProviderKinds.map((k) => (
+            {zcodeKindOptions(initialKind, kind).map((k) => (
               <SelectItem key={k.value} value={k.value}>
                 {k.label}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        <p className="text-xs text-muted-foreground">
-          {t("zcode.kindHint", {
-            defaultValue:
-              "Select the API protocol this provider speaks (Anthropic, OpenAI, or OpenAI-Compatible).",
-          })}
-        </p>
       </div>
 
       {/* Provider display name (optional) */}
       <div className="space-y-2">
         <FormLabel htmlFor="zcode-name">
-          {t("zcode.providerName", { defaultValue: "Provider Name" })}
+          {t("zcode.providerName", { defaultValue: "Name shown in ZCode" })}
         </FormLabel>
         <Input
           id="zcode-name"
@@ -362,12 +355,6 @@ export function ZCodeFormFields({
             defaultValue: "My Provider",
           })}
         />
-        <p className="text-xs text-muted-foreground">
-          {t("zcode.providerNameHint", {
-            defaultValue:
-              "Optional display name stored in config.json. Defaults to the provider key if left empty.",
-          })}
-        </p>
       </div>
 
       {/* API Key */}
@@ -379,6 +366,7 @@ export function ZCodeFormFields({
         websiteUrl={websiteUrl}
         isPartner={isPartner}
         partnerPromotionKey={partnerPromotionKey}
+        required={apiKeyRequired}
       />
 
       {/* Base URL */}
@@ -409,13 +397,24 @@ export function ZCodeFormFields({
           autoSelect={autoSelect}
           onAutoSelectChange={onAutoSelectChange}
           onCustomEndpointsChange={onCustomEndpointsChange}
+          proxyUrl={proxyUrl}
         />
       )}
 
       {/* Models Editor */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <FormLabel>{t("zcode.models", { defaultValue: "Models" })}</FormLabel>
+          <div className="flex items-center gap-1">
+            <FormLabel>
+              {t("zcode.models", { defaultValue: "Models" })}
+            </FormLabel>
+            <HelpTip title={t("zcode.models", { defaultValue: "Models" })}>
+              {t("zcode.modelsHint", {
+                defaultValue:
+                  "Model ID is the model name sent to the API. Leave the token limits blank to use ZCode's recommended values.",
+              })}
+            </HelpTip>
+          </div>
           <div className="flex gap-1">
             <FetchedModelPicker
               models={fetchedModels}
@@ -439,14 +438,12 @@ export function ZCodeFormFields({
         </div>
 
         {Object.keys(models).length === 0 ? (
-          <p className="text-sm text-muted-foreground py-2">
-            {t("zcode.noModels", { defaultValue: "No models configured" })}
-          </p>
+          <p className="py-2 text-sm text-fg-2">{t("opencode.noModels")}</p>
         ) : (
           <div className="space-y-2">
             {Object.entries(models).map(([key, model]) => (
               <div key={key} className="space-y-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-start gap-2">
                   <Button
                     type="button"
                     variant="ghost"
@@ -464,15 +461,17 @@ export function ZCodeFormFields({
                       )}
                     />
                   </Button>
-                  <div className="flex-1">
-                    <ModelIdInput
-                      modelId={key}
-                      onChange={(newId) => handleModelIdChange(key, newId)}
-                      placeholder={t("zcode.modelId", {
-                        defaultValue: "Model ID",
-                      })}
-                    />
-                  </div>
+                  <ModelIdInput
+                    id={`zcode-${key}-id`}
+                    modelId={key}
+                    isTaken={isModelIdTaken}
+                    onIssue={onModelIdIssue}
+                    error={errorFor?.(`zcode-${key}-id`)}
+                    onChange={(newId) => handleModelIdChange(key, newId)}
+                    placeholder={t("zcode.modelId", {
+                      defaultValue: "Model ID",
+                    })}
+                  />
                   <Button
                     type="button"
                     variant="ghost"
@@ -498,23 +497,21 @@ export function ZCodeFormFields({
                             htmlFor={`zcode-${key}-limit-context`}
                             className="text-xs text-muted-foreground"
                           >
-                            {t("zcode.limitContext", {
-                              defaultValue: "Context",
+                            {t("providerForm.tokenLimits.contextWindow", {
+                              defaultValue: "上下文窗口",
                             })}
                           </FormLabel>
-                          <Input
+                          <TokenLimitInput
+                            kind="context"
                             id={`zcode-${key}-limit-context`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.limit?.context ?? ""}
-                            onChange={(e) =>
-                              handleModelLimitChange(
-                                key,
-                                "context",
-                                e.target.value,
-                              )
+                            value={model.limit?.context}
+                            onChange={(value) =>
+                              handleModelLimitChange(key, "context", value)
                             }
+                          />
+                          <GptContextWindowHint
+                            modelId={key}
+                            contextWindow={model.limit?.context}
                           />
                         </div>
                         <div className="space-y-1">
@@ -522,32 +519,20 @@ export function ZCodeFormFields({
                             htmlFor={`zcode-${key}-limit-output`}
                             className="text-xs text-muted-foreground"
                           >
-                            {t("zcode.limitOutput", {
-                              defaultValue: "Output",
+                            {t("providerForm.tokenLimits.maxOutputTokens", {
+                              defaultValue: "最大输出 Token",
                             })}
                           </FormLabel>
-                          <Input
+                          <TokenLimitInput
+                            kind="output"
                             id={`zcode-${key}-limit-output`}
-                            type="number"
-                            min={1}
-                            step={1}
-                            value={model.limit?.output ?? ""}
-                            onChange={(e) =>
-                              handleModelLimitChange(
-                                key,
-                                "output",
-                                e.target.value,
-                              )
+                            value={model.limit?.output}
+                            onChange={(value) =>
+                              handleModelLimitChange(key, "output", value)
                             }
                           />
                         </div>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        {t("zcode.modelLimitsHint", {
-                          defaultValue:
-                            "Leave blank to use ZCode's recommended values.",
-                        })}
-                      </p>
                     </div>
                   </div>
                 )}
@@ -555,12 +540,6 @@ export function ZCodeFormFields({
             ))}
           </div>
         )}
-
-        <p className="text-xs text-muted-foreground">
-          {t("zcode.modelsHint", {
-            defaultValue: "Model ID is the model name sent in API requests.",
-          })}
-        </p>
       </div>
     </>
   );

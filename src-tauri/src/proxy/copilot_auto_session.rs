@@ -123,6 +123,7 @@ impl AutoSessionManager {
         prompt: &str,
         has_image: bool,
         timeout: Duration,
+        provider_proxy: Option<&str>,
     ) -> Result<AutoSessionSnapshot, ProxyError> {
         // Fast path: cached & valid
         if let Some(snapshot) = self.get(key).await {
@@ -156,7 +157,14 @@ impl AutoSessionManager {
             }
 
             let snapshot = self
-                .resolve_from_auto(key, copilot_token, prompt, has_image, timeout)
+                .resolve_from_auto(
+                    key,
+                    copilot_token,
+                    prompt,
+                    has_image,
+                    timeout,
+                    provider_proxy,
+                )
                 .await?;
 
             // Store into cache and apply LRU / TTL eviction
@@ -177,10 +185,18 @@ impl AutoSessionManager {
         prompt: &str,
         has_image: bool,
         timeout: Duration,
+        provider_proxy: Option<&str>,
     ) -> Result<AutoSessionSnapshot, ProxyError> {
         tokio::time::timeout(
             timeout,
-            self.resolve_from_auto(key, copilot_token, prompt, has_image, timeout),
+            self.resolve_from_auto(
+                key,
+                copilot_token,
+                prompt,
+                has_image,
+                timeout,
+                provider_proxy,
+            ),
         )
         .await
         .map_err(|_| resolution_timeout_error(timeout))?
@@ -194,6 +210,7 @@ impl AutoSessionManager {
         prompt: &str,
         has_image: bool,
         timeout: Duration,
+        provider_proxy: Option<&str>,
     ) -> Result<AutoSessionSnapshot, ProxyError> {
         log::info!(
             "[Copilot/Auto] Resolving /auto for session='{}' app='{}'",
@@ -201,8 +218,10 @@ impl AutoSessionManager {
             key.app_namespace
         );
 
+        let client = crate::proxy::http_client::get_for_provider(&key.api_base, provider_proxy)
+            .map_err(ProxyError::ForwardFailed)?;
         let response = CopilotAutoClient::resolve(
-            &crate::proxy::http_client::get_for_url(&key.api_base),
+            &client,
             &key.api_base,
             copilot_token,
             prompt,
@@ -621,6 +640,7 @@ mod tests {
                 "hello",
                 false,
                 Duration::from_millis(500),
+                None,
             )
             .await;
 
@@ -656,7 +676,7 @@ mod tests {
         let mut key = dummy_key("generated-session-id", 1);
         key.api_base = base;
         let snapshot = manager
-            .resolve_uncached(&key, "token", "hello", false, Duration::from_secs(5))
+            .resolve_uncached(&key, "token", "hello", false, Duration::from_secs(5), None)
             .await
             .expect("uncached resolution");
         server.abort();
@@ -664,5 +684,31 @@ mod tests {
         assert_eq!(snapshot.selected_model, "gpt-5.6-luna");
         assert!(manager.sessions.read().await.is_empty());
         assert!(manager.single_flight.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn test_resolve_from_auto_uses_provider_proxy() {
+        let _env = crate::proxy::http_client::test_support::SystemProxyEnv::enter();
+        crate::proxy::http_client::apply_proxy(None).expect("clear global proxy");
+
+        let manager = AutoSessionManager::default();
+        let mut key = dummy_key("provider-proxy-session", 1);
+        key.api_base = "https://api.example.com".to_string();
+        let err = manager
+            .resolve_uncached(
+                &key,
+                "token",
+                "hello",
+                false,
+                Duration::from_secs(2),
+                Some("ftp://127.0.0.1:1"),
+            )
+            .await
+            .expect_err("invalid provider proxy must be used for /auto");
+        assert!(
+            matches!(&err, ProxyError::ForwardFailed(msg) if msg.contains("Invalid proxy scheme")),
+            "unexpected error: {err:?}"
+        );
     }
 }

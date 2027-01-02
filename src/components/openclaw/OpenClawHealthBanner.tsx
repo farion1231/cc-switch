@@ -24,6 +24,11 @@ function getWarningText(
         defaultValue:
           "agents.defaults.timeout is deprecated. Save the Agents panel to migrate it to timeoutSeconds.",
       });
+    case "legacy_agents_context_tokens":
+      return t("openclaw.health.legacyContextTokens", {
+        defaultValue:
+          "OpenClaw no longer accepts agents.defaults.contextTokens, and ignores config changes while it is present. Save the Agents panel to remove it.",
+      });
     case "stringified_env_vars":
       return t("openclaw.health.stringifiedEnvVars", {
         defaultValue:

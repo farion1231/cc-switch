@@ -21,12 +21,16 @@ use toml_edit::{DocumentMut, Item, Table, TableLike, Value as TomlValue};
 
 use crate::app_config::AppType;
 use crate::codex_config::{
-    codex_single_model_catalog, get_codex_config_dir, plan_codex_model_catalog,
+    codex_model_catalog_from_settings, codex_single_model_catalog, codex_uses_remote_model_catalog,
+    get_codex_config_dir,
 };
 use crate::database::Database;
 use crate::error::AppError;
 use crate::live::floor::{CODEX_EXCLUSIVE_TOP, CODEX_FLOOR_NESTED, CODEX_FLOOR_TOP};
-use crate::live::project::codex::{requires_openai_auth, row_catalog_pointer, Route, RouteAuth};
+use crate::live::project::codex::{
+    actor_authorization, requires_openai_auth, row_catalog_pointer, Route, RouteAuth,
+    ACTOR_AUTHORIZATION_HEADER,
+};
 use crate::mode::current::{self, Purpose};
 use crate::provider::Provider;
 
@@ -41,6 +45,11 @@ pub(crate) const API_KEY_ENV: &str = "CC_SWITCH_CODEX_API_KEY";
 const CODEX_DEFAULT_EFFORT: &str = "medium";
 /// 上一家留下了输出详略时写的值：Codex 只对支持它的模型发，其余模型忽略。
 const CODEX_DEFAULT_VERBOSITY: &str = "medium";
+/// `-c` 不收的顶层键：Codex 0.177 起 `model_supports_reasoning_summaries` 不在配置结构里，
+/// `-c` 传它直接报「unknown configuration field」退出（`config.toml` 里留着只是被忽略）。
+/// 卡上有的不传，上一家留下的也不用盖；这个模型支不支持摘要看模型目录的
+/// `supports_reasoning_summaries`。
+const CLI_REJECTED_TOP: &[&str] = &["model_supports_reasoning_summaries"];
 
 /// 一次终端启动要加的东西。`overrides` 为空就是直接跑 `codex`。
 #[derive(Debug, Default)]
@@ -149,6 +158,7 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
                 table.insert("supports_websockets", toml_edit::value(false));
             }
             if let Some(base) = base {
+                mask_actor_authorization(base, &mut table);
                 uncovered_keys(
                     base,
                     &table,
@@ -211,14 +221,18 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
         .and_then(|(_, value)| value.as_str())
         .map(str::to_string);
 
-    if row_catalog_pointer(&projection.top).is_none() {
+    // 自动拉取列表的卡不生成目录；但 `-c` 删不掉上一家留下的指针，那时照样用卡上的列表盖过去。
+    let leftover_pointer = live.get("model_catalog_json").is_some();
+    if row_catalog_pointer(&projection.top).is_none()
+        && (leftover_pointer || !codex_uses_remote_model_catalog(&provider.settings_config))
+    {
         let config_text = projection.catalog_input_text();
         let profile = crate::proxy::providers::resolve_codex_catalog_tool_profile(provider);
         let mut catalog =
-            plan_codex_model_catalog(&provider.settings_config, &config_text, profile)?.catalog;
+            codex_model_catalog_from_settings(&provider.settings_config, &config_text, profile)?;
         // 切换时没有目录的卡会删掉 `model_catalog_json`，`-c` 删不掉：上一家留着指针就给这张卡
         // 的模型生成一份目录盖过去，否则 Codex 只认上一家的模型。
-        if catalog.is_none() && live.get("model_catalog_json").is_some() {
+        if catalog.is_none() && leftover_pointer {
             if let Some(model) = model.as_deref() {
                 catalog = Some(codex_single_model_catalog(model, &config_text, profile)?);
             }
@@ -240,6 +254,9 @@ fn build(provider: &Provider, live_text: &str) -> Result<CodexTerminalLaunch, Ap
     };
 
     for (key, value) in &top {
+        if CLI_REJECTED_TOP.contains(&key.as_str()) {
+            continue;
+        }
         set(&mut launch, key, render_value(value));
     }
     for key in CODEX_FLOOR_TOP.iter().chain(CODEX_EXCLUSIVE_TOP) {
@@ -347,13 +364,7 @@ impl Neutral<'_> {
             "model" => Leftover::Uncovered,
             "review_model" => self.model(),
             "model_reasoning_effort" | "plan_mode_reasoning_effort" => self.effort(),
-            "model_supports_reasoning_summaries" => Leftover::Set(
-                self.entry
-                    .and_then(|entry| entry.get("supports_reasoning_summaries"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-                    .to_string(),
-            ),
+            key if CLI_REJECTED_TOP.contains(&key) => Leftover::Ignore,
             "model_verbosity" => Leftover::Set(toml_string(
                 self.entry_str("default_verbosity")
                     .unwrap_or(CODEX_DEFAULT_VERBOSITY),
@@ -384,6 +395,21 @@ fn provider_table<'a>(doc: &'a DocumentMut, id: &str) -> Option<&'a dyn TableLik
         .as_table_like()?
         .get(id)?
         .as_table_like()
+}
+
+/// 路由那家的生图标记（见 [`actor_authorization`]）会留在 live 的表里。终端这张卡没配
+/// 就写成空值盖掉：Codex 把空值当没有，那家的值也不会发给这一家。
+fn mask_actor_authorization(base: &dyn TableLike, ours: &mut Table) {
+    if actor_authorization(base).is_none() || actor_authorization(ours).is_some() {
+        return;
+    }
+    if let Some(headers) = ours
+        .entry("http_headers")
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_like_mut()
+    {
+        headers.insert(ACTOR_AUTHORIZATION_HEADER, toml_edit::value(""));
+    }
 }
 
 /// live 原表里有、终端的表压不住的键。`root` 是路由表本身那一层。
@@ -573,6 +599,39 @@ http_headers = { "X-Api-Key" = "other-secret" }
             .contains("model_providers.custom.http_headers"));
     }
 
+    /// 路由模式的 live 表带着路由那家的生图标记：别的卡照样能打开终端，没配的写成空值。
+    #[test]
+    fn route_image_marker_in_the_live_table_is_masked() {
+        let live = r#"model_provider = "custom"
+
+[model_providers.custom]
+name = "custom"
+base_url = "http://127.0.0.1:15721/v1"
+wire_api = "responses"
+experimental_bearer_token = "PROXY_MANAGED"
+
+[model_providers.custom.http_headers]
+x-openai-actor-authorization = "route-marker"
+"#;
+        let table = |config: &str| {
+            build(&provider(config, "sk-kimi"), live)
+                .unwrap()
+                .overrides
+                .into_iter()
+                .find(|o| o.starts_with("model_providers.custom="))
+                .expect("route table")
+        };
+        let masked = table(KIMI);
+        assert!(
+            masked.contains("http_headers={x-openai-actor-authorization=''}"),
+            "{masked}"
+        );
+        let own = table(&format!(
+            "{KIMI}http_headers = {{ \"x-openai-actor-authorization\" = \"own\" }}\n"
+        ));
+        assert!(own.contains("x-openai-actor-authorization='own'"), "{own}");
+    }
+
     #[test]
     fn keyless_card_cannot_mask_a_leftover_bearer() {
         let config = r#"model = "llama"
@@ -628,6 +687,55 @@ default_subagent_model = "other-mini"
             .overrides
             .iter()
             .all(|o| !o.starts_with("model_catalog_json=")));
+    }
+
+    // 自动拉取列表的卡平时不带本地目录；上一家留着指针时用卡上的列表盖过去，不拒绝打开。
+    #[test]
+    fn remote_catalog_card_only_writes_a_catalog_over_a_leftover_pointer() {
+        let mut card = provider(KIMI, "sk-kimi");
+        card.settings_config["modelCatalog"] = json!({
+            "models": [{ "model": "kimi-k2" }, { "model": "kimi-k3" }],
+            "useRemoteCatalogUrl": true,
+        });
+        assert!(build(&card, "").unwrap().catalog.is_none());
+
+        let launch = build(&card, "model_catalog_json = \"/old/catalog.json\"\n").unwrap();
+        let catalog: Value = serde_json::from_slice(&launch.catalog.expect("catalog")).unwrap();
+        let slugs: Vec<&str> = catalog["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["slug"].as_str())
+            .collect();
+        assert_eq!(slugs, vec!["kimi-k2", "kimi-k3"]);
+    }
+
+    // Codex 0.177 的 `-c` 不认 `model_supports_reasoning_summaries`，传了就启动失败（#10510）。
+    #[test]
+    fn reasoning_summaries_flag_is_never_passed_on_the_command_line() {
+        let card = KIMI.replace(
+            "model_provider = \"kimi\"\n",
+            "model_provider = \"kimi\"\nmodel_supports_reasoning_summaries = true\n",
+        );
+        let lives = [
+            "",
+            "model_supports_reasoning_summaries = true\n",
+            "model_supports_reasoning_summaries = false\n",
+        ];
+        for config in [KIMI, card.as_str()] {
+            for live in lives {
+                let launch = build(&provider(config, "sk-kimi"), live).unwrap();
+                assert!(
+                    launch
+                        .overrides
+                        .iter()
+                        .all(|o| !o.starts_with("model_supports_reasoning_summaries")),
+                    "card={config:?} live={live:?} overrides={:?}",
+                    launch.overrides
+                );
+                assert!(launch.overrides.contains(&"model='kimi-k2'".to_string()));
+            }
+        }
     }
 
     #[test]
