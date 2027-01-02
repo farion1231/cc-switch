@@ -234,15 +234,29 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
     );
   }
 
-  const lines = usageDataList
-    .map((data, index) => planLine(t, data, index, display))
-    .filter((line): line is QuotaLine => line !== null);
-  if (lines.length === 0) return null;
+  const custom = provider.meta?.usage_script?.templateType === "custom";
+  const rows = usageDataList.flatMap((data, index) => {
+    const cardText = custom ? data.cardText?.trim() : undefined;
+    const line = planLine(t, data, index, display);
+    if (!line) return [];
+
+    // 只替换可见文字，保留原始数值、告警和排序依据。失效提示优先。
+    if (cardText && data.isValid !== false) {
+      // Key 限额和已用量已在明细中，仅需补回余额。
+      if (data.remaining !== undefined && data.remainingKind !== "keyLimit") {
+        line.detail = [line.text, line.detail].filter(Boolean).join(" · ");
+      }
+      line.text = cardText;
+      line.emphasis = undefined;
+    }
+    return [{ label: data.planName || "—", line, note: data.extra }];
+  });
+  if (rows.length === 0) return null;
 
   if (inline) {
     return (
       <QuotaLines
-        lines={lines}
+        lines={rows.map((row) => row.line)}
         queriedAt={lastQueriedAt}
         loading={loading}
         onRefresh={refresh}
@@ -254,18 +268,10 @@ const UsageFooter: React.FC<UsageFooterProps> = ({
     <QuotaBars
       className="mt-3"
       title={t("usage.planUsage")}
-      rows={usageDataList.flatMap((data, index) => {
-        const line = planLine(t, data, index, display);
-        return line
-          ? [
-              {
-                label: data.planName || "—",
-                line: { ...line, value: line.text },
-                note: data.extra,
-              },
-            ]
-          : [];
-      })}
+      rows={rows.map((row) => ({
+        ...row,
+        line: { ...row.line, value: row.line.text },
+      }))}
       queriedAt={lastQueriedAt}
       loading={loading}
       onRefresh={refresh}

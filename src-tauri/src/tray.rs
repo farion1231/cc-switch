@@ -1296,6 +1296,13 @@ fn amount(value: f64, unit: Option<&str>) -> String {
     }
 }
 
+fn card_text(data: &crate::provider::UsageData) -> Option<&str> {
+    data.card_text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
 /// 不认识档名的一条脚本结果（余额、Copilot、自定义脚本），照卡片 `UsageFooter.planLine`。
 fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<QuotaLine> {
     if data.is_valid == Some(false) {
@@ -1310,9 +1317,18 @@ fn plan_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<Quo
             emphasis: None,
         });
     }
+    let mut line = plan_amount_line(texts, data)?;
+    if let Some(text) = card_text(data) {
+        line.text = text.to_string();
+        line.emphasis = None;
+    }
+    Some(line)
+}
+
+fn plan_amount_line(texts: &TrayTexts, data: &crate::provider::UsageData) -> Option<QuotaLine> {
     let unit = data.unit.as_deref();
     let total = data.total.filter(|total| *total != -1.0);
-    if unit == Some(COPILOT_UNIT_PREMIUM) {
+    if unit == Some(COPILOT_UNIT_PREMIUM) && card_text(data).is_none() {
         // Free 计划不含 Credits（总额 0）：不显示，别落到下面的余额分支写成「余额 0」
         let (Some(remaining), Some(total)) = (data.remaining, total) else {
             return None;
@@ -1421,13 +1437,15 @@ fn format_script_result(
     let data = result.data.as_ref()?;
     // commands::provider 的 token_plan / official_subscription 分支把每档扁平化成一条
     // UsageData（plan_name 是档名），按档名恢复成档位；其余（余额、Copilot、自定义脚本）一条一行。
+    // 自定义套餐名可能与内置档名相同，此时仍需显示脚本指定的文字。
+    let is_tier = |d: &crate::provider::UsageData| {
+        card_text(d).is_none() && d.plan_name.as_deref().is_some_and(is_known_tier)
+    };
     let entries: Vec<TierEntry<'_>> = data
         .iter()
+        .filter(|d| is_tier(d))
         .filter_map(|d| {
             let name = d.plan_name.as_deref()?;
-            if !is_known_tier(name) {
-                return None;
-            }
             Some(TierEntry {
                 name,
                 pace_window: d.pace_window,
@@ -1439,7 +1457,7 @@ fn format_script_result(
     let mut lines = grouped_tier_lines(texts, &entries);
     lines.extend(
         data.iter()
-            .filter(|d| !d.plan_name.as_deref().is_some_and(is_known_tier))
+            .filter(|d| !is_tier(d))
             .filter_map(|d| plan_line(texts, d)),
     );
     (!lines.is_empty()).then_some(QuotaView::Lines {

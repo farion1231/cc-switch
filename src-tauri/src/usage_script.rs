@@ -135,7 +135,7 @@ pub async fn execute_usage_script_with_proxy(
 
         // Network latency does not consume the extractor's CPU time budget.
         reset_script_deadline(&runtime)?;
-        let result = context.with(|ctx| {
+        let mut result = context.with(|ctx| {
             let config = config
                 .restore(&ctx)
                 .map_err(|e| AppError::Message(e.to_string()))?;
@@ -202,6 +202,18 @@ pub async fn execute_usage_script_with_proxy(
                 )
             })
         })?;
+        // 托盘缓存只有脚本结果，没有模板类型。与卡片一致，只有自定义模板能覆盖用量文字。
+        if !is_custom_template {
+            let plans = match &mut result {
+                Value::Array(plans) => plans.as_mut_slice(),
+                plan => std::slice::from_mut(plan),
+            };
+            for plan in plans {
+                if let Some(obj) = plan.as_object_mut() {
+                    obj.remove("cardText");
+                }
+            }
+        }
         validate_result(&result)?;
         Ok(result)
     })
@@ -499,6 +511,16 @@ fn validate_single_usage(result: &Value) -> Result<(), AppError> {
             "planName must be string or null",
         ));
     }
+    if obj.contains_key("cardText")
+        && !result["cardText"].is_null()
+        && !result["cardText"].is_string()
+    {
+        return Err(AppError::localized(
+            "usage_script.cardtext_type_error",
+            "cardText 必须是字符串或 null",
+            "cardText must be string or null",
+        ));
+    }
     if obj.contains_key("extra") && !result["extra"].is_null() && !result["extra"].is_string() {
         return Err(AppError::localized(
             "usage_script.extra_type_error",
@@ -777,6 +799,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn card_text_is_an_optional_string_on_each_plan() {
+        let rows = serde_json::json!([
+            { "used": 7, "cardText": "Today", "extra": "Note" },
+            { "remaining": 12, "cardText": null },
+            { "used": 3 }
+        ]);
+        validate_result(&rows).unwrap();
+        let data: Vec<crate::provider::UsageData> = serde_json::from_value(rows).unwrap();
+        let encoded = serde_json::to_value(data).unwrap();
+        assert_eq!(encoded[0]["cardText"], "Today");
+        assert_eq!(encoded[0]["extra"], "Note");
+        assert!(encoded[1].get("cardText").is_none());
+        assert!(encoded[2].get("cardText").is_none());
+    }
+
+    #[test]
+    fn card_text_rejects_non_strings_in_single_and_array_results() {
+        assert!(validate_result(&serde_json::json!({"cardText": 42})).is_err());
+        assert!(validate_result(&serde_json::json!([{"used": 3}, {"cardText": {}}])).is_err());
+    }
+
+    #[test]
     fn test_https_bypass_prevention() {
         // 非本地域名的 HTTP 应该被拒绝
         let result = validate_base_url("http://127.0.0.1.evil.com/api");
@@ -934,6 +978,28 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
         (url, server)
+    }
+
+    #[tokio::test]
+    async fn card_text_only_reaches_the_tray_cache_for_custom_templates() {
+        let (url, server) = serve_usage_response(std::time::Duration::ZERO).await;
+        let script = format!(
+            r#"({{
+                request: {{ url: "{url}", method: "GET" }},
+                extractor: () => [{{ used: 7, cardText: "Today", extra: "Note" }}]
+            }})"#
+        );
+        for template in ["custom", "general"] {
+            let result = execute_usage_script(&script, "", &url, 5, None, None, Some(template))
+                .await
+                .unwrap();
+            assert_eq!(result[0]["extra"], "Note");
+            assert_eq!(
+                result[0]["cardText"].as_str(),
+                (template == "custom").then_some("Today")
+            );
+        }
+        server.abort();
     }
 
     #[tokio::test(flavor = "current_thread")]
