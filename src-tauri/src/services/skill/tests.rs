@@ -5708,3 +5708,161 @@ fn deployment_hash_protects_user_files_dirs_and_symlinks_around_pycache() {
         SkillService::remove_path(&pyc_junction).unwrap();
     }
 }
+
+#[test]
+fn copy_staging_name_round_trips_and_rejects_lookalikes() {
+    let nonce = 1_798_600_000_000_000_000;
+    for directory in ["demo", "a.tmp-1-2", "中文 skill", ".hidden", "-"] {
+        let name = SkillService::copy_staging_name(directory, 4321, nonce);
+        assert_eq!(
+            SkillService::parse_copy_staging_name(&name),
+            Some(nonce),
+            "{name}"
+        );
+    }
+
+    for name in [
+        "demo",
+        ".demo",
+        "demo.tmp-4321-1798600000000000000",
+        ".demo.tmp-4321",
+        ".demo.tmp-4321-",
+        ".demo.tmp-4321-abc",
+        ".demo.tmp-4321-1798600000000000000-old",
+        ".demo.tmp-04321-1798600000000000000",
+        ".demo.tmp-+4321-1798600000000000000",
+        ".my demo.tmp-4321-1798600000000000000",
+        ".demo.tmp-a1B2c3",
+        // 全是数字，但不是纳秒时间
+        ".notes.tmp-2025-12",
+        ".notes.tmp-4321-1798600000",
+    ] {
+        assert_eq!(SkillService::parse_copy_staging_name(name), None, "{name}");
+    }
+}
+
+#[test]
+fn orphaned_copy_staging_is_removed_without_touching_anything_else() {
+    let temp = tempdir().expect("tempdir");
+    let app_dir = temp.path().join("skills");
+    let now = SystemTime::now();
+    let staging = |directory: &str, age_hours: u64| {
+        let created = (now - Duration::from_secs(age_hours * 60 * 60))
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        app_dir.join(SkillService::copy_staging_name(directory, 4321, created))
+    };
+
+    let orphan = staging("orphan", 25);
+    let copying = staging("copying", 23);
+    let user_skill = app_dir.join("user-skill");
+    let lookalike = app_dir.join(".notes.tmp-2025-12");
+    for dir in [&orphan, &copying, &user_skill, &lookalike] {
+        write_skill(dir, "demo");
+    }
+
+    // 名字相符但不是真实目录的，连同链接指向的内容都要留着
+    let external = temp.path().join("external");
+    write_skill(&external, "external");
+    let link = staging("link", 25);
+    SkillService::create_symlink(&external, &link).unwrap();
+    let file = staging("file", 25);
+    fs::write(&file, "keep").unwrap();
+    // 残留里面的链接只删链接本身
+    SkillService::create_symlink(&external, &orphan.join("nested")).unwrap();
+
+    assert_eq!(
+        SkillService::remove_orphaned_copy_staging_in(&app_dir, now),
+        1
+    );
+
+    assert!(!orphan.exists());
+    for dir in [&copying, &user_skill, &lookalike, &external] {
+        assert!(dir.join("SKILL.md").is_file(), "{}", dir.display());
+    }
+    assert!(SkillService::is_symlink(&link));
+    assert_eq!(fs::read_to_string(&file).unwrap(), "keep");
+}
+
+#[test]
+#[serial_test::serial]
+fn orphaned_copy_staging_is_swept_only_from_apps_that_get_skills() {
+    let temp = tempdir().expect("tempdir");
+    let _home = TestHomeGuard::set(temp.path());
+    let _location = StorageLocationGuard::set(&_home, SkillStorageLocation::CcSwitch);
+    let _scope =
+        crate::scope::enable_only_for_test(&[AppType::Agy, AppType::Claude, AppType::OpenClaw]);
+
+    // 2025-01-01，早就过期
+    let name = SkillService::copy_staging_name("demo", 4321, 1_735_689_600_000_000_000);
+    let deploy = |app: AppType| {
+        let app_dir = SkillService::get_app_skills_dir(&app).unwrap();
+        assert!(app_dir.starts_with(temp.path()), "{}", app_dir.display());
+        write_skill(&app_dir.join("demo"), "demo");
+        write_skill(&app_dir.join(&name), "demo");
+        app_dir
+    };
+    let swept = [deploy(AppType::Agy), deploy(AppType::Claude)];
+    // CC Switch 从不往 OpenClaw 部署 Skill，那里的目录一个都不能碰
+    let untouched = deploy(AppType::OpenClaw);
+
+    assert_eq!(SkillService::remove_orphaned_copy_staging(), 2);
+    for app_dir in swept {
+        assert!(!app_dir.join(&name).exists());
+        assert!(app_dir.join("demo").join("SKILL.md").is_file());
+    }
+    assert!(untouched.join(&name).join("SKILL.md").is_file());
+}
+
+#[test]
+#[cfg(unix)]
+#[serial_test::serial]
+fn import_that_fails_midway_leaves_nothing_behind_and_does_not_stop_the_batch() {
+    let home = tempdir().unwrap();
+    let _home = TestHomeGuard::set(home.path());
+    let _scope = crate::scope::enable_only_for_test(&[AppType::Claude]);
+    let db = Arc::new(Database::memory().unwrap());
+    let app = SkillService::get_app_skills_dir(&AppType::Claude).unwrap();
+    let ssot = SkillService::get_ssot_dir().unwrap();
+    for name in ["a", "b", "c"] {
+        write_skill(&app.join(name), name);
+        fs::write(app.join(name).join("notes.md"), name).unwrap();
+    }
+    let broken = app.join("b/missing.md");
+    std::os::unix::fs::symlink(home.path().join("nowhere"), &broken).unwrap();
+    let import = || {
+        SkillService::import_from_apps(
+            &db,
+            ["a", "b", "c"]
+                .map(|name| ImportSkillSelection {
+                    directory: name.into(),
+                    apps: SkillApps::only(&AppType::Claude),
+                })
+                .into(),
+        )
+    };
+    let installed = |name: &str| {
+        db.get_installed_skill(&format!("local:{name}"))
+            .unwrap()
+            .is_some()
+    };
+
+    // 重试也一样：半份不能因为目录已存在而被当成导入成功
+    for _ in 0..2 {
+        let error = import().unwrap_err().to_string();
+        assert!(error.contains("Imported 2 Skills"), "{error}");
+        assert!(error.contains(&broken.display().to_string()), "{error}");
+        assert!(installed("a") && !installed("b") && installed("c"));
+        let mut managed: Vec<_> = fs::read_dir(&ssot)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        managed.sort();
+        assert_eq!(managed, ["a", "c"]);
+    }
+
+    fs::remove_file(&broken).unwrap();
+    assert_eq!(import().unwrap().len(), 3);
+    assert_eq!(fs::read_to_string(ssot.join("b/notes.md")).unwrap(), "b");
+}

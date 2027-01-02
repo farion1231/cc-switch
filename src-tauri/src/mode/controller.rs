@@ -250,7 +250,8 @@ const CLAUDE_MAX_CONTEXT_ENV: &str = "CLAUDE_CODE_MAX_CONTEXT_TOKENS";
 const CLAUDE_MODEL_PICKER: &str = "modelPicker";
 
 /// 发布了 Stack 模型时：`/model` 换成 Stack 模型列表；`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 改由
-/// Stack 模型决定，取非 1M 模型里最小的窗口（等于默认 200K 时不写）。四档别名也写成 Stack id，
+/// Stack 模型决定，取非 1M 模型里最小的窗口（200K 也要写，不写新版 Claude Code 会按 1M 算，
+/// 上游窗口更小时迟迟不压缩）。四档别名也写成 Stack id，
 /// 同样受 MAX 约束（档位的模型可以不在发布的列表里，一起算）；1M 的 Stack 模型不受 MAX 影响。
 /// 没有发布 Stack 模型时契约和原来逐字节一致。
 fn with_stack_models(
@@ -282,7 +283,7 @@ fn with_stack_models(
         .filter(|model| !model.one_m)
         .map(|model| model.window)
         .min();
-    if let Some(window) = smallest.filter(|window| *window != stack::CLAUDE_DEFAULT_WINDOW) {
+    if let Some(window) = smallest {
         projection.exclusive.insert(
             CLAUDE_MAX_CONTEXT_ENV.to_string(),
             Value::String(window.to_string()),

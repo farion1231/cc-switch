@@ -240,7 +240,17 @@ fn startup_database_commands_yield_during_session_sync_contention() {
         "kimi".into(),
         kimi.id.clone()
     );
-    query!(delete_provider, "kimi".into(), kimi.id.clone());
+    while_connection_locked(
+        &db,
+        "delete_provider",
+        super::delete_provider(
+            app.handle().clone(),
+            app.state(),
+            "kimi".into(),
+            kimi.id.clone(),
+        ),
+    )
+    .unwrap();
     assert!(db
         .get_provider_by_id(&kimi.id, &AppType::Kimi)
         .unwrap()

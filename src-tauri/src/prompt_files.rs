@@ -148,6 +148,18 @@ impl PromptFileAccess {
         Ok(())
     }
 
+    pub fn require_managed(&self) -> Result<(), AppError> {
+        self.require_write()?;
+        if self.detached {
+            return Err(AppError::localized(
+                "prompts.explicit_activation_required",
+                "规则文件由你独立维护，请先启用模板。",
+                "The rule file is independently managed. Enable a template first.",
+            ));
+        }
+        Ok(())
+    }
+
     /// Call only after the requested file and template writes succeed. On a
     /// policy-write error the caller reports failure and the file stays detached,
     /// so a later read cannot silently backfill independently maintained text.

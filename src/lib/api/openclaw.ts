@@ -39,7 +39,7 @@ export const openclawApi = {
   },
 
   /**
-   * Get model catalog/allowlist (agents.defaults.models)
+   * Get model catalog (agents.defaults.models)
    */
   async getModelCatalog(): Promise<Record<
     string,
@@ -49,7 +49,7 @@ export const openclawApi = {
   },
 
   /**
-   * Set model catalog/allowlist (agents.defaults.models)
+   * Set model catalog (agents.defaults.models)
    */
   async setModelCatalog(
     catalog: Record<string, OpenClawModelCatalogEntry>,

@@ -747,7 +747,15 @@ export function OnboardingTour({
           ),
       ).map((candidate): TourStep => {
         if (hasSetup && candidate.choice) {
-          return { ...candidate, ...candidate.choice };
+          // 全新安装在「应用」一步跳过，只启用默认勾选的；其他人跳过不改现在的
+          const choice =
+            importsOnFinish && candidate.choice.kind === "apps"
+              ? {
+                  ...candidate.choice,
+                  calloutKey: "tutorial.setup.appsCalloutNewInstall",
+                }
+              : candidate.choice;
+          return { ...candidate, ...choice, choice };
         }
         if (hasSetup && candidate.id === "more") {
           return {

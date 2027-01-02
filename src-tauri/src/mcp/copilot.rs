@@ -6,10 +6,10 @@
 //! 导入时把禁用名单里的条目记为未启用。
 //!
 //! `tools`、`timeout` 只有 Copilot 认，不进统一格式（Claude 等应用原样写出统一格式）。停用会删掉
-//! 整个条目，所以删之前把这两项记到本机的 `copilot-mcp-options.json`，再启用时还回去，免得工具
-//! 过滤被放宽成 `["*"]`。
+//! 整个条目，所以删之前把传输字段以外的都记到本机的 `copilot-mcp-options.json`（工具过滤、OAuth
+//! 客户端等，不列名单，Copilot 新加的字段也在内），再启用时还回去。
 use crate::app_config::{McpApps, McpServer};
-use crate::config::{atomic_write, atomic_write_private};
+use crate::config::atomic_write_private;
 use crate::error::AppError;
 use crate::store::AppState;
 use serde_json::{json, Map, Value};
@@ -21,15 +21,13 @@ use std::{
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 const TRANSPORT_FIELDS: [&str; 7] = ["command", "args", "env", "url", "headers", "type", "cwd"];
-/// 条目里只有 Copilot 认、停用时要记下来的字段。
-const NATIVE_OPTION_FIELDS: [&str; 2] = ["tools", "timeout"];
 
 /// 对 `mcp-config.json` 里一个条目的改动。
 #[derive(Clone, Copy)]
 enum Change<'a> {
-    /// 启用或编辑：写入传输字段，其余字段（含停用前记下的 `tools`、`timeout`）保留。
+    /// 启用或编辑：写入传输字段，其余字段（含停用前记下的）保留。
     Write(&'a Value),
-    /// 停用：删条目，记下 `tools`、`timeout`。
+    /// 停用：删条目，记下传输字段以外的选项。
     Disable,
     /// 从 CC Switch 删除：删条目，也忘掉记下的选项。
     Delete,
@@ -45,7 +43,7 @@ fn options_path() -> PathBuf {
     crate::config::get_app_config_dir().join("copilot-mcp-options.json")
 }
 
-/// 读记下的选项。停用后它是 `tools`、`timeout` 唯一的副本，所以只有文件不存在才当作没有；
+/// 读记下的选项。停用后它是这些选项唯一的副本，所以只有文件不存在才当作没有；
 /// 读不了或坏了就报错，不在它上面继续改。
 fn read_options(path: &Path) -> Result<Map<String, Value>, AppError> {
     let text = match fs::read_to_string(path) {
@@ -66,7 +64,8 @@ fn write_options(path: &Path, options: Map<String, Value>) -> Result<(), AppErro
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
     }
-    atomic_write(
+    // OAuth 选项里可能有凭据，和 `mcp-config.json` 一样只许本人读写。
+    atomic_write_private(
         path,
         serde_json::to_string_pretty(&Value::Object(options))
             .map_err(|e| AppError::Config(e.to_string()))?
@@ -86,7 +85,7 @@ fn with_file_rollback<T>(
         Err(error) => return Err(AppError::io(path, error)),
     };
     let rollback = || match previous.as_deref() {
-        Some(bytes) => atomic_write(path, bytes),
+        Some(bytes) => atomic_write_private(path, bytes),
         None => match fs::remove_file(path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                 Err(AppError::io(path, error))
@@ -194,7 +193,7 @@ fn sync_file(
     if let Change::Write(spec) = change {
         let unified = unified_spec(spec);
         super::validation::validate_server_spec(&unified)?;
-        // 现有条目优先；没有时用停用前记下的 `tools`、`timeout`。
+        // 现有条目优先；没有时用停用前记下的选项。
         let saved = options.remove(id);
         options_changed = saved.is_some();
         let mut merged = servers
@@ -220,7 +219,7 @@ fn sync_file(
             // 条目已经不在（重复停用）时保留之前记下的。
             let kept: Map<String, Value> = entry
                 .into_iter()
-                .filter(|(key, _)| NATIVE_OPTION_FIELDS.contains(&key.as_str()))
+                .filter(|(key, _)| !TRANSPORT_FIELDS.contains(&key.as_str()))
                 .collect();
             options_changed = if kept.is_empty() {
                 options.remove(id).is_some()
@@ -469,6 +468,33 @@ mod tests {
         let entry = &read(&path).unwrap()["mcpServers"]["limited"];
         assert_eq!(entry["tools"], json!(["*"]));
         assert!(entry.get("timeout").is_none());
+    }
+
+    #[test]
+    fn copilot_mcp_disable_then_enable_restores_oauth_and_unknown_options() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mcp-config.json");
+        let options = dir.path().join("options.json");
+        let entry = json!({
+            "type": "http", "url": "https://mcp.example.com", "headers": {"X": "1"},
+            "tools": ["*"], "excludeTools": ["danger"], "oauthClientId": "client",
+            "oauthScopes": ["read"], "auth": {"redirectPath": "/cb"}, "futureOption": true
+        });
+        fs::write(&path, json!({"mcpServers": {"remote": entry}}).to_string()).unwrap();
+        sync_file(&path, &options, "remote", Change::Disable).unwrap();
+        let saved = read_options(&options).unwrap();
+        assert!(saved["remote"].get("headers").is_none());
+        assert!(saved["remote"].get("url").is_none());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&options).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0);
+        }
+
+        let spec = json!({"type":"http","url":"https://mcp.example.com","headers":{"X":"1"}});
+        sync_file(&path, &options, "remote", Change::Write(&spec)).unwrap();
+        assert_eq!(read(&path).unwrap()["mcpServers"]["remote"], entry);
     }
 
     #[test]

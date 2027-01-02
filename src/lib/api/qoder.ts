@@ -21,8 +21,8 @@ export interface QoderModel {
 export interface QoderProvider {
   displayName?: string;
   type?: "openai-compatible" | "alibaba" | "aliyun-bailian";
-  protocol?: "openai" | "openai-responses" | "anthropic";
-  authType?: "bearer" | "api-key";
+  protocol?: "openai" | "openai-responses" | "anthropic" | "gemini";
+  authType?: "bearer" | "api-key" | "google-api-key";
   baseUrl: string;
   apiKey: string;
   model?: string;

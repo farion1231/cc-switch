@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
         setupTourSeen?: boolean;
         newLayoutNoticeConfirmed?: boolean;
         whatsNewSeenVersion?: string;
+        disabledFeatures?: string[];
       }
     | undefined,
   entries: [] as WhatsNewEntry[],
@@ -41,6 +42,15 @@ vi.mock("@/lib/whatsNew", async (importOriginal) => ({
   get WHATS_NEW_ENTRIES() {
     return mocks.entries;
   },
+}));
+
+// 年度报告本体有自己的测试，这里只看入口有没有出现、点了有没有打开
+vi.mock("@/components/usage/annual-report/AnnualReportModal", () => ({
+  AnnualReportModal: () => <div data-testid="annual-report-modal" />,
+}));
+// 入口按钮的颗粒贴图要画布，jsdom 没有
+vi.mock("@/components/usage/annual-report/AnnualFlowingNoiseBg", () => ({
+  useGrainNoiseDataUrl: () => null,
 }));
 
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
@@ -266,5 +276,50 @@ describe("WhatsNewNotice", () => {
     expect(mocks.save).toHaveBeenCalledWith(
       expect.objectContaining({ whatsNewSeenVersion: "4.0.4" }),
     );
+  });
+
+  describe("annual report shortcut", () => {
+    const shortcut = () =>
+      screen.queryByRole("button", { name: "usage.annualReport.entryButton" });
+
+    beforeEach(() => {
+      mocks.version = "4.0.68";
+      mocks.settings!.whatsNewSeenVersion = "4.0.66";
+      mocks.entries = [
+        entry("4.0.68", "后一版"),
+        entry("4.0.67", "年度报告"),
+        entry("4.0.66", "前一版"),
+      ];
+    });
+
+    it("opens the annual report and closes the summary", async () => {
+      renderNotice();
+      await screen.findByText("v4.0.67");
+      expect(screen.queryByTestId("annual-report-modal")).toBeNull();
+
+      fireEvent.click(shortcut()!);
+      expect(screen.getByTestId("annual-report-modal")).toBeInTheDocument();
+      await waitFor(() => expect(title()).not.toBeInTheDocument());
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ whatsNewSeenVersion: "4.0.68" }),
+      );
+      // 摘要关掉、设置刷新之后，年度报告还开着
+      expect(screen.getByTestId("annual-report-modal")).toBeInTheDocument();
+    });
+
+    it("is gone once the release that introduced it has been seen", async () => {
+      mocks.settings!.whatsNewSeenVersion = "4.0.67";
+      renderNotice();
+      await screen.findByText("v4.0.68");
+      expect(screen.queryByText("v4.0.67")).not.toBeInTheDocument();
+      expect(shortcut()).toBeNull();
+    });
+
+    it("is hidden when usage is turned off", async () => {
+      mocks.settings!.disabledFeatures = ["usage"];
+      renderNotice();
+      await screen.findByText("v4.0.67");
+      expect(shortcut()).toBeNull();
+    });
   });
 });

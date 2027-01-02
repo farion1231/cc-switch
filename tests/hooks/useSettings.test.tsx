@@ -363,7 +363,7 @@ describe("useSettings hook", () => {
     });
 
     expect(saveResult).toEqual({ requiresRestart: false });
-    expect(setAppConfigDirOverrideMock).toHaveBeenCalledWith(null);
+    expect(setAppConfigDirOverrideMock).not.toHaveBeenCalled();
     // 状态未改变，不应调用 API
     expect(applyClaudePluginConfigMock).not.toHaveBeenCalled();
     expect(metadataMock.setRequiresRestart).toHaveBeenCalledWith(false);
@@ -422,6 +422,7 @@ describe("useSettings hook", () => {
         mcodeConfigDir: "/custom/mcode",
         kimiConfigDir: "/custom/kimi",
         agyConfigDir: "/custom/agy",
+        grokConfigDir: "/custom/grok",
         copilotConfigDir: "/custom/copilot",
         workbuddyConfigDir: "/custom/workbuddy",
         codebuddyConfigDir: "/custom/codebuddy",
@@ -449,6 +450,7 @@ describe("useSettings hook", () => {
         ["providers", "agy"],
         ["plugins", "agy", "installed"],
         ["agy-desktop-status"],
+        ["grokbuild-desktop-status"],
         ["providers", "copilot"],
         ["copilot", "cli-signed-in-account"],
         ["providers", "workbuddy"],

@@ -10,7 +10,8 @@ import {
  * omp validates models.yml against its own schema, so presets on a protocol omp doesn't accept
  * are left out and each remaining Pi preset drops what omp doesn't define: the provider-level `name`, the model-level `thinkingLevelMap` (and the catalog
  * reference symbol), and the Pi-only `compat` flags. Pi's DeepSeek thinking dialect and its
- * reasoning-replay flag are translated to omp's equivalents.
+ * reasoning-replay flag are translated to omp's equivalents, and so is
+ * `forceAdaptiveThinking` on non-Claude models.
  */
 export type OmpProviderPreset = Omit<PiProviderPreset, "settingsConfig"> & {
   settingsConfig: Omit<
@@ -47,11 +48,24 @@ function toOmpModel(
   model: PiProviderPreset["settingsConfig"]["models"][number],
 ): Record<string, unknown> {
   // Spreading drops the catalog reference symbol; thinkingLevelMap is Pi-only.
-  const { thinkingLevelMap: _piOnly, compat, ...rest } = model;
+  const { thinkingLevelMap, compat, ...rest } = model;
   const ompCompat = toOmpCompat(compat ?? {});
-  return Object.keys(ompCompat).length > 0
-    ? { ...rest, compat: ompCompat }
-    : rest;
+  return {
+    ...rest,
+    // omp infers adaptive thinking only for Claude; it sends budget_tokens for
+    // any other Anthropic-format model unless the entry says otherwise.
+    ...(compat?.forceAdaptiveThinking === true && !/claude/i.test(model.id)
+      ? {
+          thinking: {
+            mode: "anthropic-adaptive",
+            efforts: Object.entries(thinkingLevelMap ?? {})
+              .filter(([level, value]) => level !== "off" && value !== null)
+              .map(([level]) => level),
+          },
+        }
+      : {}),
+    ...(Object.keys(ompCompat).length > 0 ? { compat: ompCompat } : {}),
+  };
 }
 
 function toOmpPreset(preset: PiProviderPreset): OmpProviderPreset {

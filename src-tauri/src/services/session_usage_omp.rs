@@ -29,6 +29,7 @@ pub(crate) const OMP: Flavor = Flavor {
     hash_tag: "omp-session",
     label: "Oh My Pi",
     model_usage_carrier: true,
+    usage_entries: false,
     title_slot: true,
     // Oh My Pi's subagents (its `task` tool) keep their own session files;
     // Pi's official `subagent` example extension contract is Pi-only.

@@ -1665,6 +1665,17 @@ pub(super) fn infer_install_source(path: &Path) -> &'static str {
     }
 }
 
+/// mise keeps one directory per tool version. Its npm backend fills that directory with
+/// a regular npm global layout (`mise/installs/npm-deepseek-ai-dsh/0.3.0/lib/node_modules`),
+/// but mise owns it: npm would swap the files of a version mise still lists as installed
+/// (#11194). Only Node's own directory holds packages the user installed with npm.
+pub(super) fn is_mise_tool_dir(path: &str) -> bool {
+    let path = path.replace('\\', "/").to_ascii_lowercase();
+    path.split_once("/mise/installs/")
+        .and_then(|(_, rest)| rest.split_once('/'))
+        .is_some_and(|(tool, _)| tool != "node" && !tool.starts_with("node-"))
+}
+
 pub(super) fn npm_package_candidates(tool: &str) -> impl Iterator<Item = &'static str> {
     tool_spec(tool)
         .npm_package
@@ -2326,6 +2337,35 @@ fn is_codebuddy_script_install(real: &Path, home: &Path, local_data: Option<&Pat
         == Some(real)
 }
 
+/// Step Code 官方 installer（`install.sh` / `install.ps1`）把独立原生二进制装到
+/// `~/.stepcode/bin/step`（Windows 为 `step.exe`），`STEP_INSTALL_DIR` 可覆盖目录。
+/// 只认这个文件名 + 目录组合，其他位置的手工副本仍归入未分类的 `system`。
+fn is_step_script_install(real: &Path, home: &Path) -> bool {
+    let is_step_binary = real
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| {
+            name.eq_ignore_ascii_case("step") || name.eq_ignore_ascii_case("step.exe")
+        });
+    if !is_step_binary {
+        return false;
+    }
+    let real = std::fs::canonicalize(real).unwrap_or_else(|_| real.to_path_buf());
+    let Some(parent) = real.parent() else {
+        return false;
+    };
+    let same_dir = |dir: &Path| {
+        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        parent == dir
+    };
+    if !home.as_os_str().is_empty() && same_dir(&home.join(".stepcode").join("bin")) {
+        return true;
+    }
+    std::env::var_os("STEP_INSTALL_DIR")
+        .filter(|dir| !dir.is_empty())
+        .is_some_and(|dir| same_dir(Path::new(&dir)))
+}
+
 pub(super) fn additional_script_install(tool: &str, launcher: &Path, real: &Path) -> bool {
     additional_script_install_at(tool, launcher, real, &crate::config::get_home_dir())
 }
@@ -2435,6 +2475,7 @@ fn additional_script_install_at(tool: &str, launcher: &Path, real: &Path, home: 
                 false
             } // No receipt distinguishes a downloaded Linux binary from a local copy.
         }
+        "step" => is_step_script_install(real, home),
         _ => false,
     }
 }
@@ -2556,6 +2597,7 @@ pub(super) fn infer_install_source_for_install(
     }
     let launcher_source = infer_install_source(launcher);
     if !matches!(launcher_source, "winget" | "choco" | "pnpm" | "bun")
+        && !is_mise_tool_dir(&launcher.to_string_lossy())
         && npm_global_package(tool, launcher, real, cfg!(target_os = "windows")).is_some()
     {
         return "npm";

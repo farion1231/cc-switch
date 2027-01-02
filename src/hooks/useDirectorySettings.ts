@@ -80,7 +80,15 @@ function loadInitialDirectorySnapshot(): Promise<DirectoryLoadSnapshot> {
     const [overrideRaw, remoteDirs, home] = await Promise.all([
       settingsApi.getAppConfigDirOverride(),
       Promise.all(
-        DIRECTORY_APPS.map(({ app }) => settingsApi.getConfigDir(app)),
+        DIRECTORY_APPS.map(({ app }) =>
+          settingsApi.getConfigDir(app).catch((error) => {
+            console.error(
+              `[useDirectorySettings] Failed to load ${app} directory`,
+              error,
+            );
+            return "";
+          }),
+        ),
       ),
       getHomeDir().catch((error) => {
         console.error(

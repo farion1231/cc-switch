@@ -63,6 +63,7 @@ import {
   type GeminiProviderPreset,
 } from "@/config/geminiProviderPresets";
 import { usesGeminiStyleForm } from "@/config/appConfig";
+import { ProviderProxyField } from "./ProviderProxyField";
 import {
   opencodeProviderPresets,
   type OpenCodeProviderPreset,
@@ -585,6 +586,7 @@ function ProviderFormFull({
     setCustomUserAgent(initialData?.meta?.customUserAgent ?? "");
     setBillingMultiplier(initialData?.meta?.billingMultiplier ?? "");
     setPeakPricing(initialData?.meta?.peakPricing);
+    setProxyUrl(initialData?.meta?.proxyUrl ?? "");
     setLocalProxyHeadersOverride(
       formatRequestOverrideObject(
         initialData?.meta?.localProxyRequestOverrides?.headers,
@@ -847,6 +849,9 @@ function ProviderFormFull({
   // 只有走本地路由的应用记得到按供应商的花费；官方卡的花费跟单价无关，不显示。
   const supportsBillingMultiplier =
     appHas(appId, "localProxy") && category !== "official";
+  const [proxyUrl, setProxyUrl] = useState<string>(
+    () => initialData?.meta?.proxyUrl ?? "",
+  );
   const [localProxyHeadersOverride, setLocalProxyHeadersOverride] =
     useState<string>(() =>
       formatRequestOverrideObject(
@@ -920,11 +925,13 @@ function ProviderFormFull({
     codexMultiAgentV2Total,
     codexCatalogModels,
     codexAutoReviewModel,
+    codexUseRemoteCatalogUrl,
     codexAuthError,
     setCodexAuth,
     setCodexConfig,
     setCodexCatalogModels,
     setCodexAutoReviewModel,
+    setCodexUseRemoteCatalogUrl,
     handleCodexApiKeyChange,
     handleCodexBaseUrlChange,
     handleCodexModelChange,
@@ -2049,6 +2056,8 @@ function ProviderFormFull({
           category !== "official" && codexConfigForSave.trim()
             ? setCodexWireApi(codexConfigForSave, "responses")
             : codexConfigForSave;
+        const useRemoteCatalog =
+          category !== "official" && codexUseRemoteCatalogUrl;
         // 模型映射与「路由接管」解耦：对所有非官方供应商，填了就持久化
         //（Chat 生成兼容路由、原生 Responses 生成 model-catalogs.json），
         // 留空归一化为 [] 即不写。后端只看 modelCatalog.models 是否非空。
@@ -2076,8 +2085,9 @@ function ProviderFormFull({
           auth: unknown;
           config: string;
           modelCatalog?: {
-            models: CodexCatalogModel[];
+            models?: CodexCatalogModel[];
             autoReviewModel?: string;
+            useRemoteCatalogUrl?: boolean;
           };
         };
         if (normalizedCatalogModels.length > 0) {
@@ -2092,6 +2102,18 @@ function ProviderFormFull({
           ) {
             configObj.modelCatalog.autoReviewModel = autoReviewModel;
           }
+        }
+        if (useRemoteCatalog) {
+          const savedCatalog = initialData?.settingsConfig?.modelCatalog;
+          const { models, autoReviewModel, ...savedCatalogFields } =
+            savedCatalog && typeof savedCatalog === "object"
+              ? (savedCatalog as NonNullable<typeof configObj.modelCatalog>)
+              : {};
+          configObj.modelCatalog = {
+            ...savedCatalogFields,
+            ...configObj.modelCatalog,
+            useRemoteCatalogUrl: true,
+          };
         }
         settingsConfig = JSON.stringify(configObj);
       } catch (err) {
@@ -2286,6 +2308,9 @@ function ProviderFormFull({
         ? normalizeClaudeStackModels(claudeStackRows)
         : undefined;
 
+    // 供应商级代理：官方账号、OMO 配置、OpenCode 内置供应商没有自己的端点，不存
+    const savesProviderProxy =
+      category !== "official" && !isAnyOmoCategory && !isNativeOpencode;
     const nextMeta: ProviderMeta = {
       ...(baseMeta ?? {}),
       opencodeConfigFormat: isNativeOpencode ? "v2" : undefined,
@@ -2369,6 +2394,7 @@ function ProviderFormFull({
         (appId === "claude" || appId === "codex") && category !== "official"
           ? customUserAgent.trim() || undefined
           : undefined,
+      proxyUrl: savesProviderProxy ? proxyUrl.trim() || undefined : undefined,
       localProxyRequestOverrides: shouldApplyLocalProxyRequestOverrides
         ? buildLocalProxyRequestOverrides(
             localProxyHeadersOverride,
@@ -2583,6 +2609,7 @@ function ProviderFormFull({
 
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
+    setProxyUrl("");
     // Stack 模型是这家自己的：换预设后回到跟着新预设的模型映射。
     setClaudeStackRows(null);
     if (value === "custom") {
@@ -2963,6 +2990,8 @@ function ProviderFormFull({
               onPeakPricingChange={
                 supportsBillingMultiplier ? setPeakPricing : undefined
               }
+              proxyUrl={proxyUrl}
+              onProxyUrlChange={setProxyUrl}
               localProxyHeadersOverride={localProxyHeadersOverride}
               onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
               localProxyBodyOverride={localProxyBodyOverride}
@@ -3051,6 +3080,8 @@ function ProviderFormFull({
                 onCodexChatReasoningChange={setCodexChatReasoning}
                 promptCacheRouting={promptCacheRouting}
                 onPromptCacheRoutingChange={setPromptCacheRouting}
+                useRemoteCatalogUrl={codexUseRemoteCatalogUrl}
+                onUseRemoteCatalogUrlChange={setCodexUseRemoteCatalogUrl}
                 catalogModels={codexCatalogModels}
                 onCatalogModelsChange={setCodexCatalogModels}
                 autoReviewModel={codexAutoReviewModel}
@@ -3066,6 +3097,8 @@ function ProviderFormFull({
                 onPeakPricingChange={
                   supportsBillingMultiplier ? setPeakPricing : undefined
                 }
+                proxyUrl={proxyUrl}
+                onProxyUrlChange={setProxyUrl}
                 localProxyHeadersOverride={localProxyHeadersOverride}
                 onLocalProxyHeadersOverrideChange={setLocalProxyHeadersOverride}
                 localProxyBodyOverride={localProxyBodyOverride}
@@ -3119,6 +3152,7 @@ function ProviderFormFull({
               model={geminiModel}
               onModelChange={handleGeminiModelChange}
               speedTestEndpoints={speedTestEndpoints}
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3149,6 +3183,8 @@ function ProviderFormFull({
               onPeakPricingChange={
                 supportsBillingMultiplier ? setPeakPricing : undefined
               }
+              proxyUrl={proxyUrl}
+              onProxyUrlChange={setProxyUrl}
             />
           )}
 
@@ -3197,6 +3233,7 @@ function ProviderFormFull({
               onExtraOptionsChange={
                 opencodeForm.handleOpencodeExtraOptionsChange
               }
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3241,6 +3278,7 @@ function ProviderFormFull({
               userAgent={openclawForm.openclawUserAgent}
               onUserAgentChange={openclawForm.handleOpenclawUserAgentChange}
               errorFor={errorFor}
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3265,6 +3303,7 @@ function ProviderFormFull({
                 hermesForm.handleHermesRateLimitDelayChange
               }
               errorFor={errorFor}
+              proxyUrl={proxyUrl}
             />
           )}
 
@@ -3298,8 +3337,25 @@ function ProviderFormFull({
               onModelsChange={zcodeForm.handleZcodeModelsChange}
               errorFor={errorFor}
               onModelIdIssue={onModelIdIssue}
+              proxyUrl={proxyUrl}
             />
           )}
+
+          {/* Claude / Codex / Antigravity 第三方卡的代理字段在各自的高级区里；其余应用放在这里 */}
+          {appId !== "claude" &&
+            appId !== "codex" &&
+            appId !== "agy" &&
+            category !== "official" &&
+            !isAnyOmoCategory &&
+            !isNativeOpencode && (
+              <ProviderProxyField
+                key={selectedPresetId}
+                id="provider-proxy-url"
+                value={proxyUrl}
+                onChange={setProxyUrl}
+                directOnly={!appHas(appId, "localProxy")}
+              />
+            )}
 
           {/* 配置编辑器：Codex、Claude、Gemini 分别使用不同的编辑器 */}
           {useStackLayout ? (

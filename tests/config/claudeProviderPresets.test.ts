@@ -15,14 +15,14 @@ describe.each(["Kimi For Coding", "Kimi For Coding Global"])(
     });
 
     // CLAUDE_CODE_MAX_CONTEXT_TOKENS is ignored for claude-* model ids, so the
-    // preset must route the endpoint's own alias for the context envs to bite
-    it("should route kimi-for-coding with the 1M marker on every tier", () => {
+    // preset must route the endpoint's own model id for the context envs to bite
+    it("should route k3.2-flash with the 1M marker on every tier", () => {
       const env = (kimiForCoding!.settingsConfig as any).env;
       expect(env).toMatchObject({
-        ANTHROPIC_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding[1m]",
-        ANTHROPIC_DEFAULT_OPUS_MODEL: "kimi-for-coding[1m]",
+        ANTHROPIC_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_HAIKU_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_SONNET_MODEL: "k3.2-flash[1m]",
+        ANTHROPIC_DEFAULT_OPUS_MODEL: "k3.2-flash[1m]",
       });
     });
 
@@ -327,4 +327,36 @@ describe("Zhipu GLM 预设的档位分工", () => {
       });
     });
   }
+});
+
+// 不写窗口时，旧版 Claude Code 对不认识的型号按 200K 算，新版（2.1.353 实测）按 1M 算：
+// 上游没有 1M 就会一直不压缩，直到上游报错。
+describe("非 1M 型号必须写明窗口", () => {
+  it("没带 [1m] 的第三方型号都有 CLAUDE_CODE_MAX_CONTEXT_TOKENS", () => {
+    // 这几家没带标记的型号上游就是 1M，按默认算没有问题
+    const upstreamIs1M = [
+      "TokenPlus",
+      "Longcat",
+      "MiniMax",
+      "MiniMax en",
+      "Genesis",
+    ];
+    const missing = providerPresets
+      .filter((preset) => {
+        const env = (preset.settingsConfig as any).env ?? {};
+        return (
+          !env.CLAUDE_CODE_MAX_CONTEXT_TOKENS &&
+          Object.entries(env).some(
+            ([key, value]) =>
+              /^ANTHROPIC_.*MODEL$/.test(key) &&
+              typeof value === "string" &&
+              value !== "" &&
+              !/claude/i.test(value) &&
+              !value.endsWith("[1m]"),
+          )
+        );
+      })
+      .map((preset) => preset.name);
+    expect(missing.sort()).toEqual([...upstreamIs1M].sort());
+  });
 });

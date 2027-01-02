@@ -182,7 +182,7 @@ fn tray_lists_every_app_in_sidebar_order() {
             "Oh My Pi",
             "Copilot CLI",
             "WorkBuddy",
-            "CodeBuddy CLI",
+            "WorkBuddy Code",
             "ZCode",
             "Qoder CLI",
             "Step Code",
@@ -827,13 +827,27 @@ fn balance_is_shown_and_never_warns_before_running_out() {
         Some(("余额 0.00 CNY".to_string(), false))
     );
 
-    // 面板只给还有的余额金额上绿色；用完的那行整行变色，金额不另上色
-    let emphasis = |data| match format_script_result(&zh(), &usage_result(true, vec![data]), 123) {
-        Some(QuotaView::Lines { lines, .. }) => lines[0].emphasis.clone(),
-        _ => panic!("expected quota lines"),
+    // 无论正余额、零余额还是欠费，托盘面板都不画进度条（left 为 None）且始终携带金额，
+    // 便于单行余额统一收进标题行右侧；零余额与欠费通过 warn 标色区分。
+    let panel_line = |data| {
+        let view = format_script_result(&zh(), &usage_result(true, vec![data]), 123).unwrap();
+        let panel = panel_quota(&zh(), &view, now());
+        panel.lines.into_iter().next().unwrap()
     };
-    assert_eq!(emphasis(balance(82.1, None)), Some("82.10 CNY".to_string()));
-    assert_eq!(emphasis(balance(0.0, Some(100.0))), None);
+    let positive = panel_line(balance(82.1, None));
+    assert_eq!(positive.left, None);
+    assert!(!positive.warn);
+    assert_eq!(positive.emphasis.as_deref(), Some("82.10 CNY"));
+
+    let zero = panel_line(balance(0.0, Some(100.0)));
+    assert_eq!(zero.left, None);
+    assert!(zero.warn);
+    assert_eq!(zero.emphasis.as_deref(), Some("0.00 CNY"));
+
+    let negative = panel_line(balance(-24.96, None));
+    assert_eq!(negative.left, None);
+    assert!(negative.warn);
+    assert_eq!(negative.emphasis.as_deref(), Some("-24.96 CNY"));
 }
 
 #[test]
@@ -1456,7 +1470,7 @@ fn codex_oauth_card_tray_quota_follows_its_account() {
             .iter()
             .map(|line| (line.short_label, line.left))
             .collect::<Vec<_>>(),
-        vec![(Some("5h"), 80.0), (Some("7d"), 65.0)]
+        vec![(Some("5h"), Some(80.0)), (Some("7d"), Some(65.0))]
     );
 
     // 换了默认账号：不沿用上一个号的额度
@@ -2119,6 +2133,7 @@ fn entry(id: &str, name: &str) -> ProviderEntry {
         id: id.to_string(),
         name: name.to_string(),
         hint: None,
+        workspace: None,
         needs_routing: false,
         official: false,
         blocked_from_routing: false,
@@ -2593,6 +2608,68 @@ fn long_and_duplicate_names_stay_readable() {
     assert!(names[2].ends_with('…'));
 }
 
+/// #11023：同一邮箱的两个 workspace 靠名称区分，卡片名里带着邮箱时也要看得到。
+#[test]
+fn same_email_workspaces_are_told_apart() {
+    let accounts = TrayAccountLabels {
+        codex: ManagedAccountLabels::from_parts((
+            HashMap::from([
+                ("acme".to_string(), "me@example.com · Acme".to_string()),
+                ("beta".to_string(), "me@example.com · Beta".to_string()),
+                ("solo".to_string(), "solo@example.com".to_string()),
+            ]),
+            None,
+        )),
+        ..Default::default()
+    };
+    let card = |account: &str, name: &str, notes: Option<&str>| {
+        let mut provider = codex_provider(Some(account), None);
+        provider.id = account.to_string();
+        provider.name = name.to_string();
+        provider.notes = notes.map(str::to_string);
+        provider_entry(&AppType::Codex, &provider, &accounts)
+    };
+
+    let with_email = "OpenAI Official (me@example.com)";
+    let mut app = snapshot(
+        AppType::Codex,
+        TrayMode::Direct,
+        vec![
+            card("acme", with_email, None),
+            card("beta", with_email, None),
+        ],
+    );
+    assert_eq!(
+        display_names(&app.providers.iter().collect::<Vec<_>>()),
+        [
+            "OpenAI Official (me@example.com) · Acme",
+            "OpenAI Official (me@example.com) · Beta",
+        ]
+    );
+    assert_eq!(app.current_workspace(), Some("Acme"));
+    assert_eq!(
+        app_row_title(&en(), &app),
+        "Codex · OpenAI Official (me@example.com) · Acme"
+    );
+
+    // 名字里没有邮箱：提示保留邮箱
+    let plain = card("acme", "OpenAI Official", None);
+    assert_eq!(plain.hint.as_deref(), Some("me@example.com · Acme"));
+    assert_eq!(plain.workspace.as_deref(), Some("Acme"));
+
+    // 名字已经分得清时，在用那家不补名称
+    app.providers[1].name = "Beta team".to_string();
+    assert_eq!(app.current_workspace(), None);
+
+    // 邮箱没重复的账号、用户自己写的备注照旧
+    let solo = card("solo", "OpenAI Official (solo@example.com)", None);
+    assert_eq!(solo.hint.as_deref(), Some("solo@example.com"));
+    assert_eq!(solo.workspace, None);
+    let noted = card("acme", with_email, Some("me@example.com · mine"));
+    assert_eq!(noted.hint.as_deref(), Some("me@example.com · mine"));
+    assert_eq!(noted.workspace, None);
+}
+
 #[test]
 fn lightweight_mode_is_a_check_item() {
     let menu = build_menu_model(&en(), &MenuStatus::default(), &[], true, now());
@@ -2900,9 +2977,36 @@ fn problems_drop_attach_failures_once_the_app_routes_again() {
             }
         ]
     );
+    // 只是桌面端没跟上：单独一种，不写成「没切换成功」。
+    push_switch_failure(&AppType::Codex, "own keys".to_string(), true);
+    assert_eq!(
+        collect_problems(None, &rerouted),
+        [TrayProblem::DesktopNotSynced {
+            app: AppType::Codex,
+            reason: "own keys".to_string()
+        }]
+    );
     assert!(clear_app_problems(&AppType::Codex));
     assert!(!clear_app_problems(&AppType::Codex));
     assert!(collect_problems(None, &rerouted).is_empty());
+}
+
+#[test]
+fn a_desktop_that_did_not_follow_the_switch_gets_its_own_row() {
+    let problem = TrayProblem::DesktopNotSynced {
+        app: AppType::GrokBuild,
+        reason: "own keys".to_string(),
+    };
+    for lang in ["zh", "zh-TW", "en", "de", "ja", "ko", "tr", "ru", "pt-BR"] {
+        let text = problem_text(&TrayTexts::from_language(lang), &problem);
+        assert!(
+            text.contains("Grok Build") && text.contains("own keys"),
+            "{text}"
+        );
+        assert!(!text.contains('{'), "{text}");
+    }
+    let nav = parse_nav_id(&problem_id(&problem)).unwrap();
+    assert_eq!(nav.app.as_deref(), Some("grokbuild"));
 }
 
 fn additive(added: Option<Vec<&str>>) -> AppSnapshot {

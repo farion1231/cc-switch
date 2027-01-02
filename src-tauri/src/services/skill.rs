@@ -1848,6 +1848,7 @@ impl SkillService {
         let ssot_dir = Self::get_ssot_dir()?;
         let agents_lock = parse_agents_lock();
         let mut imported = Vec::new();
+        let mut failed = Vec::new();
         let mut skipped_mcode = Vec::new();
         let mut not_enabled = Vec::new();
 
@@ -1907,10 +1908,15 @@ impl SkillService {
                 continue;
             }
 
-            // 复制到 SSOT
+            // 复制到 SSOT。先暂存再改名：中途失败若留下半份，下次导入会因为目录已存在
+            // 跳过复制，把半份当成完整的 Skill 入库
             let dest = ssot_dir.join(&dir_name);
             if !dest.exists() {
-                Self::copy_dir_recursive(&source, &dest)?;
+                if let Err(error) = Self::replace_dir_staged(&source, &dest) {
+                    log::warn!("导入 Skill {dir_name} 失败: {error:#}");
+                    failed.push(format!("{dir_name}: {error:#}"));
+                    continue;
+                }
             }
 
             // 解析元数据
@@ -2038,6 +2044,9 @@ impl SkillService {
         log::info!("成功导入 {} 个 Skills", imported.len());
 
         let mut problems = Vec::new();
+        if !failed.is_empty() {
+            problems.push(format!("failed to import: {}", failed.join("; ")));
+        }
         if !skipped_mcode.is_empty() {
             problems.push(format!(
                 "skipped MiniMax Code entries: {}",

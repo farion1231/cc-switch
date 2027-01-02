@@ -87,7 +87,7 @@ fn prompt_list_refreshes_external_edits_without_changing_inactive_templates() {
             state.db.get_prompts(&app).unwrap()["active"].content,
             saved.content
         );
-        assert!(PromptService::get_current_file_content(app.clone()).is_err());
+        assert!(PromptService::get_current_file_content(&state, app.clone()).is_err());
 
         fs::remove_file(&path).unwrap();
         assert_eq!(

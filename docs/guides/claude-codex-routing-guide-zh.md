@@ -90,7 +90,7 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 - **提示缓存自动生效**：路由会为每个会话注入稳定的 `prompt_cache_key`，配合 OpenAI 侧的自动前缀缓存，长对话不会每轮全价重发，无需任何配置。
 - **思考折算为 reasoning effort**：Claude Code 的思考开关与思考等级会被折算成 GPT 的 `reasoning.effort`（low/medium/high）；GPT 的推理内容以加密形态跨轮完整回放，多轮推理连贯性不受转换影响。方式二同时以无痕模式（`store:false`）访问，不在 OpenAI 服务端留存会话。
 - **工具与多模态完整转换**：多轮工具调用、图片与 PDF 输入都被完整转换。
-- **上下文窗口管理**：方式二（Codex OAuth 预设）会自动将 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 和 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 设为 `272000`，与 ChatGPT Codex 后端的上下文窗口一致；不要为方式二勾选模型映射里的 `1M` 复选框（上游够不到 1M，勾选反而会让长对话在上游真实上限处报错）。方式一（自定义网关）在未单独配置上下文变量时按 Claude Code 默认的 200K 窗口自动压缩；仅当网关确实以 1M 及以上窗口服务该模型时，才勾选 `1M` 复选框。
+- **上下文窗口管理**：方式二（Codex OAuth 预设）会自动将 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 和 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 设为 `272000`，与 ChatGPT Codex 后端的上下文窗口一致；不要为方式二勾选模型映射里的 `1M` 复选框（上游够不到 1M，勾选反而会让长对话在上游真实上限处报错）。方式一（自定义网关）没有单独配置上下文变量时，新版 Claude Code 按 1M 窗口计算（旧版是 200K）；网关的实际窗口更小时，在供应商配置的 `env` 里把 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 设成实际窗口，否则长对话会在上游上限处报错。仅当网关确实以 1M 及以上窗口服务该模型时，才勾选 `1M` 复选框。
 - **输出上限**：方式二的输出上限由 ChatGPT 服务端控制（Claude Code 请求里的 `max_tokens` 不会下发）；方式一则原样透传 Claude Code 的 `max_tokens`，无需配置。
 - **内置联网搜索取决于上游支持**：路由会把 Claude Code 的托管 WebSearch 工具转换为 Responses API 的托管 `web_search` 工具，可用于 Codex OAuth 和实现该工具的兼容 Responses 网关。`allowed_domains` 会保留；在 API Key Responses 路由中，`max_uses` 会映射为上游的 `max_tool_calls` 硬限制。Codex OAuth 请求协议会拒绝该字段，因此桥接层采用本地响应侧限制：把上限写入模型指令，在观察到额外搜索调用时终止上游流，并返回 `max_uses_exceeded`，无论请求是否强制使用托管搜索都同样生效。超限会截断整轮响应，包括后续文本和函数调用；如果还有未完成的内容块，则返回 `stream_truncated` 错误，避免交付残缺的工具调用。这并非服务端硬配额：代理收到事件前，额外搜索可能已经在上游执行。非空的 `blocked_domains` 在 API Key Responses 路由中映射为上游的 `filters.blocked_domains`（是否生效取决于上游实现）；Codex OAuth 后端未公开支持排除列表，带有非空 `blocked_domains` 的请求会明确失败。本地执行的 WebFetch 不受影响。
 - **用量统计金额是参考值**：token 计数准确，但美元金额是按公开 API 价折算的估算——方式二订阅流量按对应 GPT 模型的公开价折算，方式一的第三方网关按各自费率计费，两者都可能与真实扣费不符，仅供对比。方式二的额度消耗以供应商卡片上的窗口利用率为准。
@@ -115,7 +115,7 @@ CC Switch 的做法是让 Claude Code 始终连本机路由，仍以 Anthropic M
 
 **对话进行到一半就自动压缩了**
 
-见「能力边界」：方式二预设将自动压缩窗口设为 `272000`，方式一未配置上下文变量时按默认 200K 窗口压缩，属预期行为。
+见「能力边界」：方式二预设将自动压缩窗口设为 `272000`，方式一则取决于有没有配置上下文变量：没配置时，新版 Claude Code 按 1M 计算，旧版按 200K，压缩时机因此不同，属预期行为。
 
 **想恢复官方 Claude 用法**
 

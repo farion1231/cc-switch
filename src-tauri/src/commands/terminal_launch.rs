@@ -188,33 +188,36 @@ fn build_final_shell_cd_command(shell: &str, cwd: Option<&Path>) -> String {
     })
     .unwrap_or_default()
 }
-/// `hermes dashboard` 的启动命令行（交给 `launch_terminal_running`）。
+/// 启动 Hermes 网页（`hermes webapp` / 旧版 `hermes dashboard`）的命令行，交给 `launch_terminal_running`。
 ///
 /// Windows 上 Hermes 配置目录指向 WSL（UNC 路径）时，要进对应发行版里启动，
 /// 否则跑起来的是 Windows 本机的 hermes（或报找不到命令），#8689。
 /// Web UI 探测的 `127.0.0.1` 端口由 WSL2 的 localhost 转发到发行版里，不用改。
-pub(crate) fn hermes_dashboard_command_line() -> Result<String, String> {
+pub(crate) fn hermes_web_command_line(subcommand: &str) -> Result<String, String> {
     #[cfg(target_os = "windows")]
     {
         if let Some(distro) = wsl_distro_for_tool("hermes") {
-            return wsl_hermes_dashboard_line(&distro);
+            return wsl_hermes_web_line(&distro, subcommand);
         }
     }
-    Ok("hermes dashboard".to_string())
+    Ok(format!("hermes {subcommand}"))
 }
 
 /// 用发行版里用户自己的登录交互 shell（`$SHELL -lic`）跑，PATH 才带得上
 /// `~/.local/bin` 这类在 `.bashrc` / `.profile` 里加的目录。只用一个 flag、
-/// 不像版本探测那样失败后换 flag 重试：dashboard 被 Ctrl+C 结束也是非零退出，
+/// 不像版本探测那样失败后换 flag 重试：网页被 Ctrl+C 结束也是非零退出，
 /// 重试会把它再拉起来。
 #[cfg(target_os = "windows")]
-fn wsl_hermes_dashboard_line(distro: &str) -> Result<String, String> {
+fn wsl_hermes_web_line(distro: &str, subcommand: &str) -> Result<String, String> {
     if !is_valid_wsl_distro_name(distro) {
         return Err(format!("Invalid WSL distro name: {distro}"));
     }
     Ok(format!(
         "wsl.exe -d {distro} -- sh -c {}",
-        windows_cmd_double_quote_arg(&wsl_auto_shell_command("hermes dashboard", Some("-lic")))
+        windows_cmd_double_quote_arg(&wsl_auto_shell_command(
+            &format!("hermes {subcommand}"),
+            Some("-lic")
+        ))
     ))
 }
 
@@ -2038,6 +2041,78 @@ fn build_windows_cwd_command_str(path: &str) -> (String, Option<String>) {
     (command, env_value)
 }
 
+/// Program and arguments that run a resume command in PowerShell from the session's directory.
+///
+/// Windows PowerShell defaults to the `Restricted` policy and resolves `codex.ps1` before
+/// `codex.cmd`, so npm-installed CLIs would be refused. `RemoteSigned` applies to this process
+/// only and is enough for shims npm generates locally; `Bypass` next to `-EncodedCommand` is
+/// what antivirus heuristics flag (#9170).
+#[cfg(target_os = "windows")]
+fn windows_session_powershell_command(
+    program: &str,
+    command_line: &str,
+    cwd: Option<&Path>,
+) -> Vec<String> {
+    use base64::Engine;
+    let prefix = cwd
+        .map(|path| {
+            format!(
+                "Set-Location -LiteralPath {}; if (-not $?) {{ exit 1 }}; ",
+                crate::session_manager::terminal::shell_escape(&path.to_string_lossy())
+            )
+        })
+        .unwrap_or_default();
+    let script = format!("{prefix}{command_line}");
+    let bytes: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    [
+        program,
+        "-NoExit",
+        "-ExecutionPolicy",
+        "RemoteSigned",
+        "-EncodedCommand",
+        &encoded,
+    ]
+    .map(str::to_owned)
+    .to_vec()
+}
+
+/// Launch a session through PowerShell so Unicode paths and provider assignments share one syntax.
+#[cfg(target_os = "windows")]
+pub(crate) fn launch_windows_session_command(
+    command_line: &str,
+    cwd: Option<&str>,
+    terminal: &str,
+) -> Result<(), String> {
+    let cwd = resolve_launch_cwd(cwd.map(str::to_owned))?;
+    let program = windows_powershell_program(&effective_path_string());
+    let command = windows_session_powershell_command(program, command_line, cwd.as_deref());
+    let args: Vec<&str> = command.iter().map(String::as_str).collect();
+    launch_preferred_windows_terminal(terminal, |target| match target {
+        "wt" => run_windows_start_command(&[&["wt"], args.as_slice()].concat(), "Windows Terminal"),
+        "powershell" => run_windows_start_command(&args, "PowerShell"),
+        _ => run_windows_start_command(&["cmd", "/K", &args.join(" ")], "cmd"),
+    })
+}
+
+#[cfg(target_os = "windows")]
+fn launch_preferred_windows_terminal(
+    terminal: &str,
+    mut launch: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let terminal = match terminal {
+        "wt" | "powershell" => terminal,
+        _ => "cmd",
+    };
+    match launch(terminal) {
+        Err(error) if terminal != "cmd" => {
+            log::warn!("首选终端 {terminal} 启动失败，回退到 cmd: {error}");
+            launch("cmd")
+        }
+        result => result,
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn build_windows_cwd_command(cwd: Option<&Path>) -> (String, Option<String>) {
     cwd.map(|dir| build_windows_cwd_command_str(&dir.to_string_lossy()))
@@ -2444,7 +2519,7 @@ fn launch_windows_terminal_command(
         run_terminal_command(command, terminal_name, env_removals)
     };
 
-    let result = match terminal {
+    launch_preferred_windows_terminal(terminal, |target| match target {
         "powershell" => {
             let command = powershell_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "PowerShell")
@@ -2457,17 +2532,7 @@ fn launch_windows_terminal_command(
             let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
             run(command, "cmd")
         }
-    };
-
-    if result.is_err() && terminal != "cmd" {
-        log::warn!(
-            "首选终端 {terminal} 启动失败，回退到 cmd: {:?}",
-            result.as_ref().err()
-        );
-        let command = cmd_terminal_command(&program_str, args, exit_pipe_name);
-        return run(command, "cmd");
-    }
-    result
+    })
 }
 
 /// 在 Windows 首选终端里直接执行程序，并经本地命名管道监听程序退出码或终端关闭，
@@ -2752,8 +2817,75 @@ fn launch_terminal_with_script(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[cfg(target_os = "windows")]
     use crate::commands::misc::{decode_command_output, merge_path_segments_win};
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn falls_back_to_cmd_when_the_preferred_terminal_fails() {
+        for terminal in ["wt", "powershell"] {
+            let mut attempted = Vec::new();
+            let result = launch_preferred_windows_terminal(terminal, |target| {
+                attempted.push(target.to_owned());
+                if target == "cmd" {
+                    Ok(())
+                } else {
+                    Err("terminal launch failed".to_string())
+                }
+            });
+            assert_eq!(result, Ok(()));
+            assert_eq!(attempted, [terminal, "cmd"]);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn resumes_an_npm_cli_when_powershell_blocks_scripts_by_default() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        let project = root.path().join("Taylor’s $(project) 项目");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            bin.join("cc-switch-fake-cli.ps1"),
+            "New-Item -ItemType File -Name $args[0] | Out-Null\r\n",
+        )
+        .unwrap();
+        let path = format!(
+            "{};{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let run = |marker: &str, skipped: &[&str]| {
+            let command = windows_session_powershell_command(
+                "powershell",
+                &format!("cc-switch-fake-cli {marker}"),
+                Some(&project),
+            );
+            std::process::Command::new(&command[0])
+                .args(
+                    command[1..]
+                        .iter()
+                        .filter(|arg| !skipped.contains(&arg.as_str())),
+                )
+                .env("PATH", &path)
+                // What a machine with the default policy resolves to
+                .env("PSExecutionPolicyPreference", "Restricted")
+                // Modules of the PowerShell 7 that CI runs cargo from do not load in 5.1
+                .env_remove("PSModulePath")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .unwrap();
+            project.join(marker).exists()
+        };
+
+        assert!(!run(
+            "blocked",
+            &["-NoExit", "-ExecutionPolicy", "RemoteSigned"]
+        ));
+        assert!(run("resumed", &["-NoExit"]));
+    }
 
     #[cfg(target_os = "windows")]
     #[test]
@@ -4214,13 +4346,14 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[test]
-    fn wsl_hermes_dashboard_runs_inside_the_distro_login_shell() {
-        let line = wsl_hermes_dashboard_line("Ubuntu-22.04").expect("valid WSL command line");
+    fn wsl_hermes_web_runs_inside_the_distro_login_shell() {
+        let line =
+            wsl_hermes_web_line("Ubuntu-22.04", "dashboard").expect("valid WSL command line");
         assert_eq!(
             line,
             r#"wsl.exe -d Ubuntu-22.04 -- sh -c "\"${SHELL:-sh}\" -lic 'hermes dashboard'""#
         );
-        assert!(wsl_hermes_dashboard_line("Ubuntu & calc").is_err());
+        assert!(wsl_hermes_web_line("Ubuntu & calc", "dashboard").is_err());
     }
 
     #[cfg(unix)]

@@ -594,6 +594,18 @@ fn insert_opencode_message(
 ) -> Result<bool, AppError> {
     let conn = lock_conn!(db.conn);
 
+    // 明细已经汇总并清理过：再插一次，下次清理会把它重复加进每日汇总。
+    let already_rolled_up: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM session_usage_dedup
+                           WHERE data_source = 'opencode_session' AND request_id = ?1)",
+        )
+        .and_then(|mut stmt| stmt.query_row([request_id], |row| row.get(0)))
+        .map_err(|e| AppError::Database(format!("查询 OpenCode 会话去重收据失败: {e}")))?;
+    if already_rolled_up {
+        return Ok(false);
+    }
+
     if backfill_reasoning_effort_on_conn(
         &conn,
         request_id,
@@ -1017,6 +1029,41 @@ mod tests {
             sync_opencode_usage_from_path(&db, &path).unwrap().imported,
             0
         );
+    }
+
+    /// 会话里有一条被中断的消息时每次都整段重读；明细已汇总清理的消息不能再进汇总（#7674）。
+    #[test]
+    fn test_pruned_messages_are_not_imported_again() -> Result<(), AppError> {
+        let source = mixed_database();
+        source.execute_batch(
+            "DROP TABLE session_v2; DROP TABLE session_message;
+             INSERT INTO session VALUES ('s1', 100);",
+        )?;
+        for (id, completed) in [("done", true), ("interrupted", false)] {
+            source.execute(
+                "INSERT INTO message VALUES (?1, 's1', 100, 100, ?2)",
+                rusqlite::params![id, usage_message(20, completed)],
+            )?;
+        }
+        let (_dir, path) = write_database(&source);
+        let db = Database::memory()?;
+
+        for imported in [1, 0, 0] {
+            // 清掉文件级游标，等同于 OpenCode 又写过数据库
+            update_sync_state(&db, &path.to_string_lossy(), 0, 0)?;
+            assert_eq!(
+                sync_opencode_usage_from_path(&db, &path)?.imported,
+                imported
+            );
+            assert_eq!(db.rollup_and_prune(30)?, u64::from(imported));
+        }
+        let requests: i64 = lock_conn!(db.conn).query_row(
+            "SELECT SUM(request_count) FROM usage_daily_rollups WHERE app_type = 'opencode'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(requests, 1);
+        Ok(())
     }
 
     #[test]

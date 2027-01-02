@@ -590,7 +590,7 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
     // 规范而跳过），加上另一种传输方式专属的。Codex 先按 `command` / `url` 定下
     // 传输方式，再逐个检查对面的专属字段，命中任何一个就拒绝加载整份配置
     // （`<field> is not supported for stdio|streamable_http`），所以只能写所选
-    // 传输的字段。两份名单按 Codex 0.160 实测；`scopes` 两边都接受，不在其中。
+    // 传输的字段。两份名单按 Codex 0.180 实测；`scopes` 两边都接受，不在其中。
     let skipped_fields: &[&str] = match typ {
         "stdio" => &[
             "type",
@@ -604,7 +604,10 @@ pub(super) fn json_server_to_toml_table(spec: &Value) -> Result<toml_edit::Table
             "http_headers",
             "env_http_headers",
             "http_headers_helper",
+            "http_headers_helper_env_vars",
             "bearer_token_env_var",
+            "auth",
+            "oauth",
             "oauth_resource",
         ],
         "http" | "sse" => &[
@@ -937,7 +940,10 @@ mod tests {
         let url_only = json!({
             "env_http_headers": { "X-Key": "TOKEN" },
             "http_headers_helper": "helper",
+            "http_headers_helper_env_vars": ["TOKEN"],
             "bearer_token_env_var": "TOKEN",
+            "auth": "oauth",
+            "oauth": { "client_id": "client" },
             "oauth_resource": "https://mcp.example.com"
         });
         let spec = |base: Value| {

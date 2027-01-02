@@ -226,7 +226,7 @@ pub fn get_providers_with_format(
 
 /// Validate known native fields before giving V2 precedence over V1. Keep the
 /// original JSON (including unknown extensions) rather than projecting it into
-/// a partial type. Constraints follow OpenCode v2.0.12, commit 2670273ff17d:
+/// a partial type. Constraints follow OpenCode v2.7.0:
 /// packages/schema/src/config/provider.ts, model.ts and provider.ts.
 pub fn is_native_provider(value: &Value) -> bool {
     native_provider_problem(value).is_none()
@@ -295,6 +295,11 @@ fn native_finite(value: &Value) -> bool {
     value.as_f64().is_some_and(f64::is_finite)
 }
 
+/// `false` turns the timeout off.
+fn native_timeout(value: &Value) -> bool {
+    value == &Value::Bool(false) || native_finite(value)
+}
+
 fn native_integer(value: &Value) -> bool {
     // Effect Schema.Int uses JavaScript's safe integer range, including 1.0.
     value
@@ -315,8 +320,8 @@ fn native_provider_settings(value: &Value) -> bool {
     native_fields_valid(
         value,
         &[
-            ("timeout", |v| v == &Value::Bool(false) || native_finite(v)),
-            ("chunkTimeout", native_finite),
+            ("timeout", native_timeout),
+            ("chunkTimeout", native_timeout),
             ("compaction", native_compaction),
             ("transport", |v| {
                 matches!(v.as_str(), Some("http" | "websocket"))
@@ -365,12 +370,16 @@ fn native_model_problem(value: &Value) -> Option<&'static str> {
             ("headers", native_headers),
             ("body", Value::is_object),
             ("compatibility", native_compatibility),
+            // Partial: OpenCode fills unset fields from the base model.
             ("capabilities", |v| {
-                v.as_object().is_some_and(|obj| {
-                    obj.get("tools").is_some_and(Value::is_boolean)
-                        && obj.get("input").is_some_and(native_string_array)
-                        && obj.get("output").is_some_and(native_string_array)
-                })
+                native_fields_valid(
+                    v,
+                    &[
+                        ("tools", Value::is_boolean),
+                        ("input", native_string_array),
+                        ("output", native_string_array),
+                    ],
+                )
             }),
             ("variants", |v| {
                 v.as_array().is_some_and(|variants| {
@@ -1227,7 +1236,7 @@ mod tests {
             json!({"settings": {"timeout": "1000"}}),
             json!({"settings": {"timeout": true}}),
             json!({"settings": {"timeout": null}}),
-            json!({"settings": {"chunkTimeout": false}}),
+            json!({"settings": {"chunkTimeout": true}}),
             json!({"settings": {"compaction": {}}}),
             json!({"settings": {"compaction": {"type": "unknown"}}}),
             json!({"settings": {"transport": "sse"}}),
@@ -1256,7 +1265,7 @@ mod tests {
             json!({"limit": {"input": 1.5}}),
             json!({"limit": {"output": null}}),
             json!({"limit": {"context": 9007199254740992_u64}}),
-            json!({"capabilities": {"tools": true}}),
+            json!({"capabilities": []}),
             json!({"capabilities": {"tools": "true", "input": [], "output": []}}),
             json!({"capabilities": {"tools": true, "input": "text", "output": []}}),
             json!({"capabilities": {"tools": true, "input": [], "output": [false]}}),
@@ -1347,6 +1356,8 @@ mod tests {
             native,
             json!({}),
             json!({"settings": {"timeout": 1000.5, "transport": "http"}}),
+            json!({"settings": {"chunkTimeout": false}, "models": {"m": {"capabilities": {"tools": true}}}}),
+            json!({"models": {"m": {"capabilities": {"reasoning": {"supported": false}}}}}),
             json!({"models": {"m": {"cost": {"input": 0, "output": 0, "cache": {}}, "variants": []}}}),
             json!({"models": {"m": {"cost": [], "limit": {}, "compatibility": {"maxTokensField": "max_completion_tokens"}}}}),
         ] {

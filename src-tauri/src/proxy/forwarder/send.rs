@@ -19,6 +19,7 @@ impl RequestForwarder {
         request_is_streaming: bool,
         preserve_exact_header_case: bool,
         deadline: Option<tokio::time::Instant>,
+        provider_proxy_url: Option<&str>,
     ) -> Result<ProxyResponse, ProxyError> {
         // 确定超时
         let timeout = if self.non_streaming_timeout.is_zero() {
@@ -53,8 +54,10 @@ impl RequestForwarder {
             .map(|at| at.saturating_duration_since(started))
             .unwrap_or(timeout);
 
-        // 获取全局代理 URL（上游是本机地址时直连，不送进代理）
-        let (upstream_proxy_url, client) = crate::proxy::http_client::upstream_for_url(url);
+        // 获取有效代理 URL 与客户端（本机地址直连，全局代理优先于供应商代理）
+        let (upstream_proxy_url, client) =
+            crate::proxy::http_client::upstream_for_provider(url, provider_proxy_url)
+                .map_err(ProxyError::ForwardFailed)?;
 
         // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
         let is_socks_proxy = upstream_proxy_url
@@ -114,7 +117,9 @@ impl RequestForwarder {
                         // 截止时间已过就不再重试，保留原始连接错误
                         let deadline_passed =
                             effective_deadline.is_some_and(|at| at <= tokio::time::Instant::now());
-                        let candidate = if candidate_generation.is_none()
+                        // 显式代理（全局或供应商级）不可达时绝不静默回退到系统代理/直连
+                        let candidate = if upstream_proxy_url.is_none()
+                            && candidate_generation.is_none()
                             && !deadline_passed
                             && is_stale_system_proxy_refusal(&error, url)
                         {

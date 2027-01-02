@@ -362,6 +362,24 @@ impl Database {
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
+        // 17b. Usage Hourly Rollups 表 (小时聚合统计，本机时区)
+        // 日聚合不含小时，明细剪枝后年度报告的「作息」只能靠这张表。
+        // total_tokens 是四项 Token 之和，与年度总量同口径。
+        // provider_id 用来区分会话日志行和代理行，重建 Codex 用量时只删前者。
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS usage_hourly_rollups (
+                date TEXT NOT NULL,
+                hour INTEGER NOT NULL,
+                app_type TEXT NOT NULL,
+                provider_id TEXT NOT NULL,
+                request_count INTEGER NOT NULL DEFAULT 0,
+                total_tokens INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date, hour, app_type, provider_id)
+            )",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
         // 18. Session Log Sync 表 (会话日志同步状态)
         //
         // last_byte_offset：Claude 路径的字节游标（seek 增量读）；NULL 表示
@@ -416,6 +434,35 @@ impl Database {
             "CREATE INDEX IF NOT EXISTS idx_session_usage_dedup_semantic
              ON session_usage_dedup(data_source, semantic_id, has_entry_id)",
             [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+        // Agent Activity 表 (命令、提交、测试、MCP、Skill、子代理的次数，来自会话日志)
+        // 不存命令原文：daily 只有类别和名称，seen 只有调用 id 的哈希。
+        // sync 是这项扫描自己的游标，和用量同步的 session_log_sync 互不影响；
+        // parser_state 是还没等到结果的调用（类别、日期和哈希）。
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS agent_activity_daily (
+                date TEXT NOT NULL,
+                app_type TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                total INTEGER NOT NULL DEFAULT 0,
+                succeeded INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (date, app_type, kind, name)
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_seen (
+                call_key INTEGER PRIMARY KEY
+            );
+            CREATE TABLE IF NOT EXISTS agent_activity_sync (
+                file_path TEXT PRIMARY KEY,
+                last_modified INTEGER NOT NULL,
+                file_size INTEGER NOT NULL,
+                byte_offset INTEGER NOT NULL,
+                tail_fingerprint INTEGER NOT NULL,
+                parser_state TEXT
+            );",
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
 
@@ -2477,38 +2524,34 @@ impl Database {
                 "0",
             ),
             // Gemini 3.8 系列（2026-09-02 发布，1M 窗口）
-            // 介绍价 0.75/3.75/0.075 至 2026-12-31，2027-01-01 起挂牌价 1.50/7.50/0.15；口径同 3.7 Flash，勿加豁免。
+            // 介绍价 0.75/3.75/0.075 已于 2026-12-31 到期，2027-01-01 起挂牌价（官方价页 + models.dev）。
             (
                 "gemini-3.8-flash",
                 "Gemini 3.8 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             // Gemini 3.7 系列
-            // 录的是介绍价（官方公告 + ai.google.dev 价表 + models.dev 三源一致）。
-            // ⚠️ 介绍价 2026-12-31 到期，2027-01-01 起恢复挂牌价 1.50/7.50/0.15（3.6/3.8 Flash 同此规则）。
-            // 到期后需走 seed + repair 双写改回；届时 models.dev 会先更新，
-            // /jason-update-model 审计的 A 段会自动报出这一行作为提醒——
-            // 因此这一行刻意不进 audit-ignore.json，勿加豁免（会屏蔽掉该提醒）。
+            // 介绍价同 3.8 Flash 一起到期。官方价页已不列 3.7（端点转给 3.8 Flash），
+            // 跟随 3.8 Flash 的挂牌价，与 models.dev 一致。
             (
                 "gemini-3.7-flash",
                 "Gemini 3.7 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             // Gemini 3.6 系列
-            // 2026-09-06 审计：Google 价页已把 3.6 Flash 也改成介绍价 0.75/3.75/0.075（至 2026-12-31），
-            // 2027-01-01 起恢复挂牌价 1.50/7.50/0.15。与 3.7/3.8 Flash 同口径，刻意不进 audit-ignore.json。
+            // 介绍价 0.75/3.75/0.075 已于 2026-12-31 到期，2027-01-01 起恢复挂牌价。
             (
                 "gemini-3.6-flash",
                 "Gemini 3.6 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             // Gemini 3.5 系列
@@ -2572,14 +2615,13 @@ impl Database {
             ),
             // Gemini 2.5 系列
             // gemini-2.5-pro 已于 2026-12-01 停用，端点自动转给 gemini-3.8-flash 并按 3.8 Flash 计费
-            // （官方弃用页）。故跟随 3.8 Flash 现行介绍价 0.75/3.75/0.075；⚠️ 2027-01-01 3.8 Flash
-            // 恢复 1.50/7.50/0.15 时须与 gemini-3.8-flash 一起走 seed + repair 改价。
+            // （官方弃用页），价格跟随 gemini-3.8-flash，改价时两行一起改。
             (
                 "gemini-2.5-pro",
                 "Gemini 2.5 Pro",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
             ),
             (
@@ -4051,19 +4093,6 @@ impl Database {
             // tests.rs::model_pricing_seed_repairs_known_outdated_builtin_prices 锁住）：
             // - gpt-5.6-sol：<v3.19 老库先经 07-12 条目把 cache_write 0 补成 6.25，再由本条降到促销价
             // - minimax-m2.5：先经 0.12→0.15 条目，再由本条到 0.30
-            // Google 3.6 Flash 改介绍价 0.75/3.75/0.075（至 2026-12-31，挂牌 1.50/7.50/0.15）
-            (
-                "gemini-3.6-flash",
-                "Gemini 3.6 Flash",
-                "0.75",
-                "3.75",
-                "0.075",
-                "0",
-                "1.50",
-                "7.50",
-                "0.15",
-                "0",
-            ),
             // 2026-12-02 审计：OpenAI 官方模型页已撤 GPT-5.6 Sol 促销价 4/20/0.40/5，恢复挂牌价
             // 5/30/0.50/6.25。原「挂牌→促销」的修复条目已删除，否则每次启动两条互相改来改去；
             // 裸名与 effort 后缀行同步
@@ -4177,18 +4206,67 @@ impl Database {
                 "0.10",
                 "0",
             ),
-            // 2026-12-02 审计：gemini-2.5-pro 于 2026-12-01 停用，请求转给 gemini-3.8-flash 并按其计费，
-            // 跟随 3.8 Flash 现行价；2027-01-01 须随 3.8 Flash 一起再改
+            // 2026-12-02 审计：gemini-2.5-pro 于 2026-12-01 停用，请求转给 gemini-3.8-flash 并按其计费
             (
                 "gemini-2.5-pro",
                 "Gemini 2.5 Pro",
-                "0.75",
-                "3.75",
-                "0.075",
+                "1.50",
+                "7.50",
+                "0.15",
                 "0",
                 "1.25",
                 "10",
                 "0.125",
+                "0",
+            ),
+            // 2027-01-01：Gemini 3.6 / 3.7 / 3.8 Flash 介绍价到期，恢复挂牌价；gemini-2.5-pro 跟随 3.8 Flash。
+            // 3.6 原「挂牌→介绍价」的修复条目已删除，否则每次启动两条互相改来改去
+            (
+                "gemini-3.8-flash",
+                "Gemini 3.8 Flash",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
+                "0",
+            ),
+            (
+                "gemini-3.7-flash",
+                "Gemini 3.7 Flash",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
+                "0",
+            ),
+            (
+                "gemini-3.6-flash",
+                "Gemini 3.6 Flash",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
+                "0",
+            ),
+            (
+                "gemini-2.5-pro",
+                "Gemini 2.5 Pro",
+                "1.50",
+                "7.50",
+                "0.15",
+                "0",
+                "0.75",
+                "3.75",
+                "0.075",
                 "0",
             ),
             // MiniMax 官方按量价：M2 / M2.1 / M2.5 = 0.3/1.2/0.03/0.375

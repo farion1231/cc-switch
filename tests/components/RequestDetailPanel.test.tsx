@@ -340,4 +340,146 @@ describe("RequestDetailPanel", () => {
     expect(screen.getByText("usage.requestNotFound")).toBeInTheDocument();
     expect(screen.queryByText("usage.requestLoadFailed")).toBeNull();
   });
+
+  it("renders unpriced as a clickable entry with billing model precedence", () => {
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({
+        model: "claude-sonnet-4-6",
+        pricingModel: "kimi/kimi-1218-preview",
+        totalCostUsd: "0",
+      }),
+      isLoading: false,
+    });
+    render(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "usage.unpriced" });
+    fireEvent.click(button);
+    expect(onAddPricing).toHaveBeenCalledWith("kimi/kimi-1218-preview");
+  });
+
+  it("falls back to requestModel only when model and pricingModel are placeholders", () => {
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({
+        model: "unknown",
+        requestModel: "qwen3:32b",
+        pricingModel: undefined,
+        totalCostUsd: "0",
+      }),
+      isLoading: false,
+    });
+    render(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "usage.unpriced" }));
+    expect(onAddPricing).toHaveBeenCalledWith("qwen3:32b");
+  });
+
+  it("keeps unpriced non-clickable for placeholder-only models, without callback, or when priced", () => {
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({
+        model: "unknown",
+        requestModel: "null",
+        pricingModel: "",
+        totalCostUsd: "0",
+      }),
+      isLoading: false,
+    });
+    const { rerender } = render(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    expect(screen.getByText("usage.unpriced")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "usage.unpriced" })).toBeNull();
+
+    useRequestDetailMock.mockReturnValue({
+      data: log({ model: "custom-model", totalCostUsd: "0" }),
+      isLoading: false,
+    });
+    rerender(<RequestDetailPanel requestId="req_1" onClose={vi.fn()} />);
+    expect(screen.getByText("usage.unpriced")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "usage.unpriced" })).toBeNull();
+
+    useRequestDetailMock.mockReturnValue({
+      data: log({ model: "claude-opus-5-5", totalCostUsd: "0.0670" }),
+      isLoading: false,
+    });
+    rerender(
+      <RequestDetailPanel
+        requestId="req_1"
+        onClose={vi.fn()}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "usage.unpriced" })).toBeNull();
+    expect(screen.getByText("$0.0670")).toBeInTheDocument();
+  });
+
+  it("suspends without closing and restores SheetBody scroll position on resume", () => {
+    const onClose = vi.fn();
+    const onAddPricing = vi.fn();
+    useRequestDetailMock.mockReturnValue({
+      data: log({ model: "kimi/kimi-1218-preview", totalCostUsd: "0" }),
+      isLoading: false,
+    });
+    const { rerender } = render(
+      <RequestDetailPanel
+        requestId="req_1"
+        suspended={false}
+        onClose={onClose}
+        onAddPricing={onAddPricing}
+      />,
+    );
+
+    const button = screen.getByRole("button", { name: "usage.unpriced" });
+    const body = button.closest(".overflow-y-auto") as HTMLDivElement;
+    expect(body).not.toBeNull();
+    body.scrollTop = 240;
+
+    fireEvent.click(button);
+    expect(onAddPricing).toHaveBeenCalledWith("kimi/kimi-1218-preview");
+
+    rerender(
+      <RequestDetailPanel
+        requestId="req_1"
+        suspended
+        onClose={onClose}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    expect(screen.queryByText("usage.requestDetail")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+
+    rerender(
+      <RequestDetailPanel
+        requestId="req_1"
+        suspended={false}
+        onClose={onClose}
+        onAddPricing={onAddPricing}
+      />,
+    );
+    const restoredButton = screen.getByRole("button", {
+      name: "usage.unpriced",
+    });
+    const restoredBody = restoredButton.closest(
+      ".overflow-y-auto",
+    ) as HTMLDivElement;
+    expect(restoredBody.scrollTop).toBe(240);
+  });
 });
