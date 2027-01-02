@@ -13,11 +13,35 @@ import {
   setCodexAgentsString,
   setCodexBaseUrl,
   setCodexModelName,
+  setCodexWireApi,
   setCodexTopLevelInt,
   updateCodexExperimentalBearerToken,
 } from "@/utils/codexConfigUtils";
 
 describe("Codex TOML utils", () => {
+  it("replaces empty base_url / wire_api placeholders instead of duplicating keys", () => {
+    const input = [
+      'model_provider = "custom"',
+      "",
+      "[model_providers.custom]",
+      'name = "custom"',
+      'base_url = ""',
+      'wire_api = ""',
+      "",
+    ].join("\n");
+
+    const output = setCodexWireApi(
+      setCodexBaseUrl(input, "https://relay.example/v1"),
+      "responses",
+    );
+
+    // 重复键会让后端 TOML 校验拒绝保存；输出必须能解析且各只有一行
+    expect(() => parseToml(output)).not.toThrow();
+    expect(output.match(/^\s*base_url\s*=/gm)).toHaveLength(1);
+    expect(output.match(/^\s*wire_api\s*=/gm)).toHaveLength(1);
+    expect(extractCodexBaseUrl(output)).toBe("https://relay.example/v1");
+  });
+
   it("removes base_url line when set to empty", () => {
     const input = [
       'model_provider = "openai"',

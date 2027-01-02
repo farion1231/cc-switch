@@ -30,8 +30,10 @@ const TOML_MODEL_DOUBLE_QUOTED_PATTERN =
 // 单引号字面字符串（TOML 语义：无转义）
 const TOML_MODEL_SINGLE_QUOTED_PATTERN =
   /^\s*model\s*=\s*'([^'\r\n]*)'\s*(?:#.*)?$/;
+// 值允许为空串：占位/清空后留下的 `wire_api = ""` 也是已有行，
+// 写入时必须原地替换，否则会再插入一行造成重复键、保存被后端拒绝。
 const TOML_WIRE_API_PATTERN =
-  /^\s*wire_api\s*=\s*(["'])([^"'\r\n]+)\1\s*(?:#.*)?$/;
+  /^\s*wire_api\s*=\s*(["'])([^"'\r\n]*)\1\s*(?:#.*)?$/;
 const TOML_MODEL_PROVIDER_LINE_PATTERN =
   /^\s*model_provider\s*=\s*(["'])([^"'\r\n]+)\1\s*(?:#.*)?$/;
 // 任意值（含空串、非字符串）的顶层 model_provider 行：改选路时整行替换，免得写出重复键
@@ -306,7 +308,8 @@ const findTomlAssignmentInRange = (
     if (stringLines[index]) continue;
     const match = lines[index].match(pattern);
     const value = match?.[2] ?? match?.[1];
-    if (value) {
+    // 空串也是已有赋值行，不能当作没找到，否则写入会插入重复键
+    if (value !== undefined) {
       return {
         index,
         sectionName,
@@ -332,7 +335,8 @@ const findTomlAssignmentsInRange = (
     if (stringLines[index]) continue;
     const match = lines[index].match(pattern);
     const value = match?.[2] ?? match?.[1];
-    if (value) {
+    // 空串也是已有赋值行，不能当作没找到，否则写入会插入重复键
+    if (value !== undefined) {
       matches.push({ index, sectionName, value });
     }
   }
