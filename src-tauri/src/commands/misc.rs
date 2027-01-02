@@ -1,4 +1,6 @@
 use crate::init_status::{InitErrorPayload, SkillsMigrationPayload};
+#[cfg(target_os = "windows")]
+use crate::services::tool_lifecycle_guard::ToolGuards;
 use indexmap::IndexSet;
 use regex::Regex;
 use std::collections::HashMap;
@@ -486,7 +488,51 @@ impl Default for ToolLifecycleCoordinator {
     }
 }
 
+/// 锁跟随实际执行的任务，不随进度通知一起克隆。
+struct ToolLifecycleRun {
+    progress: ToolLifecycleProgress,
+    #[cfg(target_os = "windows")]
+    guards: ToolGuards,
+}
+
+#[cfg(all(test, target_os = "windows"))]
+impl ToolLifecycleRun {
+    fn noop() -> Self {
+        Self {
+            progress: ToolLifecycleProgress::noop(),
+            guards: ToolGuards::acquire(&[]).unwrap(),
+        }
+    }
+}
+
 impl ToolLifecycleCoordinator {
+    async fn run_action<F>(
+        &self,
+        progress: ToolLifecycleProgress,
+        tools: Vec<&'static str>,
+        operation: F,
+    ) -> Result<(), String>
+    where
+        F: FnOnce(&[&str], &ToolLifecycleRun) -> Result<(), String> + Send + 'static,
+    {
+        let queued = progress.clone();
+        self.run_with_queue_notice(
+            tools,
+            move || queued.queued(),
+            move |tools| {
+                // 排队结束后、重新探测安装或修改文件前，检查上次运行留下的任务。
+                let run = ToolLifecycleRun {
+                    progress,
+                    #[cfg(target_os = "windows")]
+                    guards: ToolGuards::acquire(tools)?,
+                };
+                run.progress.running();
+                operation(tools, &run)
+            },
+        )
+        .await
+    }
+
     #[cfg(test)]
     async fn run<F>(&self, tools: Vec<&'static str>, operation: F) -> Result<(), String>
     where
@@ -1544,14 +1590,11 @@ pub async fn run_tool_lifecycle_action(
             return Err("This terminal installation method is disabled because it does not match your preferred terminal.".into());
         }
         let requested = vec![app_id];
-        let progress = ToolLifecycleProgress::from_app(app, &requested);
-        let queued = progress.clone();
         return TOOL_LIFECYCLE
-            .run_with_queue_notice(
+            .run_action(
+                ToolLifecycleProgress::from_app(app, &requested),
                 requested,
-                move || queued.queued(),
-                move |_| {
-                    progress.running();
+                move |_, run| {
                     // Channel-specific installers run on the host, independently of WSL.
                     if app_id != "claude-desktop" {
                         ensure_installation_scan_complete(app_id)?;
@@ -1615,7 +1658,7 @@ pub async fn run_tool_lifecycle_action(
                             windows_manager_batch(&command, manager, &resolved.launcher)?
                         }
                     };
-                    run_tool_lifecycle_silently(&command, "tool_install", &progress)
+                    run_tool_lifecycle_silently(&command, "tool_install", run)
                 },
             )
             .await;
@@ -1633,14 +1676,11 @@ pub async fn run_tool_lifecycle_action(
         if requested.len() != 1 || requested[0] != plan.tool {
             return Err("The uninstall plan does not match the selected tool.".into());
         }
-        let progress = ToolLifecycleProgress::from_app(app, &requested);
-        let queued = progress.clone();
         return TOOL_LIFECYCLE
-            .run_with_queue_notice(
+            .run_action(
+                ToolLifecycleProgress::from_app(app, &requested),
                 requested,
-                move || queued.queued(),
-                move |tools| {
-                    progress.running();
+                move |tools, run| {
                     for tool in tools {
                         let pref = wsl_shell_by_tool
                             .as_ref()
@@ -1665,7 +1705,7 @@ pub async fn run_tool_lifecycle_action(
                                     })
                             })
                             .flatten();
-                        tool_uninstall::uninstall(tool, pref, &plan, &progress)?;
+                        tool_uninstall::uninstall(tool, pref, &plan, run)?;
                         if let Some(saved) = removed_preference {
                             if let Err(err) =
                                 crate::settings::clear_cli_preference_if_unchanged(tool, &saved)
@@ -1706,15 +1746,12 @@ pub async fn run_tool_lifecycle_action(
     };
 
     // 排队结束后再探测安装目标，与执行一起持锁，避免读到另一升级的中间状态。
-    let progress = ToolLifecycleProgress::from_app(app, &requested);
-    let queued = progress.clone();
     let codex = requested.contains(&"codex");
     let result = TOOL_LIFECYCLE
-        .run_with_queue_notice(
+        .run_action(
+            ToolLifecycleProgress::from_app(app, &requested),
             requested,
-            move || queued.queued(),
-            move |tools| {
-                progress.running();
+            move |tools, run| {
                 #[cfg(target_os = "windows")]
                 let opencode_wsl =
                     if matches!(action, ToolLifecycleAction::Update) && tools == ["opencode"] {
@@ -1734,7 +1771,7 @@ pub async fn run_tool_lifecycle_action(
                         .as_ref()
                         .and_then(|prefs| prefs.get("opencode"));
                     let process = tool_uninstall::wsl_opencode_update_process(&distro, pref)?;
-                    let output = tool_lifecycle_progress::run_with_progress(process, &progress)
+                    let output = tool_lifecycle_progress::run_with_progress(process, run)
                         .map_err(|e| format!("Cannot start the OpenCode WSL update: {e}"))?;
                     return finish_lifecycle_output(&output);
                 }
@@ -1760,7 +1797,7 @@ pub async fn run_tool_lifecycle_action(
                         .ok_or("curl.exe is required to update Antigravity CLI.")?;
                     let script = agy_update_windows_script(Path::new(&plan.path), &curl)
                         .ok_or("Unsupported Windows architecture for Antigravity CLI updates.")?;
-                    return run_tool_lifecycle_powershell(&script, &progress);
+                    return run_tool_lifecycle_powershell(&script, run);
                 }
                 #[cfg(target_os = "windows")]
                 if let Some(plan) = update_plan
@@ -1775,11 +1812,11 @@ pub async fn run_tool_lifecycle_action(
                         &effective_path_os().unwrap_or_default(),
                     )
                     .ok_or("Cannot construct the selected Oh My Pi update process.")?;
-                    let output = tool_lifecycle_progress::run_with_progress(process, &progress)
+                    let output = tool_lifecycle_progress::run_with_progress(process, run)
                         .map_err(|error| format!("Cannot start the Oh My Pi update: {error}"))?;
                     return finish_lifecycle_output(&output);
                 }
-                run_tool_lifecycle_silently(&command_line, label, &progress)
+                run_tool_lifecycle_silently(&command_line, label, run)
             },
         )
         .await;
@@ -1799,7 +1836,7 @@ pub async fn run_tool_lifecycle_action(
 fn run_tool_lifecycle_silently(
     command_line: &str,
     _label: &str,
-    progress: &ToolLifecycleProgress,
+    run: &ToolLifecycleRun,
 ) -> Result<(), String> {
     use std::process::Command;
     // command_line 是 bash 风格脚本（含 `set -e` 与多行命令）；强制用 bash 执行，
@@ -1820,7 +1857,7 @@ fn run_tool_lifecycle_silently(
     }
     // npm / 官方安装脚本只认 HTTPS_PROXY 这类变量，不读设置里的全局代理。
     crate::services::claude_account::login::apply_global_proxy_env(&mut cmd);
-    let output = tool_lifecycle_progress::run_with_progress(cmd, progress)
+    let output = tool_lifecycle_progress::run_with_progress(cmd, run)
         .map_err(|e| format!("启动安装进程失败: {e}"))?;
     finish_lifecycle_output(&output)
 }
@@ -2237,7 +2274,7 @@ fn apply_windows_git_bash_env(cmd: &mut std::process::Command, effective_path: &
 fn run_tool_lifecycle_silently(
     command_line: &str,
     label: &str,
-    progress: &ToolLifecycleProgress,
+    run: &ToolLifecycleRun,
 ) -> Result<(), String> {
     // 每次调用使用独立目录，避免同进程并发升级时覆盖或删除另一工具的脚本。
     let script_dir = tempfile::Builder::new()
@@ -2254,7 +2291,7 @@ fn run_tool_lifecycle_silently(
     apply_windows_system_proxy_env(&mut command);
     apply_windows_git_bash_env(&mut command, &effective_path);
     apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
-    let output = tool_lifecycle_progress::run_with_progress(command, progress);
+    let output = tool_lifecycle_progress::run_with_progress(command, run);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动安装进程失败: {e}"))?)
 }
@@ -2262,10 +2299,7 @@ fn run_tool_lifecycle_silently(
 /// 静默执行一段 PowerShell 脚本：写成带 BOM 的 UTF-16LE `.ps1` 文件后用 `-File` 运行，
 /// 避免大段脚本受 cmd.exe 8191 字符命令行长度限制。脚本文件放在自动清理的临时目录里。
 #[cfg(target_os = "windows")]
-fn run_tool_lifecycle_powershell(
-    script: &str,
-    progress: &ToolLifecycleProgress,
-) -> Result<(), String> {
+fn run_tool_lifecycle_powershell(script: &str, run: &ToolLifecycleRun) -> Result<(), String> {
     let script_dir = tempfile::Builder::new()
         .prefix("cc_switch_lifecycle_")
         .tempdir()
@@ -2297,7 +2331,7 @@ fn run_tool_lifecycle_powershell(
     crate::services::claude_account::login::apply_global_proxy_env(&mut command);
     apply_windows_system_proxy_env(&mut command);
     apply_windows_curl_revocation_env(&mut command, script_dir.path(), &effective_path);
-    let output = tool_lifecycle_progress::run_with_progress(command, progress);
+    let output = tool_lifecycle_progress::run_with_progress(command, run);
 
     finish_lifecycle_output(&output.map_err(|e| format!("启动升级进程失败: {e}"))?)
 }
@@ -4075,6 +4109,28 @@ mod tests {
     }
     use std::path::{Path, PathBuf};
 
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
+    async fn lifecycle_coordinator_checks_for_surviving_tasks_before_writing() {
+        const TOOL: &str = "test-surviving-installer";
+        let previous = ToolGuards::acquire(&[TOOL]).unwrap();
+        let mut coordinator = ToolLifecycleCoordinator::default();
+        coordinator
+            .tools
+            .insert(TOOL, Arc::new(tokio::sync::Mutex::new(())));
+        let result = coordinator
+            .run_action(ToolLifecycleProgress::noop(), vec![TOOL], |_, _| {
+                panic!("a second installer must not start")
+            })
+            .await;
+        assert_eq!(result, Err("TOOL_ACTION_IN_PROGRESS".into()));
+        drop(previous);
+        coordinator
+            .run_action(ToolLifecycleProgress::noop(), vec![TOOL], |_, _| Ok(()))
+            .await
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn lifecycle_coordinator_serializes_writes_and_rejects_duplicate_tools() {
         let coordinator = Arc::new(ToolLifecycleCoordinator::default());
@@ -4260,8 +4316,8 @@ mod tests {
                 scope.spawn(move || {
                     let command = format!("@echo off\r\n>\"{}\" echo %~f0\r\n", output.display());
                     barrier.wait();
-                    let progress = ToolLifecycleProgress::noop();
-                    run_tool_lifecycle_silently(&command, "tool_update", &progress).unwrap();
+                    let run = ToolLifecycleRun::noop();
+                    run_tool_lifecycle_silently(&command, "tool_update", &run).unwrap();
                 });
             }
         });

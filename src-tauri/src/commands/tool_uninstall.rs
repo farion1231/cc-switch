@@ -155,7 +155,7 @@ pub(super) fn uninstall(
     tool: &str,
     pref: Option<&WslShellPreferenceInput>,
     confirmed: &ToolUninstallPlan,
-    progress: &ToolLifecycleProgress,
+    run: &ToolLifecycleRun,
 ) -> Result<(), String> {
     // Never execute a command supplied by the frontend or silently switch installations
     // while the dialog is open / this task is queued behind another lifecycle operation.
@@ -164,7 +164,7 @@ pub(super) fn uninstall(
         // Run the very process the re-derived plan describes (same shell and flag).
         let (current, process) = wsl_plan_and_process(tool, &distro, pref)?;
         validate_confirmed_plan(&current, confirmed)?;
-        let output = tool_lifecycle_progress::run_with_progress(process, progress)
+        let output = tool_lifecycle_progress::run_with_progress(process, run)
             .map_err(|e| format!("Cannot start WSL uninstall: {e}"))?;
         return finish_lifecycle_output(&output);
     }
@@ -182,13 +182,13 @@ pub(super) fn uninstall(
     if current.native {
         remove_native_files(inst, &removals)?;
     } else {
-        run_package_uninstall(&current.command, progress)?;
+        run_package_uninstall(&current.command, run)?;
     }
     // Some managers return zero even if the selected package was not removed.
     verify_removed(tool, &current.path)
 }
 
-fn run_package_uninstall(command: &str, progress: &ToolLifecycleProgress) -> Result<(), String> {
+fn run_package_uninstall(command: &str, run: &ToolLifecycleRun) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let batch = format!(
         "@chcp 65001>nul\r\n@echo off\r\n{}\r\nexit /b %errorlevel%",
@@ -196,7 +196,7 @@ fn run_package_uninstall(command: &str, progress: &ToolLifecycleProgress) -> Res
     );
     #[cfg(target_os = "windows")]
     let command = batch.as_str();
-    run_tool_lifecycle_silently(command, "tool_uninstall", progress)
+    run_tool_lifecycle_silently(command, "tool_uninstall", run)
 }
 
 fn validate_confirmed_plan(
@@ -1431,7 +1431,7 @@ mod tests {
             assert!(!plan.command.contains(r"\\?\"));
             assert!(!marker.exists(), "planning must not execute npm");
 
-            run_package_uninstall(&plan.command, &ToolLifecycleProgress::noop())
+            run_package_uninstall(&plan.command, &ToolLifecycleRun::noop())
                 .expect("PATH npm.cmd should execute via batch call");
             assert_eq!(std::fs::read_to_string(marker).unwrap().trim(), arguments);
             return;
@@ -1813,7 +1813,7 @@ mod tests {
             )
             .unwrap();
             let plan = plan_for_install("openclaw", &installation(&entry)).unwrap();
-            let result = run_package_uninstall(&plan.command, &ToolLifecycleProgress::noop());
+            let result = run_package_uninstall(&plan.command, &ToolLifecycleRun::noop());
             assert_eq!(result.is_ok(), exit_code == 0);
             assert_eq!(marker.exists(), exit_code == 0);
         }

@@ -1528,11 +1528,10 @@ export function useToolManagement(
                     });
                   } else succeeded += 1;
                 } catch (error) {
-                  failures.push({
-                    toolName,
-                    detail: actionError(error),
-                    soft: false,
-                  });
+                  const detail = actionError(error);
+                  // A busy tool blocks every copy; let the outer handler report it once.
+                  if (detail === "TOOL_ACTION_IN_PROGRESS") throw error;
+                  failures.push({ toolName, detail, soft: false });
                 }
               }
               // The lifecycle lock is per tool. Run its confirmed copies in order.
@@ -1609,9 +1608,11 @@ export function useToolManagement(
                     succeeded += 1;
                   }
                 } catch (error) {
+                  const detail = actionError(error);
+                  if (detail === "TOOL_ACTION_IN_PROGRESS") throw error;
                   failures.push({
                     toolName,
-                    detail: `${plan.path}: ${actionError(error)}`,
+                    detail: `${plan.path}: ${detail}`,
                     soft: false,
                   });
                 }
