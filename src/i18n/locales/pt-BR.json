@@ -550,6 +550,28 @@
         "title": "Sincronização em Nuvem",
         "description": "Sincronizar dados entre dispositivos via WebDAV"
       },
+      "safeguards": {
+        "title": "Classificador de Segurança do Modo Automático",
+        "description": "Responder às verificações de segurança do lado do servidor do Claude Code (safeguards) no modo automático com um modelo de terceiros ao usar o proxy local",
+        "enabled": "Ativar classificador de segurança local",
+        "enabledDescription": "Quando ativado, a rota do proxy local omite a substituição CLAUDE_CODE_AUTO_MODE_SERVER=0 nas configurações do Claude e revisa cada chamada de ferramenta com o modelo escolhido. O modo direto ainda aplica a configuração do próprio provedor.",
+        "provider": "Provedor do classificador",
+        "providerPlaceholder": "Selecione um provedor Claude",
+        "apiFormat": "Tipo de interface",
+        "model": "Modelo do classificador",
+        "modelPlaceholder": "ex.: claude-haiku-4-5 ou ID de modelo de terceiros",
+        "timeoutSecs": "Tempo limite (segundos)",
+        "timeoutSecsPlaceholder": "25",
+        "transcriptChars": "Orçamento da transcrição (caracteres)",
+        "transcriptCharsPlaceholder": "24000",
+        "prompt": "Instruções personalizadas do classificador",
+        "promptPlaceholder": "Deixe vazio para usar a política de segurança integrada",
+        "hint": "Suporta provedores Anthropic, OpenAI Chat e OpenAI Responses. Provedores OAuth gerenciados (Codex / xAI / Copilot), provedores Gemini Native e provedores sem URL base e chave de API estática não podem ser selecionados como classificador.",
+        "providerUnsupportedOAuth": "Provedores OAuth gerenciados não podem ser usados como classificador",
+        "providerUnsupportedCredentials": "Configure primeiro uma URL base e uma chave de API estática",
+        "providerUnsupportedApiFormat": "A interface Gemini Native não é suportada",
+        "saveFailed": "Falha ao salvar as configurações do classificador de segurança: {{error}}"
+      },
       "rectifier": {
         "title": "Retificador",
         "description": "Corrigir automaticamente problemas de compatibilidade de solicitações de API",

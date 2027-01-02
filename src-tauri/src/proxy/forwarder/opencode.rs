@@ -14,7 +14,7 @@ use crate::proxy::{
 /// rejected with `400 MissingSessionID`. Claude Code and Codex already send
 /// headers the gateway recognises, Claude Desktop does not - the proxy fills
 /// the gap (see the injection site in `forward`).
-pub(super) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
+pub(crate) fn is_opencode_upstream(upstream_host: Option<&str>) -> bool {
     host_is_in_domain(upstream_host, "opencode.ai")
 }
 
@@ -99,7 +99,7 @@ pub(super) fn should_disable_classifier_thinking(
 /// Since 2026-12-23 it answers GOAT / Pro / Max plan requests that carry no
 /// session id with `400 session_id_required`
 /// (<https://commandcode.ai/docs/provider>).
-pub(super) fn is_command_code_upstream(upstream_host: Option<&str>) -> bool {
+pub(crate) fn is_command_code_upstream(upstream_host: Option<&str>) -> bool {
     host_is_in_domain(upstream_host, "commandcode.ai")
 }
 
@@ -123,7 +123,7 @@ fn host_is_in_domain(authority: Option<&str>, domain: &str) -> bool {
 /// it must not change between the turns of a conversation. Claude Desktop hands
 /// CC Switch a fresh id on every request, which defeats that; hashing the
 /// conversation prefix keeps the id stable while still separating conversations.
-pub(super) fn conversation_fingerprint(body: &Value) -> Option<String> {
+pub(crate) fn conversation_fingerprint(body: &Value) -> Option<String> {
     let mut hasher = Sha256::new();
     let mut fed = false;
     if let Some(system) = body.get("system") {
@@ -151,7 +151,7 @@ pub(super) fn conversation_fingerprint(body: &Value) -> Option<String> {
 
 /// A stable session header the client already sends and the gateway recognises
 /// natively (Claude Code, Codex). Checked before deriving an id of our own.
-pub(super) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
+pub(crate) fn native_session_header(headers: &http::HeaderMap) -> Option<&str> {
     first_non_blank_header(
         headers,
         &[
@@ -192,7 +192,7 @@ pub(super) const COMMAND_CODE_SESSION_HEADERS: &[&str] = &[
 /// their requests stay untouched. What still needs one is Claude Desktop's
 /// availability probe, and Codex converted to Anthropic, whose session headers
 /// are stripped on the way out.
-pub(super) fn fill_command_code_session(outbound: &mut http::HeaderMap, session: Option<String>) {
+pub(crate) fn fill_command_code_session(outbound: &mut http::HeaderMap, session: Option<String>) {
     if first_non_blank_header(outbound, COMMAND_CODE_SESSION_HEADERS).is_some() {
         return;
     }
@@ -204,7 +204,7 @@ pub(super) fn fill_command_code_session(outbound: &mut http::HeaderMap, session:
 /// Pick the session id to send, most stable identity first: a native
 /// session header the client already sends, the client-provided session id, the
 /// conversation fingerprint, then the generated id.
-pub(super) fn pick_gateway_session<'a>(
+pub(crate) fn pick_gateway_session<'a>(
     native: Option<&'a str>,
     client_provided: Option<&'a str>,
     fingerprint: Option<&'a str>,

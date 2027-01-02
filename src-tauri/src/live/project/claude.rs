@@ -63,6 +63,7 @@ impl ClaudeProjection {
                     .or_insert(key);
             }
         }
+
         projection
     }
 

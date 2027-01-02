@@ -85,6 +85,8 @@ pub struct RequestContext {
     /// 用量记录用这个 ID，不按响应现算。Antigravity 的 genai 请求由 `labels` 拼出
     /// `agy:<会话>:<步骤>`，和会话日志导入的 ID 一样，两边才不会各记一份。
     pub usage_request_id: Option<String>,
+    /// Claude Code auto mode 服务端安全检查请求（`/v1/messages` 带 `safeguards`）。
+    pub safeguards: Option<super::safeguards::SafeguardsRequest>,
 }
 
 impl RequestContext {
@@ -244,6 +246,17 @@ impl RequestContext {
             }
         };
 
+        let client_provided_session_id = session_result.client_provided.then(|| session_id.clone());
+        let safeguards = crate::settings::safeguards_classifier().and_then(|classifier_config| {
+            super::safeguards::extract_request_with_options(
+                body,
+                headers,
+                client_provided_session_id.as_deref(),
+                &privacy_filter_config,
+                super::safeguards::transcript_budget(&classifier_config),
+            )
+        });
+
         Ok(Self {
             start_time,
             app_config,
@@ -269,6 +282,7 @@ impl RequestContext {
             privacy_filter_config,
             is_stack,
             usage_request_id: None,
+            safeguards,
         })
     }
 
@@ -355,7 +369,13 @@ impl RequestContext {
     /// 计算请求延迟（毫秒）
     #[inline]
     pub fn latency_ms(&self) -> u64 {
-        self.start_time.elapsed().as_millis() as u64
+        let elapsed = self.start_time.elapsed().as_millis() as u64;
+        let classifier_wait = self
+            .safeguards
+            .as_ref()
+            .map(|request| request.classifier_wait_ms())
+            .unwrap_or(0);
+        elapsed.saturating_sub(classifier_wait)
     }
 
     /// 获取流式超时配置

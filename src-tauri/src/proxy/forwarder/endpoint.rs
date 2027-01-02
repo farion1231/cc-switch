@@ -133,7 +133,7 @@ pub(super) fn build_copilot_unversioned_url(base_url: &str, endpoint: &str) -> S
     )
 }
 
-pub(super) fn rewrite_claude_transform_endpoint(
+pub(crate) fn rewrite_claude_transform_endpoint(
     endpoint: &str,
     api_format: &str,
     is_copilot: bool,
@@ -221,7 +221,7 @@ pub(super) fn merge_query_params(
     }
 }
 
-pub(super) fn append_query_to_full_url(base_url: &str, query: Option<&str>) -> String {
+pub(crate) fn append_query_to_full_url(base_url: &str, query: Option<&str>) -> String {
     match query {
         Some(query) if !query.is_empty() => {
             if base_url.contains('?') {
