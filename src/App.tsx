@@ -93,6 +93,7 @@ import {
   type SettingsSection,
   type View,
 } from "@/lib/navigation";
+import { SkillInstallSessionProvider } from "@/components/skills/SkillInstallSession";
 import { Sidebar } from "@/components/shell/Sidebar";
 import { SESSION_APP_IDS } from "@/components/sessions/utils";
 import { useUpdate } from "@/contexts/UpdateContext";
@@ -2112,18 +2113,20 @@ function App() {
               }}
             />
           )}
-          <div
-            key={
-              currentView === "settings"
-                ? "settings"
-                : isAppPage(currentView)
-                  ? "app"
-                  : currentView
-            }
-            className="flex min-h-0 flex-1 flex-col"
-          >
-            <Suspense fallback={<PageLoading />}>{renderContent()}</Suspense>
-          </div>
+          <SkillInstallSessionProvider>
+            <div
+              key={
+                currentView === "settings"
+                  ? "settings"
+                  : isAppPage(currentView)
+                    ? "app"
+                    : currentView
+              }
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <Suspense fallback={<PageLoading />}>{renderContent()}</Suspense>
+            </div>
+          </SkillInstallSessionProvider>
           <AutoUpdatePrompt />
         </main>
       </div>

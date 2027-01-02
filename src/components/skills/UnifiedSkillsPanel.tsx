@@ -94,6 +94,12 @@ import { SkillRestoreDialog } from "./SkillRestoreDialog";
 import { SkillsStorageSheet } from "./SkillsStorageSheet";
 import { useSkillsResync } from "./useSkillsResync";
 import { useSkillInstallTargets } from "./useSkillInstallTargets";
+import { useSkillInstallQueue } from "./useSkillInstallQueue";
+import {
+  useSkillInstallSession,
+  type WriteFailure,
+} from "./SkillInstallSession";
+import { SkillInstallTasks } from "./SkillInstallTasks";
 import { describeRepoFailures } from "./repoFailures";
 import { repoWebUrl } from "./repoUrl";
 import type { ZipSkippedSkill } from "@/lib/api/skills";
@@ -110,10 +116,6 @@ const matrixMinWidth = (appCount: number) =>
 type SkillsView = "installed" | "repos" | "skillssh";
 type StatusFilter = "all" | "updates" | "none" | `app:${AppId}`;
 
-interface WriteFailure {
-  desired: boolean;
-  error: string;
-}
 const failKey = (id: string, app: AppId) => `${id}\u0000${app}`;
 
 type ConfirmState =
@@ -192,7 +194,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [fails, setFails] = useState<Record<string, WriteFailure>>({});
+  const { fails, setFails } = useSkillInstallSession();
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
@@ -480,6 +482,8 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       else next[key] = { desired, error: extractErrorMessage(error) };
       return next;
     });
+
+  const queue = useSkillInstallQueue(installTo, recordResult);
 
   const recordEnableFailures = (
     failures: Array<{ id: string; app: AppId; error: unknown }>,
@@ -1138,6 +1142,7 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
       }
       actions={
         <>
+          <SkillInstallTasks queue={queue} onShowInstalled={showInstalled} />
           {headerRefresh}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -1567,11 +1572,10 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               visibleAppIds={appIds}
               installTargets={targets}
               onInstallTargetsChange={setTargets}
-              installTo={installTo}
+              queue={queue}
               onShowInstalled={showInstalled}
               onOpenRepoManager={() => setRepoManagerOpen(true)}
               onOpenSkillsSh={() => setView("skillssh")}
-              onEnableFailures={recordEnableFailures}
             />
           </div>
         )}
@@ -1587,10 +1591,9 @@ const UnifiedSkillsPanel: React.FC<UnifiedSkillsPanelProps> = ({
               visibleAppIds={appIds}
               installTargets={targets}
               onInstallTargetsChange={setTargets}
-              installTo={installTo}
+              queue={queue}
               onShowInstalled={showInstalled}
               onOpenRepoManager={() => setRepoManagerOpen(true)}
-              onEnableFailures={recordEnableFailures}
               onSkillsShRefreshChange={handleSkillsShRefreshChange}
             />
           </div>
