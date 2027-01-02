@@ -190,6 +190,11 @@ const AuthCenterPanel = lazy(() =>
     default: m.AuthCenterPanel,
   })),
 );
+const AdePage = lazy(() =>
+  import("@/components/ade/AdePage").then((m) => ({
+    default: m.AdePage,
+  })),
+);
 const AppsPage = lazy(() =>
   import("@/components/apps/AppsPage").then((m) => ({ default: m.AppsPage })),
 );
@@ -2040,6 +2045,13 @@ function App() {
             appId={sessionsAppFilter}
             fromApp={activeApp}
             onOpenTerminalSettings={() => openSettings("general")}
+          />
+        );
+      case "ade":
+        return (
+          <AdePage
+            onOpenApps={() => setCurrentView("apps")}
+            onOpenApp={selectApp}
           />
         );
       case "apps":

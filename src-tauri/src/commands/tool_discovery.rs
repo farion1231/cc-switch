@@ -704,7 +704,7 @@ fn tool_search_paths(tool: &str) -> ToolSearchPaths {
     paths
 }
 
-pub(super) fn build_tool_search_paths(tool: &str) -> Vec<PathBuf> {
+pub(crate) fn build_tool_search_paths(tool: &str) -> Vec<PathBuf> {
     tool_search_paths(tool).dirs.into_iter().collect()
 }
 

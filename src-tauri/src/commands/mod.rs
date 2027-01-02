@@ -1,3 +1,4 @@
+mod ade;
 mod agy_account;
 mod auth;
 mod balance;
@@ -20,7 +21,7 @@ mod hermes;
 mod import_export;
 mod kimi_oauth;
 mod mcp;
-mod misc;
+pub(crate) mod misc;
 mod model_fetch;
 pub(crate) mod official_cards_sync;
 mod omo;
@@ -43,7 +44,7 @@ mod stepcode_account;
 mod stream_check;
 mod subscription;
 mod sync_support;
-mod terminal_launch;
+pub(crate) mod terminal_launch;
 mod xai_oauth;
 
 mod s3_sync;
@@ -58,6 +59,7 @@ mod provider_concurrency_tests;
 #[cfg(test)]
 mod startup_tests;
 
+pub use ade::*;
 pub use agy_account::*;
 pub use auth::*;
 pub use balance::*;

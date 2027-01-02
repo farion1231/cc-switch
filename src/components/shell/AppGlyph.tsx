@@ -27,7 +27,7 @@ export const APP_DISPLAY_NAME: Record<AppId, string> = {
   stepcode: "Step Code",
 };
 
-const APP_ICON_NAME: Record<AppId, string> = {
+export const APP_ICON_NAME: Record<AppId, string> = {
   claude: "claude",
   "claude-desktop": "claude",
   codex: "openai",

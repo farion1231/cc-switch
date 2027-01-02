@@ -2811,6 +2811,152 @@ fn launch_terminal_with_script(
     }
 }
 
+/// 无头 CLI 进程启动前准备好的供应商隔离参数、环境变量与临时文件（ADE Teamwork 复用）。
+#[derive(Debug, Default)]
+pub(crate) struct HeadlessProviderEnv {
+    pub args: Vec<String>,
+    pub env: Vec<(String, Option<String>)>,
+    pub proxy_env: Vec<(String, String)>,
+    pub cleanup: Vec<PathBuf>,
+}
+
+/// 复用终端启动的凭据隔离逻辑，但不打开外部终端窗口。
+/// 仅在指定了具体供应商卡片（非 `__active__`）时调用；`__active__` 直接继承应用当前生效配置。
+pub(crate) async fn prepare_headless_provider_env(
+    state: &crate::store::AppState,
+    copilot_auth: Option<&crate::commands::CopilotAuthState>,
+    app_type: &AppType,
+    provider: &crate::provider::Provider,
+) -> Result<HeadlessProviderEnv, String> {
+    let mut launch = match app_type {
+        AppType::Agy => agy_terminal_launch(provider)?,
+        AppType::Copilot => {
+            let account = match copilot_auth {
+                Some(auth) => copilot_bound_account(auth, provider).await?,
+                None => None,
+            };
+            copilot_terminal_launch(provider, account)?
+        }
+        AppType::Codex => codex_terminal_launch(state.db.as_ref(), provider)?,
+        AppType::GrokBuild => grok_terminal_launch(state.db.as_ref(), provider)?,
+        AppType::Claude => {
+            use crate::services::provider::claude_official::{terminal_account, AccountTerminal};
+            match terminal_account(provider)? {
+                Some(AccountTerminal::Dir(config_dir)) => {
+                    crate::services::claude_account::sync_shared(&config_dir);
+                    claude_account_terminal_launch(Some(config_dir))
+                }
+                Some(AccountTerminal::Default) => {
+                    crate::services::provider::claude_official::ensure_default_terminal_is_official(
+                        &state.db,
+                    )?;
+                    claude_account_terminal_launch(None)
+                }
+                None => {
+                    let env_vars =
+                        extract_env_vars_from_config(&provider.settings_config, app_type);
+                    let drops = crate::services::provider::claude_switch_drops(
+                        state,
+                        &provider.settings_config,
+                    )
+                    .unwrap_or_else(|e| {
+                        log::warn!("计算无头启动要挡住的 live 键失败，按原样启动: {e}");
+                        Default::default()
+                    });
+                    claude_terminal_launch(&env_vars, &provider.id, &provider.name, &drops)?
+                }
+            }
+        }
+        AppType::Gemini => {
+            if provider.has_official_category() {
+                ProviderLaunch {
+                    title: "Starting Gemini CLI with official login",
+                    detail: None,
+                    program: "gemini",
+                    args: Vec::new(),
+                    batch_command: "gemini".to_string(),
+                    env: vec![("GEMINI_API_KEY", None), ("GOOGLE_GEMINI_BASE_URL", None)],
+                    batch_vars: Vec::new(),
+                    cleanup: Vec::new(),
+                    proxy_env: Vec::new(),
+                }
+            } else {
+                let extracted = extract_env_vars_from_config(&provider.settings_config, app_type);
+                let mut env: Vec<(&'static str, Option<String>)> = Vec::new();
+                for (key, value) in extracted {
+                    match key.as_str() {
+                        "GEMINI_API_KEY" => env.push(("GEMINI_API_KEY", Some(value))),
+                        "GOOGLE_GEMINI_BASE_URL" => {
+                            env.push(("GOOGLE_GEMINI_BASE_URL", Some(value)))
+                        }
+                        "GEMINI_MODEL" => env.push(("GEMINI_MODEL", Some(value))),
+                        _ => {}
+                    }
+                }
+                ProviderLaunch {
+                    title: "Starting Gemini CLI with provider env",
+                    detail: None,
+                    program: "gemini",
+                    args: Vec::new(),
+                    batch_command: "gemini".to_string(),
+                    env,
+                    batch_vars: Vec::new(),
+                    cleanup: Vec::new(),
+                    proxy_env: Vec::new(),
+                }
+            }
+        }
+        _ => {
+            return Ok(HeadlessProviderEnv::default());
+        }
+    };
+
+    add_global_proxy_env(
+        &mut launch,
+        app_type,
+        card_env_keys(provider),
+        crate::proxy::http_client::get_current_proxy_url().as_deref(),
+    );
+
+    let mut env: Vec<(String, Option<String>)> = launch
+        .env
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+
+    // Gemini / other generic cards may have extra env keys beyond the &'static str table.
+    if *app_type == AppType::Gemini && !provider.has_official_category() {
+        for (key, value) in extract_env_vars_from_config(&provider.settings_config, app_type) {
+            if !env.iter().any(|(existing, _)| existing == &key) {
+                env.push((key, Some(value)));
+            }
+        }
+    }
+
+    Ok(HeadlessProviderEnv {
+        args: launch.args,
+        env,
+        proxy_env: launch
+            .proxy_env
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+        cleanup: launch.cleanup,
+    })
+}
+
+/// 供 ADE 使用：只给该进程补充全局代理环境变量（不覆盖已存在的键）。
+pub(crate) fn ade_global_proxy_env(app_type: &AppType) -> Vec<(String, String)> {
+    let Some(proxy_url) = crate::proxy::http_client::get_current_proxy_url() else {
+        return Vec::new();
+    };
+    let go_client = *app_type == AppType::Agy;
+    crate::services::claude_account::login::global_proxy_env(&proxy_url, go_client, |_| go_client)
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
