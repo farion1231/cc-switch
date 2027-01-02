@@ -160,6 +160,7 @@ describe("buildTurns · 6 份契约 fixture", () => {
     expect(turns[0].leadingEvents.map((e) => e.block.kind)).toEqual([
       "model_change",
       "thinking_level",
+      "cold_storage",
     ]);
     const userBash = turns[2];
     expect(userBash.question).toBeUndefined();

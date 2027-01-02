@@ -8,6 +8,7 @@ import {
   ProviderList,
   type SwitchModeProps,
 } from "@/components/providers/ProviderList";
+import { FullScreenPanel } from "@/components/common/FullScreenPanel";
 import { hermesKeys } from "@/hooks/useHermes";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";
@@ -1126,6 +1127,40 @@ describe("ProviderList Component", () => {
     expect(screen.getByTestId("provider-card-other")).toBeInTheDocument();
   });
 
+  it("ignores list search shortcuts while a full-screen panel is open", () => {
+    const provider = createProvider({ id: "alpha", name: "Alpha Labs" });
+    useDragSortMock.mockReturnValue({
+      sortedProviders: [provider],
+      sensors: [],
+      handleDragEnd: vi.fn(),
+    });
+
+    renderWithQueryClient(
+      <>
+        <ProviderList
+          providers={{ alpha: provider }}
+          currentProviderId=""
+          appId="claude"
+          onSwitch={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onDuplicate={vi.fn()}
+          onOpenWebsite={vi.fn()}
+        />
+        <FullScreenPanel isOpen title="Edit provider" onClose={vi.fn()}>
+          <input aria-label="Provider name" />
+        </FullScreenPanel>
+      </>,
+    );
+
+    fireEvent.keyDown(window, { key: "f", metaKey: true });
+
+    expect(
+      screen.queryByPlaceholderText("Search name, notes, or URL..."),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("provider-card-alpha")).toBeInTheDocument();
+  });
+
   it("does not manufacture a Pi selection summary card", async () => {
     server.use(
       http.post(`${TAURI_ENDPOINT}/get_pi_current_state`, () =>
@@ -1299,7 +1334,7 @@ describe("ProviderList Component", () => {
     );
 
     // 读到 Pi 当前配置之前不能改
-    const enable = await screen.findByTestId("add-inactive-pi");
+    const enable = await screen.findByTestId("enable-inactive-pi");
     await waitFor(() => expect(enable).toBeEnabled());
     fireEvent.click(enable);
     expect(onSwitch).toHaveBeenCalledWith(provider);
@@ -1343,7 +1378,7 @@ describe("ProviderList Component", () => {
         .at(-1);
       expect(latestCardProps).toMatchObject({
         isCurrent: false,
-        presentation: { buttons: [{ key: "add" }] },
+        presentation: { buttons: [{ key: "enable" }] },
       });
       expect(latestCardProps.presentation.deleteDisabledReason).toBe(
         "pi.current.stateUnavailableHint",

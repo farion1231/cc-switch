@@ -17,17 +17,20 @@ describe("APP_SPECS matches the backend AppType::spec", () => {
       localProxy: caps.localProxy,
       routeMode: caps.routeMode,
       stack: caps.stack,
+      desktopApp: caps.desktopApp,
+      restartToApply: caps.restartToApply,
     }).toEqual(spec);
   });
 });
 
-// 路由设置的「使用中」列表按这个顺序，和后端 route_mode_apps 一致，Claude Desktop 在最后。
-it("orders route-mode apps with Claude Desktop last", () => {
+// 路由设置的「使用中」列表按这个顺序，和后端 route_mode_apps 一致：本地路由的在前，Claude Desktop 在最后。
+it("orders route-mode apps with local-proxy apps first", () => {
   expect(ROUTE_MODE_APP_IDS).toEqual([
     "claude",
     "codex",
     "gemini",
     "grokbuild",
+    "agy",
     "claude-desktop",
   ]);
 });

@@ -1,5 +1,11 @@
 import { http, HttpResponse } from "msw";
 import type { AppId } from "@/lib/api/types";
+import { APP_IDS } from "@/config/appSpecs";
+import {
+  disabledFeaturesAfter,
+  isFeatureSwitchedOn,
+  type FeatureId,
+} from "@/config/features";
 import type { Provider, Settings } from "@/types";
 import {
   addProvider,
@@ -44,10 +50,78 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
+  // Codex 表单打开时探测上游目录。默认当作支持，避免没写这条的用例被未处理请求拖失败。
+  http.post("http://tauri.local/probe_codex_remote_model_catalog", () =>
+    HttpResponse.json("supported"),
+  ),
+  http.post("http://tauri.local/get_qoder_auth_status", () =>
+    HttpResponse.json({ installed: true, loggedIn: false }),
+  ),
   http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
     success(JSON.stringify({})),
   ),
+  http.post(`${TAURI_ENDPOINT}/fetch_modelinfo_dev`, () =>
+    success({
+      models: JSON.stringify({ object: "list", data: [] }),
+      vendors: JSON.stringify({ object: "list", data: [] }),
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/record_models_dev_sync_result`, () =>
+    success(0),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_models_dev_sync_config`, () =>
+    success({
+      configPath: "C:/Users/test/.cc-switch/model-pricing.json",
+      config: {
+        source: "models.dev",
+        autoSyncEnabled: true,
+        includeCommonModels: true,
+        selectedModelKeys: [],
+        excludedCommonModelKeys: [],
+        lastSyncAt: null,
+        lastSyncError: null,
+      },
+    }),
+  ),
   http.post(`${TAURI_ENDPOINT}/get_migration_result`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/export_usage_data`, async ({ request }) => {
+    const { format } = await withJson<{ format?: string }>(request);
+    const resolved = format === "csv" ? "csv" : "xlsx";
+    return success({
+      filePath: `/tmp/cc-switch-usage.${resolved}`,
+      format: resolved,
+      recordCount: 0,
+    });
+  }),
+  http.post(`${TAURI_ENDPOINT}/save_usage_poster`, () =>
+    success("/tmp/cc-switch-wrapped.png"),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_usage_first_date`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_usage_hour_distribution`, () =>
+    success({
+      from: null,
+      hours: Array.from({ length: 24 }, (_, hour) => ({
+        hour,
+        tokens: 0,
+        requests: 0,
+      })),
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_agent_activity_summary`, () =>
+    success({
+      from: null,
+      totals: [],
+      mcpServers: 0,
+      mcpTotal: 0,
+      skills: 0,
+      skillsUsedOnceOrTwice: 0,
+      scanning: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_usage_summary_by_app`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_usage_trends`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_model_stats`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_provider_stats`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_skills_migration_result`, () =>
     success(null),
   ),
@@ -133,7 +207,7 @@ export const handlers = [
 
     const newId = provider.id ?? `mock-${Date.now()}`;
     addProvider(app, { ...provider, id: newId });
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   // 编辑器显示：测试里没有真实的 live 文件，关键字段直接取这一行（等于切到它之后的
@@ -154,13 +228,13 @@ export const handlers = [
       app: AppId;
     }>(request);
     updateProvider(app, provider);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   http.post(`${TAURI_ENDPOINT}/delete_provider`, async ({ request }) => {
     const { id, app } = await withJson<{ id: string; app: AppId }>(request);
     deleteProvider(app, id);
-    return success(true);
+    return success({ clientConfigChanged: false });
   }),
 
   http.post(`${TAURI_ENDPOINT}/add_provider_to_live_config`, () =>
@@ -261,6 +335,8 @@ export const handlers = [
 
   // Skills / 用量：新加的只读或重投影命令，测试里默认都成功
   http.post(`${TAURI_ENDPOINT}/resync_skills_to_apps`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_missing_skills`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/remove_missing_skills`, () => success([])),
   http.post(`${TAURI_ENDPOINT}/get_cc_switch_skills_dir`, () =>
     success("/home/test/.cc-switch/skills"),
   ),
@@ -283,17 +359,64 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/get_session_usage_last_sync`, () =>
     success(null),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_grok_desktop_usage_status`, () =>
+    success({ available: false, enabled: true, blocked: false }),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/restart_app`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/get_settings`, () => success(getSettings())),
+  http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_targets`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/sync_copilot_vscode`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_sync_status`, () =>
+    success({ pending: false, error: null }),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/check_env_conflicts`, () => success([])),
 
   http.post(`${TAURI_ENDPOINT}/save_settings`, async ({ request }) => {
     const { settings } = await withJson<{ settings: Settings }>(request);
-    setSettings(settings);
+    // 和后端一样：启用名单、功能开关只能经各自的命令改，整份保存带来的值不算
+    setSettings({
+      ...settings,
+      managedApps: getSettings().managedApps,
+      disabledFeatures: getSettings().disabledFeatures,
+    });
     return success(true);
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/set_feature_enabled`, async ({ request }) => {
+    const { feature, enabled } = await withJson<{
+      feature: FeatureId;
+      enabled: boolean;
+    }>(request);
+    const current = getSettings();
+    if (isFeatureSwitchedOn(current, feature) === enabled)
+      return success(false);
+    setSettings({
+      disabledFeatures: disabledFeaturesAfter(current, feature, enabled),
+    });
+    return success(true);
+  }),
+
+  // 不是全新安装：前端改走 set_app_managed / set_feature_enabled
+  http.post(`${TAURI_ENDPOINT}/complete_initial_setup`, () => success(false)),
+  http.post(`${TAURI_ENDPOINT}/get_apps_in_use`, () => success([])),
+
+  http.post(`${TAURI_ENDPOINT}/set_app_managed`, async ({ request }) => {
+    const { app, managed } = await withJson<{ app: string; managed: boolean }>(
+      request,
+    );
+    const current = getSettings().managedApps ?? [...APP_IDS];
+    if (current.includes(app) === managed) {
+      return success({ changed: false, exitedRouteMode: false });
+    }
+    setSettings({
+      managedApps: APP_IDS.filter((id) =>
+        id === app ? managed : current.includes(id),
+      ),
+    });
+    return success({ changed: true, exitedRouteMode: false });
   }),
 
   http.post(
@@ -381,7 +504,25 @@ export const handlers = [
       defaultProviderId: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/get_omp_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_stepcode_current_state`, () =>
+    success({
+      enabledProviderIds: [],
+      defaultProviderId: null,
+      defaultModel: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/set_stepcode_default_model`, () =>
+    success(true),
+  ),
 
+  // 默认未配置全局代理：供应商代理字段可编辑
+  http.post(`${TAURI_ENDPOINT}/get_global_proxy_url`, () => success(null)),
   // Proxy status (for SettingsPage / ProxyPanel hooks)
   http.post(`${TAURI_ENDPOINT}/get_proxy_status`, () =>
     success({
@@ -408,6 +549,10 @@ export const handlers = [
   ),
 
   http.post(`${TAURI_ENDPOINT}/set_proxy_stack_member`, () => success(null)),
+
+  http.post(`${TAURI_ENDPOINT}/set_proxy_stack_role_bindings`, () =>
+    success(null),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/codex_forces_multi_agent_v2`, () =>
     success(false),
@@ -519,6 +664,11 @@ export const handlers = [
   ),
   // 应用页页头的「提示词：X ›」会读各应用的提示词列表
   http.post(`${TAURI_ENDPOINT}/get_prompts`, () => success({})),
+  http.post(`${TAURI_ENDPOINT}/get_current_prompt_file_content`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_shared_prompts`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_shared_prompt_issues`, () => success([])),
   http.post(
     `${TAURI_ENDPOINT}/get_prompt_file_location`,
     async ({ request }) => {
@@ -537,6 +687,7 @@ export const handlers = [
       });
     },
   ),
+  http.post(`${TAURI_ENDPOINT}/open_prompt_folder`, () => success(true)),
   http.post(`${TAURI_ENDPOINT}/get_claude_desktop_status`, () =>
     success({
       supported: true,
@@ -546,6 +697,34 @@ export const handlers = [
       staleRawModels: false,
       missingRouteMappings: false,
       gatewayTokenConfigured: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_agy_admin_gateway_path`, () =>
+    success(null),
+  ),
+
+  http.post(`${TAURI_ENDPOINT}/get_agy_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_dsh_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_opencode_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory`, async ({ request }) => {
@@ -582,8 +761,23 @@ export const handlers = [
   // Read on mount by settings, provider and account components. Values are what
   // a fresh install with nothing signed in or configured returns.
   http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
-    success({ enabled: false, filterToolResults: false }),
+    success({
+      enabled: false,
+      filterToolResults: false,
+      customRules: [],
+      builtinOverrides: {},
+    }),
   ),
+  http.post(`${TAURI_ENDPOINT}/set_privacy_filter_config`, () => success(true)),
+  http.post(`${TAURI_ENDPOINT}/get_privacy_filter_builtin_rules`, () =>
+    success([]),
+  ),
+  http.post(`${TAURI_ENDPOINT}/preview_privacy_filter`, async ({ request }) => {
+    const { sampleText = "" } = await withJson<{ sampleText?: string }>(
+      request,
+    );
+    return success({ redacted: sampleText, count: 0, errors: [] });
+  }),
   http.post(`${TAURI_ENDPOINT}/get_codex_session_compression`, () =>
     success(false),
   ),
@@ -624,6 +818,7 @@ export const handlers = [
       signedIn: false,
       expired: false,
       issuer: null,
+      grantFingerprint: null,
       profile: null,
       wallets: [],
       bonusWallets: [],
@@ -634,10 +829,29 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_live_state`, () =>
     success({
+      edition: "cn",
+      installed: true,
       running: false,
       signedIn: false,
       recognized: false,
       imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/grokbuild_desktop_account_live_state`, () =>
+    success({
+      running: false,
+      signedIn: false,
+      recognized: false,
+      imported: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_grokbuild_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/workbuddy_account_quota`, () =>
@@ -648,6 +862,7 @@ export const handlers = [
       error: null,
     }),
   ),
+  http.post(`${TAURI_ENDPOINT}/agy_account_last_quota`, () => success(null)),
   // 授权中心的 CodeBuddy 分区一打开就读本机登录状态：默认没装 / 没登录
   http.post(`${TAURI_ENDPOINT}/codebuddy_account_live`, () =>
     success({
@@ -655,6 +870,52 @@ export const handlers = [
       account_id: null,
       label: null,
       domain: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_desktop_app_status`, () =>
+    success({
+      supported: false,
+      installed: false,
+      running: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/restart_desktop_app`, () => success(null)),
+  // Step Code 官方账号（Step Plan）
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_live`, () =>
+    success({
+      status: "missing",
+      accountId: null,
+      login: null,
+      profile: null,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_import_current`, () =>
+    success({
+      id: "stepcode-mock-account",
+      provider: "stepcode_oauth",
+      login: "step-user",
+      avatar_url: null,
+      authenticated_at: Math.floor(Date.now() / 1000),
+      is_default: true,
+      github_domain: "step_plan",
+      requires_reauth: false,
+      reauth_required: false,
+      account_kind: "step_plan",
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_switch_provider`, () =>
+    success("stepcode-mock-account"),
+  ),
+  http.post(`${TAURI_ENDPOINT}/stepcode_account_quota`, () =>
+    success({
+      tool: "stepcode",
+      credentialStatus: "valid",
+      credentialMessage: null,
+      success: true,
+      tiers: [],
+      extraUsage: null,
+      error: null,
+      queriedAt: Date.now(),
     }),
   ),
 ];

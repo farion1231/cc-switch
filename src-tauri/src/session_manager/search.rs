@@ -920,6 +920,31 @@ fn remove_index_files_with(
     }
 }
 
+/// 在没有后台索引任务运行时关闭常驻的索引写连接，归还 FTS5 页缓存与文件描述符；
+/// 下次搜索或增量索引时会通过 [`with_index`] 自动按需重开。
+pub fn release_idle_connection() {
+    release_idle_connection_in(&INDEX_LIFETIME, &INDEX, &RUNNING);
+}
+
+fn release_idle_connection_in(
+    lifetime: &RwLock<()>,
+    slot: &Mutex<Option<SessionIndex>>,
+    running: &AtomicBool,
+) {
+    // 非阻塞获取排他生命周期锁，与 clear / discard_corrupt_index 遵守相同的锁协议；
+    // 若当前有活跃搜索读者或写入，直接跳过，避免在轻量模式切换时阻塞 UI/托盘线程。
+    let _lifetime = match lifetime.try_write() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return,
+    };
+    let mut guard = slot.lock_recover();
+    if running.load(Ordering::SeqCst) {
+        return;
+    }
+    *guard = None;
+}
+
 /// 删除整个索引文件（关闭功能时调用）
 pub fn clear() -> Result<(), String> {
     for task in SEARCH_REQUESTS.lock_recover().active.values() {
@@ -1090,6 +1115,7 @@ where
         if RERUN.load(Ordering::SeqCst) && !RUNNING.swap(true, Ordering::SeqCst) {
             continue;
         }
+        release_idle_connection();
         break;
     });
     status()
@@ -1171,7 +1197,15 @@ fn index_source(
     let Ok(source) = content::validate_source(provider_id, source_path) else {
         return false;
     };
+    // Grok Build 2.x 每个会话是独立 sqlite（无 session_id 列可散列），直接用 db + -wal 指纹
     let fingerprint = match &source.location {
+        content::SourceLocation::Sqlite { .. }
+            if super::providers::grokbuild_host::is_host_source(source_path) =>
+        {
+            cache::source_fingerprint(&source)
+                .map(StoredFingerprint::from)
+                .map_err(|e| e.to_string())
+        }
         content::SourceLocation::Sqlite { .. } => revisions.fingerprint(&source),
         _ => cache::source_fingerprint(&source)
             .map(StoredFingerprint::from)
@@ -1253,6 +1287,111 @@ mod tests {
                 .replace_source("codex", "/a.jsonl", fingerprint, rows)
                 .map_err(|e| e.to_string())
         })
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn grokbuild_host_source_indexes_and_rebuilds_on_wal_change() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let _home = crate::test_support::TestHome::new();
+        let storage = crate::grok_config::get_grok_config_dir().join("agent-host");
+        let active = [
+            serde_json::json!({ "role": "user", "content": "<user_query>findable needle text</user_query>" }),
+            serde_json::json!({ "role": "system", "content": "injected system prompt" }),
+            serde_json::json!({ "role": "assistant", "content": [{ "type": "reasoning", "text": "injected thought" }, { "type": "text", "text": "assistant needle reply" }] }),
+        ];
+        let archived = [
+            serde_json::json!({ "role": "user", "content": "<user_query>archived needle question</user_query>" }),
+            serde_json::json!({ "role": "assistant", "content": "archived needle answer" }),
+        ];
+        let db =
+            super::super::providers::grokbuild_host::test_support::write_host_session_with_archives(
+                &storage,
+                "s-index",
+                &super::super::providers::grokbuild_host::test_support::meta(
+                    "s-index",
+                    Some("Index me"),
+                    "/work",
+                    1,
+                    None,
+                    false,
+                ),
+                &active,
+                &[archived.as_slice()],
+            );
+        let source_path = super::super::providers::grokbuild_host::host_source(&db, "s-index");
+        let source = content::validate_source("grokbuild", &source_path).unwrap();
+        let fingerprint = cache::source_fingerprint(&source)
+            .map(StoredFingerprint::from)
+            .unwrap();
+
+        let messages = super::super::load_messages("grokbuild", &source.load_path()).unwrap();
+        let rows = message_rows(&messages);
+        let texts: Vec<_> = rows.iter().map(|(_, text)| text.as_str()).collect();
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("findable needle text")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("assistant needle reply")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("archived needle question")));
+        assert!(texts
+            .iter()
+            .any(|text| text.contains("archived needle answer")));
+        assert!(!texts.iter().any(|text| text.contains("injected")));
+
+        let mut index = SessionIndex::open_in_memory().unwrap();
+        index
+            .replace_source("grokbuild", &source_path, fingerprint, &rows)
+            .unwrap();
+        assert_eq!(
+            index
+                .search(
+                    "findable needle",
+                    Some(&HashSet::from(["grokbuild".to_string()])),
+                    10
+                )
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            index
+                .search(
+                    "archived needle",
+                    Some(&HashSet::from(["grokbuild".to_string()])),
+                    10
+                )
+                .unwrap()
+                .len(),
+            1
+        );
+        // 指纹未变：跳过重建；wal 变化后指纹变化，允许增量重建
+        let stored = index.stored_fingerprint("grokbuild", &source_path).unwrap();
+        assert!(!index_changed_source(
+            stored,
+            fingerprint,
+            || panic!("unchanged source must not be reparsed"),
+            |_| panic!("unchanged source must not be rewritten")
+        ));
+        {
+            let conn = Connection::open(&db).unwrap();
+            let _: String = conn
+                .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+                .unwrap();
+            conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+                .unwrap();
+        }
+        assert_ne!(
+            stored,
+            cache::source_fingerprint(&source)
+                .map(StoredFingerprint::from)
+                .ok()
+        );
     }
 
     #[test]
@@ -2369,6 +2508,47 @@ mod tests {
         drop(guard);
         reader.join().unwrap();
         completed.expect("reader must finish before writer releases its transaction");
+    }
+
+    #[test]
+    fn release_idle_connection_respects_locks_and_reopens_transparently() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(INDEX_FILE);
+        let mut writer = SessionIndex::open(&path).unwrap();
+        writer
+            .replace_source("codex", "/idle-test", fp(1), &rows(&["idle needle"]))
+            .unwrap();
+        let lifetime = RwLock::new(());
+        let slot = Mutex::new(Some(writer));
+        let running = AtomicBool::new(true);
+
+        // 后台同步仍在跑时不释放
+        release_idle_connection_in(&lifetime, &slot, &running);
+        assert!(slot.lock_recover().is_some());
+
+        // 有活跃搜索读者持 lifetime 读锁时非阻塞跳过
+        running.store(false, Ordering::SeqCst);
+        let reader_guard = lifetime
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        release_idle_connection_in(&lifetime, &slot, &running);
+        assert!(slot.lock_recover().is_some());
+        drop(reader_guard);
+
+        // 空闲且无读者时正常关闭常驻连接
+        release_idle_connection_in(&lifetime, &slot, &running);
+        assert!(slot.lock_recover().is_none());
+
+        // 下一次搜索能够透明重开并命中既有索引
+        let hits = search_in(&slot, &path, || true, "idle needle", None, 10)
+            .unwrap()
+            .hits;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].source_path, "/idle-test");
+        assert!(slot.lock_recover().is_some());
     }
 
     #[test]

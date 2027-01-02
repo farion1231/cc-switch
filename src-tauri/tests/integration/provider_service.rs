@@ -407,10 +407,10 @@ fn turning_off_login_preservation_reapplies_the_current_third_party_codex_provid
                 "Third Party".to_string(),
                 json!({
                     "auth": {"OPENAI_API_KEY": "third-party-key"},
-                    "config": r#"model_provider = "tp"
+                    "config": r#"model_provider = "custom"
 model = "gpt-5.4"
 
-[model_providers.tp]
+[model_providers.custom]
 name = "Third Party"
 base_url = "https://third-party.example/v1"
 wire_api = "responses"
@@ -703,6 +703,177 @@ requires_openai_auth = true
         live_config.contains("experimental_bearer_token = \"third-party-key\""),
         "the third-party key must be injected as the provider-scoped bearer token; got:\n{live_config}"
     );
+}
+
+#[test]
+fn provider_service_switch_codex_remote_catalog_writes_url_and_skips_auth_and_json_catalog() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let third_party_config = r#"model_provider = "custom"
+model = "gpt-5.4"
+
+[model_providers.custom]
+name = "Relay"
+base_url = "https://api.relay.example/v1"
+wire_api = "responses"
+requires_openai_auth = false
+"#;
+
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.providers.insert(
+            "third-party".to_string(),
+            Provider::with_id(
+                "third-party".to_string(),
+                "Relay".to_string(),
+                json!({
+                    "auth": {"OPENAI_API_KEY": "third-party-key"},
+                    "config": third_party_config,
+                    "modelCatalog": { "useRemoteCatalogUrl": true }
+                }),
+                None,
+            ),
+        );
+    }
+
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+
+    ProviderService::switch(&state, AppType::Codex, "third-party")
+        .expect("switch to third-party with remote catalog should succeed");
+
+    assert!(
+        !cc_switch_lib::get_codex_auth_path().exists(),
+        "remote catalog mode must not write the third-party key into auth.json"
+    );
+
+    let live_config =
+        std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml");
+    assert!(
+        live_config
+            .contains("model_catalog_url = \"https://api.relay.example/v1/models?format=codex\""),
+        "model_catalog_url must be written; got:\n{live_config}"
+    );
+    assert!(
+        live_config.contains("experimental_bearer_token = \"third-party-key\""),
+        "experimental_bearer_token must be set; got:\n{live_config}"
+    );
+    let catalog_path = cc_switch_lib::get_codex_config_path()
+        .parent()
+        .expect("codex config dir")
+        .join("cc-switch-model-catalog.json");
+    assert!(
+        !catalog_path.exists(),
+        "remote catalog mode must not write cc-switch-model-catalog.json"
+    );
+    assert!(
+        !live_config.contains("model_catalog_json"),
+        "live must not point at a local catalog file; got:\n{live_config}"
+    );
+}
+
+/// 开关打开保存、再关掉保存：投影生成的 `model_catalog_url` 不进行，关掉后 live 也不再有；
+/// 行里本来就写着的地址（深链接导入、手写）关掉开关照样留着。
+#[test]
+fn codex_editor_remote_catalog_toggle_off_drops_only_the_generated_url() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let config = |extra: &str| {
+        format!(
+            "model_provider = \"custom\"\nmodel = \"gpt-5.4\"\n\n[model_providers.custom]\nname = \"Relay\"\nbase_url = \"https://api.relay.example/v1\"\nwire_api = \"responses\"\n{extra}"
+        )
+    };
+    let generated = "model_catalog_url = \"https://api.relay.example/v1/models?format=codex\"\n";
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        for (id, extra) in [("generated", ""), ("own-url", generated)] {
+            manager.providers.insert(
+                id.to_string(),
+                Provider::with_id(
+                    id.to_string(),
+                    "Relay".to_string(),
+                    json!({
+                        "auth": {"OPENAI_API_KEY": "third-party-key"},
+                        "config": config(extra),
+                        "modelCatalog": { "useRemoteCatalogUrl": true }
+                    }),
+                    None,
+                ),
+            );
+        }
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+
+    let save = |id: &str, remote: bool| {
+        let row = state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists");
+        let view = ProviderService::editor_view(&state, AppType::Codex, &row.settings_config, None)
+            .expect("editor view");
+        let mut edited = view.settings.clone();
+        edited["modelCatalog"] = if remote {
+            json!({ "useRemoteCatalogUrl": true })
+        } else {
+            json!({})
+        };
+        let mut provider = row.clone();
+        provider.settings_config = edited;
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            provider,
+            Some(editor_save(&view.settings, "refuse")),
+        )
+        .expect("save editor");
+        state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists")
+            .settings_config["config"]
+            .as_str()
+            .expect("config text")
+            .to_string()
+    };
+    let live = || {
+        std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml")
+    };
+
+    ProviderService::switch(&state, AppType::Codex, "generated").expect("switch");
+    assert!(live().contains("model_catalog_url"), "{}", live());
+    let row = save("generated", true);
+    assert!(
+        !row.contains("model_catalog_url"),
+        "generated URL stays out of the row:\n{row}"
+    );
+    assert!(live().contains("model_catalog_url"), "{}", live());
+    let row = save("generated", false);
+    assert!(!row.contains("model_catalog_url"), "{row}");
+    assert!(
+        !live().contains("model_catalog_url"),
+        "turning the switch off stops the remote catalog:\n{}",
+        live()
+    );
+
+    ProviderService::switch(&state, AppType::Codex, "own-url").expect("switch");
+    let row = save("own-url", false);
+    assert!(
+        row.contains("model_catalog_url"),
+        "the row's own URL is kept:\n{row}"
+    );
+    assert!(live().contains("model_catalog_url"), "{}", live());
 }
 
 #[test]
@@ -1318,6 +1489,159 @@ requires_openai_auth = true
     );
 }
 
+/// #10195: a login made with `codex login --with-api-key` is imported as the
+/// non-official `default` row. Its key is the user's own login, not a key a
+/// third-party route ever wrote, so the first switch to a relay must stash it
+/// (or keep it with preservation on) and switching back to the official card
+/// must restore it.
+fn seed_api_key_login_and_switch_to_relay(preserve: bool) -> cc_switch_lib::AppState {
+    let live_auth = json!({ "OPENAI_API_KEY": "sk-user-own-login" });
+    write_codex_live_atomic(&live_auth, Some("model = \"gpt-5.4\"\n")).expect("seed API-key login");
+    if preserve {
+        enable_codex_official_auth_preservation();
+    }
+
+    let state = create_test_state().expect("create test state");
+    assert!(import_default_config_test_hook(&state, AppType::Codex).expect("import live"));
+    let imported = state
+        .db
+        .get_provider_by_id("default", &AppType::Codex)
+        .expect("read default row")
+        .expect("default row imported");
+    assert_eq!(imported.category.as_deref(), Some("custom"));
+
+    let relay = Provider::with_id(
+        "relay".to_string(),
+        "Relay".to_string(),
+        json!({
+            "auth": {"OPENAI_API_KEY": "sk-relay"},
+            "config": "model_provider = \"relay\"\nmodel = \"gpt-5.4\"\n\n[model_providers.relay]\nname = \"Relay\"\nbase_url = \"https://relay.example/v1\"\nwire_api = \"responses\"\n"
+        }),
+        None,
+    );
+    state
+        .db
+        .save_provider(&AppType::Codex, &relay)
+        .expect("save relay");
+    let mut official = Provider::with_id(
+        "official-provider".to_string(),
+        "OpenAI Official".to_string(),
+        json!({ "auth": {}, "config": "" }),
+        None,
+    );
+    official.category = Some("official".to_string());
+    state
+        .db
+        .save_provider(&AppType::Codex, &official)
+        .expect("save official");
+
+    ProviderService::switch(&state, AppType::Codex, "relay").expect("switch to relay");
+    state
+}
+
+fn live_codex_api_key() -> Option<String> {
+    let path = cc_switch_lib::get_codex_auth_path();
+    if !path.exists() {
+        return None;
+    }
+    let auth: serde_json::Value = read_json_file(&path).expect("read auth.json");
+    auth.get("OPENAI_API_KEY")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+}
+
+#[test]
+fn provider_service_codex_api_key_login_is_stashed_and_restored() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let state = seed_api_key_login_and_switch_to_relay(false);
+    assert_eq!(
+        live_codex_api_key(),
+        None,
+        "preservation off: no auth.json next to the third-party route"
+    );
+
+    ProviderService::switch(&state, AppType::Codex, "official-provider")
+        .expect("switch to official");
+    assert_eq!(
+        live_codex_api_key().as_deref(),
+        Some("sk-user-own-login"),
+        "the stashed API-key login comes back on the official card"
+    );
+}
+
+#[test]
+fn provider_service_switch_codex_official_clears_legacy_reroute_residue() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    // A row that reroutes the built-in provider through a top-level
+    // `openai_base_url` is a third-party route too: older versions wrote its
+    // key into auth.json, so that key is residue, not the user's login.
+    let legacy_config = "model = \"gpt-5.4\"\nopenai_base_url = \"https://relay.example/v1\"\n";
+    write_codex_live_atomic(
+        &json!({ "OPENAI_API_KEY": "legacy-key" }),
+        Some(legacy_config),
+    )
+    .expect("seed legacy live config");
+
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.current = "legacy".to_string();
+        manager.providers.insert(
+            "legacy".to_string(),
+            Provider::with_id(
+                "legacy".to_string(),
+                "Legacy relay".to_string(),
+                json!({
+                    "auth": {"OPENAI_API_KEY": "legacy-key"},
+                    "config": legacy_config
+                }),
+                None,
+            ),
+        );
+        let mut official = Provider::with_id(
+            "official-provider".to_string(),
+            "OpenAI Official".to_string(),
+            json!({ "auth": {}, "config": "" }),
+            None,
+        );
+        official.category = Some("official".to_string());
+        manager
+            .providers
+            .insert("official-provider".to_string(), official);
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+
+    ProviderService::switch(&state, AppType::Codex, "official-provider")
+        .expect("switch to official");
+    assert_eq!(
+        live_codex_api_key(),
+        None,
+        "the legacy relay key must not be kept as the official login"
+    );
+}
+
+#[test]
+fn provider_service_codex_api_key_login_survives_relay_switch_with_preservation() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let _state = seed_api_key_login_and_switch_to_relay(true);
+    assert_eq!(
+        live_codex_api_key().as_deref(),
+        Some("sk-user-own-login"),
+        "preservation on: the user's own login stays in place"
+    );
+}
+
 #[test]
 fn provider_service_reswitch_current_official_keeps_live_auth() {
     let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
@@ -1527,6 +1851,9 @@ fn switch_codex_ignores_a_broken_claude_json() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1597,6 +1924,9 @@ fn sync_all_enabled_reports_broken_app_but_projects_the_rest() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -2267,6 +2597,35 @@ fn switching_back_to_imported_gemini_default_keeps_an_export_line_key() {
     assert_eq!(
         std::fs::read_to_string(&env_path).expect("read .env"),
         "export GEMINI_API_KEY=AIza-user-key\n"
+    );
+}
+
+#[test]
+fn imported_gemini_default_reads_quoted_env_values_without_the_quotes() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let env_path = ensure_test_home().join(".gemini").join(".env");
+    std::fs::create_dir_all(env_path.parent().expect("env dir")).expect("create ~/.gemini");
+    std::fs::write(
+        &env_path,
+        "GEMINI_API_KEY=\"AIza-user-key\"\nGOOGLE_GEMINI_BASE_URL='https://relay.example' # relay\n",
+    )
+    .expect("write .env");
+
+    let state = create_test_state().expect("create test state");
+    import_default_config_test_hook(&state, AppType::Gemini).expect("import live .env");
+
+    let default = state
+        .db
+        .get_provider_by_id("default", &AppType::Gemini)
+        .expect("read default")
+        .expect("default provider");
+    assert_eq!(
+        default.settings_config["env"],
+        json!({
+            "GEMINI_API_KEY": "AIza-user-key",
+            "GOOGLE_GEMINI_BASE_URL": "https://relay.example"
+        })
     );
 }
 
@@ -3494,6 +3853,134 @@ fn claude_editor_never_leaves_the_row_and_live_apart() {
     );
 }
 
+/// #7724：官方卡编辑器的后端契约。前端给 Grok Official 开配置入口后，编辑器显示的
+/// 应是「切到官方之后」的 live 投影：官方态激活拿走 `models.default`，用户的其余
+/// 内容（含自己的 `[model.*]` 表）原样显示；官方行的空快照不进视图。
+#[test]
+fn grok_editor_view_for_official_card_projects_live_without_models_default() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let home = ensure_test_home();
+
+    let grok_dir = home.join(".grok");
+    std::fs::create_dir_all(&grok_dir).expect("create grok dir");
+    let live = "# mine\n[ui]\ntheme = \"dark\"\n\n[models]\ndefault = \"mine\"\n\n[model.mine]\nmodel = \"m\"\nname = \"Mine\"\n";
+    std::fs::write(grok_dir.join("config.toml"), live).expect("seed live config");
+
+    let state = create_test_state().expect("create test state");
+    let view = ProviderService::editor_view(
+        &state,
+        AppType::GrokBuild,
+        &json!({ "config": "" }),
+        Some("official"),
+    )
+    .expect("official editor view");
+
+    let shown = view.settings["config"].as_str().expect("config text");
+    assert!(
+        shown.starts_with("# mine\n[ui]\ntheme = \"dark\"\n"),
+        "{shown}"
+    );
+    assert!(shown.contains("[model.mine]"), "{shown}");
+    assert!(
+        !shown.contains("default"),
+        "official state takes models.default away: {shown}"
+    );
+}
+
+/// Generated official routing edits must fail before either the provider row or
+/// live configuration is changed, even if a writable field was edited as well.
+#[test]
+fn codex_editor_rejects_generated_official_route_edits_before_writes() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+    let auth = json!({
+        "auth_mode": "chatgpt",
+        "OPENAI_API_KEY": null,
+        "tokens": { "access_token": "test-token", "account_id": "acct-test" }
+    });
+    write_codex_live_atomic(&auth, Some("approval_policy = \"on-request\"\n"))
+        .expect("seed synthetic login and live config");
+    let mut config = MultiAppConfig::default();
+    let manager = config.get_manager_mut(&AppType::Codex).unwrap();
+    let mut official = Provider::with_id(
+        "official-test".into(),
+        "Official".into(),
+        json!({ "auth": {}, "config": "model = \"gpt-a\"\n" }),
+        None,
+    );
+    official.category = Some("official".into());
+    manager.providers.insert(official.id.clone(), official);
+    let state = create_test_state_with_config(&config).unwrap();
+    cc_switch_lib::update_settings(cc_switch_lib::AppSettings {
+        unify_codex_session_history: true,
+        ..Default::default()
+    })
+    .unwrap();
+    ProviderService::switch(&state, AppType::Codex, "official-test").unwrap();
+    let read_live = || std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).unwrap();
+    let row = state
+        .db
+        .get_provider_by_id("official-test", &AppType::Codex)
+        .unwrap()
+        .unwrap();
+    let base = ProviderService::editor_view(
+        &state,
+        AppType::Codex,
+        &row.settings_config,
+        Some("official"),
+    )
+    .unwrap()
+    .settings;
+    let before = read_live();
+    let text = base["config"].as_str().unwrap();
+    assert!(text.contains("name = \"OpenAI\""));
+    let mut edited = row.clone();
+    edited.settings_config = base.clone();
+    edited.settings_config["config"] = json!(text
+        .replace("name = \"OpenAI\"", "name = \"mine\"")
+        .replace(
+            "approval_policy = \"on-request\"",
+            "approval_policy = \"never\""
+        ));
+    let err = ProviderService::update_from_editor(
+        &state,
+        AppType::Codex,
+        None,
+        edited,
+        Some(editor_save(&base, "refuse")),
+    )
+    .expect_err("generated route edit must not report success");
+    assert!(err.to_string().contains("model_providers.custom.name"));
+    assert_eq!(read_live(), before, "live remains byte-for-byte unchanged");
+    let after = state
+        .db
+        .get_provider_by_id("official-test", &AppType::Codex)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after.settings_config, row.settings_config,
+        "provider row remains unchanged"
+    );
+
+    let mut edited = row;
+    edited.settings_config = base.clone();
+    edited.settings_config["config"] = json!(text.replace(
+        "approval_policy = \"on-request\"",
+        "approval_policy = \"never\""
+    ));
+    ProviderService::update_from_editor(
+        &state,
+        AppType::Codex,
+        None,
+        edited,
+        Some(editor_save(&base, "refuse")),
+    )
+    .expect("ordinary global edit saves");
+    assert!(read_live().contains("approval_policy = \"never\""));
+}
+
 /// Codex 官方卡的编辑器：auth.json 框显示盘上真实的登录（Codex 轮换过 token，行里旧版
 /// 回填的快照早就对不上了）；不改直接保存，行里原来的 auth 不变、盘上的登录也不动。
 #[test]
@@ -3582,6 +4069,282 @@ fn codex_editor_official_auth_shows_disk_login_and_keeps_row_auth() {
             "{id}: saving leaves auth.json alone"
         );
     }
+}
+
+/// 打开 Codex 官方卡的编辑器：前端把卡的 id 和 meta 一起传进来。
+fn open_codex_official_editor(
+    state: &cc_switch_lib::AppState,
+    id: &str,
+) -> (Provider, serde_json::Value) {
+    let row = state
+        .db
+        .get_provider_by_id(id, &AppType::Codex)
+        .expect("read provider")
+        .expect("provider exists");
+    let view = ProviderService::editor_view_with_meta(
+        state,
+        AppType::Codex,
+        &row.settings_config,
+        Some("official"),
+        Some(id),
+        row.meta.as_ref(),
+    )
+    .expect("editor view");
+    (row, view.settings)
+}
+
+/// #10969：正在用的官方卡，`/model` 选的模型和推理档位只在 config.toml 里、行里没有。
+/// 重写同一张卡不是切换：没动过的不能删，动过的才存进行；切到别的卡照样清掉。
+#[test]
+fn saving_the_current_codex_official_card_keeps_the_model_picked_in_codex() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let login = json!({
+        "auth_mode": "chatgpt",
+        "OPENAI_API_KEY": null,
+        "tokens": { "access_token": "a", "refresh_token": "r", "account_id": "acct" }
+    });
+    let live = "# mine\nmodel = \"gpt-6.3-sol\" # picked\nmodel_reasoning_effort = \"high\"\napproval_policy = \"on-request\"\n\n[agents]\ndefault_subagent_model = \"gpt-6.3-luna\"\nmax_threads = 4\n\n[model_providers.openai-http]\nname = \"OpenAI HTTP\"\nsupports_websockets = false\n";
+    write_codex_live_atomic(&login, Some(live)).expect("seed live");
+
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.current = "official-a".to_string();
+        for id in ["official-a", "official-b"] {
+            let mut provider = Provider::with_id(
+                id.to_string(),
+                id.to_string(),
+                json!({ "auth": {}, "config": "" }),
+                None,
+            );
+            provider.category = Some("official".to_string());
+            manager.providers.insert(id.to_string(), provider);
+        }
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+    let read_live = || {
+        std::fs::read_to_string(cc_switch_lib::get_codex_config_path()).expect("read config.toml")
+    };
+    let row_config = |id: &str| {
+        let row = state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists");
+        row.settings_config["config"].as_str().unwrap().to_string()
+    };
+    let save = |row: &Provider, base: &serde_json::Value, config: &str| {
+        let mut provider = row.clone();
+        provider.name = "renamed".to_string();
+        provider.settings_config = base.clone();
+        provider.settings_config["config"] = json!(config);
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            provider,
+            Some(editor_save(base, "refuse")),
+        )
+        .expect("save");
+    };
+
+    // 正在用的这张卡显示盘上的值；没在用的那张显示切过去之后的样子。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let shown = base["config"].as_str().unwrap().to_string();
+    assert_eq!(shown, live);
+    let (_, other) = open_codex_official_editor(&state, "official-b");
+    assert!(!other["config"].as_str().unwrap().contains("gpt-6.3"));
+
+    // 只改名字：文件一个字节都不变，盘上的模型也不收进行。
+    save(&row, &base, &shown);
+    assert_eq!(read_live(), live);
+    assert_eq!(row_config("official-a"), "");
+
+    // 打开编辑器之后又在 Codex 里换了模型：没动过这一行就留着新的。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let picked = live.replace("gpt-6.3-sol", "gpt-6.3-astra");
+    std::fs::write(cc_switch_lib::get_codex_config_path(), &picked).expect("pick in codex");
+    save(&row, &base, &shown.replace("on-request", "never"));
+    assert_eq!(read_live(), picked.replace("on-request", "never"));
+
+    // 不经编辑器的保存、改会话历史开关时的重写也一样。
+    let (row, _) = open_codex_official_editor(&state, "official-a");
+    ProviderService::update(&state, AppType::Codex, None, row).expect("plain update");
+    assert!(cc_switch_lib::reapply_current_codex_official_live(&state).expect("reapply"));
+    assert_eq!(read_live(), picked.replace("on-request", "never"));
+
+    // 改了模型：存进行、写进 live；删掉推理档位和子代理模型：从 live 删。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let edited = base["config"]
+        .as_str()
+        .unwrap()
+        .replace("gpt-6.3-astra", "gpt-6.3-terra")
+        .replace("model_reasoning_effort = \"high\"\n", "")
+        .replace("default_subagent_model = \"gpt-6.3-luna\"\n", "");
+    save(&row, &base, &edited);
+    assert_eq!(read_live(), edited);
+    assert_eq!(row_config("official-a").trim(), "model = \"gpt-6.3-terra\"");
+
+    // 行里存着的模型删掉也从 live 删。
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    let edited = edited.replace("model = \"gpt-6.3-terra\" # picked\n", "");
+    save(&row, &base, &edited);
+    assert!(!read_live().contains("gpt-6.3"), "{}", read_live());
+    assert_eq!(row_config("official-a").trim(), "");
+
+    // 切到另一张官方卡是切换：上一张卡用着的模型照旧清掉。
+    std::fs::write(cc_switch_lib::get_codex_config_path(), live).expect("pick in codex");
+    let (row, base) = open_codex_official_editor(&state, "official-a");
+    ProviderService::switch(&state, AppType::Codex, "official-b").expect("switch");
+    let switched = read_live();
+    assert!(!switched.contains("gpt-6.3"), "{switched}");
+    assert!(!switched.contains("model_reasoning_effort"), "{switched}");
+    assert!(switched.contains("max_threads = 4"), "{switched}");
+
+    // 编辑器开着时切走了：在旧卡上删掉推理档位，不能删到现在这张卡头上。
+    std::fs::write(cc_switch_lib::get_codex_config_path(), live).expect("pick in codex");
+    let edited = live.replace("model_reasoning_effort = \"high\"\n", "");
+    save(&row, &base, &edited);
+    assert_eq!(read_live(), live);
+
+    // 同步（如云端下载之后）不知道 live 是谁写的：照旧清空，不留下别家的模型名。
+    ProviderService::sync_current_provider_for_app(&state, AppType::Codex).expect("sync");
+    assert!(!read_live().contains("gpt-6.3"), "{}", read_live());
+}
+
+/// 第三方卡的行里没写推理档位时，`/model` 选的档位同样不因保存而丢；模型名照旧只看行。
+#[test]
+fn saving_the_current_codex_third_party_card_keeps_the_effort_picked_in_codex() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let _home = ensure_test_home();
+
+    let config = |url: &str| {
+        format!("model_provider = \"custom\"\nmodel = \"glm-5.4\"\n\n[model_providers.custom]\nname = \"relay\"\nbase_url = \"{url}\"\nwire_api = \"responses\"\n")
+    };
+    let mut initial_config = MultiAppConfig::default();
+    {
+        let manager = initial_config
+            .get_manager_mut(&AppType::Codex)
+            .expect("codex manager");
+        manager.current = "relay-b".to_string();
+        for id in ["relay-a", "relay-b"] {
+            let mut provider = Provider::with_id(
+                id.to_string(),
+                id.to_string(),
+                json!({
+                    "auth": { "OPENAI_API_KEY": format!("sk-{id}") },
+                    "config": config(&format!("https://{id}.example.com/v1")),
+                }),
+                None,
+            );
+            provider.category = Some("custom".to_string());
+            manager.providers.insert(id.to_string(), provider);
+        }
+    }
+    let state = create_test_state_with_config(&initial_config).expect("create test state");
+    let path = cc_switch_lib::get_codex_config_path();
+    let read_live = || std::fs::read_to_string(&path).expect("read config.toml");
+    let row = |id: &str| {
+        state
+            .db
+            .get_provider_by_id(id, &AppType::Codex)
+            .expect("read provider")
+            .expect("provider exists")
+    };
+    let open = |id: &str| {
+        let row = row(id);
+        ProviderService::editor_view_with_meta(
+            &state,
+            AppType::Codex,
+            &row.settings_config,
+            Some("custom"),
+            Some(id),
+            row.meta.as_ref(),
+        )
+        .expect("editor view")
+        .settings
+    };
+    let save = |id: &str, base: &serde_json::Value, config: &str| {
+        let mut provider = row(id);
+        provider.settings_config = base.clone();
+        provider.settings_config["config"] = json!(config);
+        ProviderService::update_from_editor(
+            &state,
+            AppType::Codex,
+            None,
+            provider,
+            Some(editor_save(base, "refuse")),
+        )
+        .expect("save");
+    };
+    let pick = || {
+        let picked = format!(
+            "model_reasoning_effort = \"xhigh\"\nplan_mode_reasoning_effort = \"high\"\nreview_model = \"glm-old\"\n{}",
+            read_live()
+        );
+        std::fs::write(&path, picked).expect("pick in codex");
+    };
+
+    ProviderService::switch(&state, AppType::Codex, "relay-a").expect("switch");
+    assert!(!read_live().contains("reasoning_effort"));
+    pick();
+
+    // 编辑器显示档位、不显示行里没有的模型名；没在用的卡都不显示。
+    let base = open("relay-a");
+    let shown = base["config"].as_str().unwrap().to_string();
+    assert!(
+        shown.contains("model_reasoning_effort = \"xhigh\""),
+        "{shown}"
+    );
+    assert!(!shown.contains("glm-old"), "{shown}");
+    assert!(!open("relay-b")["config"]
+        .as_str()
+        .unwrap()
+        .contains("xhigh"));
+
+    // 改地址：档位留着、不收进行，行里没写的模型名照旧清掉。
+    save(
+        "relay-a",
+        &base,
+        &shown.replace("relay-a.example.com", "new.example.com"),
+    );
+    let live = read_live();
+    assert!(live.contains("https://new.example.com/v1"), "{live}");
+    assert!(
+        live.contains("model_reasoning_effort = \"xhigh\""),
+        "{live}"
+    );
+    assert!(
+        live.contains("plan_mode_reasoning_effort = \"high\""),
+        "{live}"
+    );
+    assert!(!live.contains("glm-old"), "{live}");
+    let stored = row("relay-a").settings_config["config"].to_string();
+    assert!(!stored.contains("reasoning_effort"), "{stored}");
+
+    // 改了就存进行，删了就从 live 删。
+    let base = open("relay-a");
+    let edited = base["config"]
+        .as_str()
+        .unwrap()
+        .replace("\"xhigh\"", "\"low\"")
+        .replace("plan_mode_reasoning_effort = \"high\"\n", "");
+    save("relay-a", &base, &edited);
+    let live = read_live();
+    assert!(live.contains("model_reasoning_effort = \"low\""), "{live}");
+    assert!(!live.contains("plan_mode_reasoning_effort"), "{live}");
+    let stored = row("relay-a").settings_config["config"].to_string();
+    assert!(stored.contains("model_reasoning_effort"), "{stored}");
+
+    // 切到另一家照旧清空。
+    ProviderService::switch(&state, AppType::Codex, "relay-b").expect("switch");
+    assert!(!read_live().contains("reasoning_effort"), "{}", read_live());
 }
 
 #[test]
@@ -3812,14 +4575,22 @@ fn grok_editor_unbinding_current_card_restores_cli_login() {
     let mut provider = row.clone();
     provider.meta = None;
     provider.settings_config = view.settings.clone();
-    ProviderService::update_from_editor(
+    assert!(ProviderService::update_from_editor(
         &state,
         AppType::GrokBuild,
         None,
         provider,
         Some(editor_save(&view.settings, "refuse")),
     )
-    .expect("save unbound card");
+    .is_err());
+    assert!(stash_path.exists(), "rejected unbind must keep the stash");
+
+    state
+        .db
+        .save_provider(&AppType::GrokBuild, &grok_official("grok-unbound", None))
+        .expect("save unbound card");
+    ProviderService::switch(&state, AppType::GrokBuild, "grok-unbound")
+        .expect("switch to unbound card");
 
     let auth: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&auth_path).unwrap()).unwrap();

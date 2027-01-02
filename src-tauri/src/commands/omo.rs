@@ -20,11 +20,12 @@ pub async fn get_current_omo_provider_id(state: State<'_, AppState>) -> Result<S
 }
 
 #[tauri::command]
-pub async fn disable_current_omo(state: State<'_, AppState>) -> Result<(), String> {
-    state
-        .db
-        .clear_omo_category_current(&AppType::OpenCode, "omo")?;
-    OmoService::delete_config_file(&STANDARD)?;
+pub async fn disable_current_omo(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    OmoService::disable_current(&state, &STANDARD)?;
+    crate::tray::refresh_tray_menu(&app);
     Ok(())
 }
 
@@ -46,10 +47,11 @@ pub async fn get_current_omo_slim_provider_id(
 }
 
 #[tauri::command]
-pub async fn disable_current_omo_slim(state: State<'_, AppState>) -> Result<(), String> {
-    state
-        .db
-        .clear_omo_category_current(&AppType::OpenCode, "omo-slim")?;
-    OmoService::delete_config_file(&SLIM)?;
+pub async fn disable_current_omo_slim(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    OmoService::disable_current(&state, &SLIM)?;
+    crate::tray::refresh_tray_menu(&app);
     Ok(())
 }

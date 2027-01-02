@@ -2,7 +2,7 @@
 //!
 //! Low-level HTTP primitives for S3 operations (PUT, GET, HEAD).
 //! Implements AWS Signature Version 4 request signing.
-//! The sync protocol logic lives in the upcoming `s3_sync` module.
+//! The sync protocol logic lives in the `s3_sync` module.
 
 use reqwest::StatusCode;
 use std::time::Duration;

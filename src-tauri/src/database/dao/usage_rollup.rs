@@ -1,10 +1,12 @@
 //! Usage rollup DAO
 //!
-//! Aggregates proxy_request_logs into daily rollups and prunes old detail rows.
+//! Aggregates proxy_request_logs into daily and hourly rollups and prunes old detail rows.
 
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
-use crate::services::sql_helpers::{fresh_input_sql, INPUT_TOKEN_SEMANTICS_FRESH};
+use crate::services::sql_helpers::{
+    fresh_input_sql, real_total_tokens_sql, INPUT_TOKEN_SEMANTICS_FRESH,
+};
 use crate::services::usage_stats::effective_usage_log_filter;
 use chrono::{Duration, Local, TimeZone};
 
@@ -56,8 +58,8 @@ fn compute_local_midnight_cutoff(
 }
 
 impl Database {
-    /// Aggregate proxy_request_logs older than `retain_days` into usage_daily_rollups,
-    /// then delete the aggregated detail rows.
+    /// Aggregate proxy_request_logs older than `retain_days` into usage_daily_rollups
+    /// and usage_hourly_rollups, then delete the aggregated detail rows.
     /// Returns the number of deleted detail rows.
     pub fn rollup_and_prune(&self, retain_days: i64) -> Result<u64, AppError> {
         let cutoff = compute_local_midnight_cutoff(Local::now(), retain_days)?;
@@ -170,13 +172,40 @@ impl Database {
         conn.execute(&aggregation_sql, [cutoff])
             .map_err(|e| AppError::Database(format!("Rollup aggregation failed: {e}")))?;
 
+        // 小时聚合与日聚合同一事务、同一去重条件：明细删掉后两张表的总量才对得上。
+        let total_tokens = real_total_tokens_sql("l");
+        conn.execute(
+            &format!(
+                "INSERT INTO usage_hourly_rollups
+                    (date, hour, app_type, provider_id, request_count, total_tokens)
+                SELECT
+                    date(l.created_at, 'unixepoch', 'localtime') as d,
+                    CAST(strftime('%H', l.created_at, 'unixepoch', 'localtime') AS INTEGER) as h,
+                    l.app_type,
+                    l.provider_id,
+                    COUNT(*),
+                    COALESCE(SUM({total_tokens}), 0)
+                FROM proxy_request_logs l
+                WHERE l.created_at < ?1 AND {effective_filter}
+                GROUP BY d, h, l.app_type, l.provider_id
+                ON CONFLICT (date, hour, app_type, provider_id) DO UPDATE SET
+                    request_count = request_count + excluded.request_count,
+                    total_tokens = total_tokens + excluded.total_tokens"
+            ),
+            [cutoff],
+        )
+        .map_err(|e| AppError::Database(format!("Hourly rollup aggregation failed: {e}")))?;
+
         // Ensure legacy session rows created before durable dedup tombstones
         // cannot be re-imported if an archived session file is touched later.
+        // Grok Build 会话明细（尤其 1.x 导入器写入的存量行）同样要在剪枝前留下收据，
+        // 否则 2.0 usage.json 整份重读时会把已汇总的轮次当新轮次再插一次。
+        // OpenCode 会话里有一条被中断的消息，游标就不推进、每次整段重读，同样靠收据挡住（#7674）。
         conn.execute(
             "INSERT OR IGNORE INTO session_usage_dedup (data_source, request_id, semantic_id, has_entry_id)
-             SELECT 'gemini_session', request_id, request_id, 1
+             SELECT data_source, request_id, request_id, 1
              FROM proxy_request_logs
-             WHERE created_at < ?1 AND data_source = 'gemini_session'",
+             WHERE created_at < ?1 AND data_source IN ('gemini_session', 'grok_session', 'opencode_session')",
             [cutoff],
         )
         .map_err(|e| AppError::Database(format!("Recording session dedup tombstones failed: {e}")))?;
@@ -524,6 +553,59 @@ mod tests {
             (total_cost - 5.0).abs() < 1e-6,
             "expected backfilled cost 5.0, got {total_cost}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn test_rollup_records_grok_session_dedup_tombstones() -> Result<(), AppError> {
+        // 合并后的 tombstone SQL 必须同时覆盖旧来源 gemini_session 与新来源 grok_session，
+        // 只给被剪掉的旧行补收据，近 30 天的行不补。
+        let db = Database::memory()?;
+        let old_ts = chrono::Utc::now().timestamp() - 40 * 86400;
+        let recent_ts = chrono::Utc::now().timestamp() - 86400;
+        {
+            let conn = crate::database::lock_conn!(db.conn);
+            for (id, source, app, ts) in [
+                (
+                    "grok_session:sess:turn:grok-4.5-build",
+                    "grok_session",
+                    "grokbuild",
+                    old_ts,
+                ),
+                ("grok-recent", "grok_session", "grokbuild", recent_ts),
+                (
+                    "gemini_session:sess:msg-old",
+                    "gemini_session",
+                    "gemini",
+                    old_ts,
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO proxy_request_logs (
+                        request_id, provider_id, app_type, model, request_model,
+                        input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                        total_cost_usd, latency_ms, status_code, created_at, data_source
+                    ) VALUES (?1, '_s', ?2, 'm', 'm', 100, 20, 0, 0, '0.01', 0, 200, ?3, ?4)",
+                    rusqlite::params![id, app, ts, source],
+                )?;
+            }
+        }
+        assert_eq!(db.rollup_and_prune(30)?, 2);
+        let conn = crate::database::lock_conn!(db.conn);
+        let (grok_old, grok_recent, gemini_old): (i64, i64, i64) = conn.query_row(
+            "SELECT
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'grok_session' AND request_id = 'grok_session:sess:turn:grok-4.5-build'),
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'grok_session' AND request_id = 'grok-recent'),
+                (SELECT COUNT(*) FROM session_usage_dedup
+                 WHERE data_source = 'gemini_session' AND request_id = 'gemini_session:sess:msg-old')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+        assert_eq!(grok_old, 1);
+        assert_eq!(grok_recent, 0);
+        assert_eq!(gemini_old, 1);
         Ok(())
     }
 

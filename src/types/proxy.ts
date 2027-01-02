@@ -34,6 +34,7 @@ export interface ProxyTakeoverStatus {
   codex: boolean;
   gemini: boolean;
   grokbuild: boolean;
+  agy?: boolean;
 }
 
 /** Applied under the backend switch lock, not inferred from a possibly stale UI mode. */
@@ -71,6 +72,8 @@ export interface ProxyStackMember {
   route: boolean;
   /** 这家不做默认、只做成员时发布几个模型（换默认的预览用；默认那家的 `modelIds` 可能为空）。 */
   memberModels: number;
+  /** Antigravity：这家作为成员发布不了模型的原因（默认那家没有）。 */
+  unpublished?: "cannotRoute" | "wireProtocol" | "noModels";
 }
 
 /**
@@ -118,7 +121,7 @@ export interface CodexStaleClients {
 
 /** Codex 聚合设置里「子代理模型」下拉的一项：发布的模型和它在合并目录里的推理强度档位。 */
 export interface ProxyStackSubagentModel {
-  /** 发布给客户端的模型 id（`ccs-<key>/<model>`），也是写进 `[agents]` 的值。 */
+  /** 发布给客户端的模型 id（第三方为 `ccs-<key>/<model>`，官方为原生 ID），也是写进 `[agents]` 的值。 */
   id: string;
   providerId: string;
   /** `<模型显示名>（<供应商名>）`，和 Codex 模型选择器里一样。 */
@@ -139,6 +142,39 @@ export interface ProxyStack {
   staleRevision?: string;
   /** Codex：聚合设置里「子代理模型」下拉的选项，发布 Stack 模型的成员按名单顺序。 */
   subagentModels?: ProxyStackSubagentModel[];
+  /** Claude Code：四档模型绑定，缺的档跟随当前默认供应商。 */
+  roleBindings?: StackRoleBindings;
+  /** Claude Code：没绑定的档位各用哪个模型（只有模型名）；默认供应商没有模型时为空。 */
+  roleDefaults?: Partial<Record<StackRole, string>>;
+  /** Claude Code：档位可绑的候选模型，按供应商连续排列。 */
+  roleCandidates?: StackRoleCandidate[];
+  /** 保存的绑定已失效（候选里找不到）的档位。 */
+  roleInvalid?: string[];
+}
+
+/** Claude Code 聚合模式的四个模型档位。 */
+export const STACK_ROLES = ["haiku", "sonnet", "opus", "fable"] as const;
+
+export type StackRole = (typeof STACK_ROLES)[number];
+
+/** 一档绑定到的供应商模型。 */
+export interface StackRoleBinding {
+  providerId: string;
+  modelId: string;
+}
+
+/** 四档绑定；缺（undefined）的档跟随当前默认供应商。 */
+export type StackRoleBindings = Partial<Record<StackRole, StackRoleBinding>>;
+
+/** 档位可绑的一个候选模型。 */
+export interface StackRoleCandidate {
+  providerId: string;
+  providerName: string;
+  modelId: string;
+  /** 模型自己的显示名，不带供应商名。 */
+  name: string;
+  /** `<模型显示名>（<供应商名>）`，和模型选择器里一样。 */
+  displayName: string;
 }
 
 /** 重启 Codex 守护进程的结果：`notRunning` 表示它没在运行，什么都没做。 */
@@ -169,7 +205,7 @@ export interface FailoverQueueItem {
   sortIndex?: number;
 }
 
-// 全局代理配置（统一字段，三行镜像）
+// 全局代理配置（统一字段，五行镜像：claude / codex / gemini / grokbuild / agy）
 export interface GlobalProxyConfig {
   proxyEnabled: boolean;
   listenAddress: string;

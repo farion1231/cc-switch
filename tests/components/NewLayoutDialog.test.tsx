@@ -8,7 +8,11 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   openExternal: vi.fn(),
   settings: undefined as
-    | { firstRunNoticeConfirmed?: boolean; newLayoutNoticeConfirmed?: boolean }
+    | {
+        onboardingTourSeen?: boolean;
+        setupTourSeen?: boolean;
+        newLayoutNoticeConfirmed?: boolean;
+      }
     | undefined,
 }));
 
@@ -37,7 +41,7 @@ function renderDialog() {
 
 describe("NewLayoutDialog", () => {
   beforeEach(() => {
-    mocks.settings = { firstRunNoticeConfirmed: true };
+    mocks.settings = { onboardingTourSeen: true, setupTourSeen: true };
     mocks.save.mockReset().mockResolvedValue(true);
     mocks.openExternal.mockReset().mockResolvedValue(undefined);
     mocks.getAll
@@ -92,7 +96,8 @@ describe("NewLayoutDialog", () => {
 
   it("stays closed once confirmed", async () => {
     mocks.settings = {
-      firstRunNoticeConfirmed: true,
+      onboardingTourSeen: true,
+      setupTourSeen: true,
       newLayoutNoticeConfirmed: true,
     };
     renderDialog();
@@ -110,7 +115,7 @@ describe("NewLayoutDialog", () => {
   });
 
   it("never shows to a fresh install that is seeing the welcome dialog", async () => {
-    mocks.settings = { firstRunNoticeConfirmed: undefined };
+    mocks.settings = { onboardingTourSeen: undefined };
     renderDialog();
     expect(mocks.getAll).not.toHaveBeenCalled();
     expect(screen.queryByText("newLayoutNotice.title")).not.toBeInTheDocument();

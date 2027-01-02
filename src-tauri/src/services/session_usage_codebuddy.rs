@@ -1,4 +1,4 @@
-//! Import CodeBuddy Code's per-request usage from its session transcripts.
+//! Import CodeBuddy's per-request usage from its session transcripts.
 //!
 //! Each model request (one `providerData.stepSeq` of an assistant turn) reports its
 //! usage once, on the record that ends the step: the assistant `message`, or the
@@ -191,7 +191,7 @@ fn sync_projects_with_cursors(
         match sync_file(db, &path, parent_session.as_deref(), &key, modified, offset) {
             Ok(part) => result.merge(part),
             Err(error) => result.errors.push(format!(
-                "CodeBuddy Code session {}: {error}",
+                "WorkBuddy Code session {}: {error}",
                 path.display()
             )),
         }
@@ -331,6 +331,7 @@ fn sync_file(
                 INPUT_TOKEN_SEMANTICS_FRESH,
             ],
         )?;
+        Database::apply_session_peak_pricing(&tx, &entry.request_id, &entry.model, None, None)?;
         result.imported += 1;
     }
     update_sync_state_on_conn(&tx, key, modified, bytes)?;
@@ -338,7 +339,7 @@ fn sync_file(
     Ok(result)
 }
 
-fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
+pub(crate) fn costs(conn: &rusqlite::Connection, model: &str, usage: &TokenUsage) -> [String; 5] {
     find_model_pricing(conn, model)
         .map(|pricing| {
             let cost =

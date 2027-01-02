@@ -6,7 +6,11 @@ import {
   deeplinkApi,
 } from "@/lib/api/deeplink";
 import { providersApi } from "@/lib/api";
-import { parseDeepLinkConfigPreview } from "@/utils/deepLinkConfigPreview";
+import {
+  agyLinkModels,
+  codexLinkModels,
+  parseDeepLinkConfigPreview,
+} from "@/utils/deepLinkConfigPreview";
 import {
   Dialog,
   DialogContent,
@@ -40,6 +44,7 @@ import {
   detectCodingPlanProvider,
 } from "@/config/codingPlanProviders";
 import { appHas } from "@/config/appSpecs";
+import { refreshAdditiveLiveState } from "@/lib/query/additiveLiveState";
 
 const API_FORMAT_LABELS: Record<
   NonNullable<DeepLinkImportRequest["apiFormat"]>,
@@ -72,8 +77,6 @@ async function loadLinkIcon(url: string): Promise<string | undefined> {
  * 一直是写进去的，初始值保持打开；切换式应用和提示词默认关闭。
  */
 function initialActivation(request: DeepLinkImportRequest): boolean {
-  // Antigravity 的卡没有「启用」，只导入（后端同样忽略 enabled）
-  if (request.resource === "provider" && request.app === "agy") return false;
   if (
     request.resource === "provider" &&
     request.app &&
@@ -252,21 +255,29 @@ export function DeepLinkImportDialog() {
         await queryClient.invalidateQueries({
           queryKey: ["providers", request.app],
         });
+        // 累加式应用导入时可能直接写进了客户端文件：「已添加」分组要跟着重读
+        if (request.app && appHas(request.app, "additive")) {
+          await refreshAdditiveLiveState(queryClient, request.app);
+        }
         if (request.app === "opencode") {
-          await queryClient.invalidateQueries({
-            queryKey: ["opencodeLiveProviderIds"],
-          });
           await queryClient.invalidateQueries({
             queryKey: ["opencode", "runtime-models"],
           });
         }
         await refreshTrayMenu();
-        toast.success(t("deeplink.importSuccess"), {
-          description: t("deeplink.importSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError) {
+          toast.warning(t("deeplink.importedNotSwitched"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else {
+          toast.success(t("deeplink.importSuccess"), {
+            description: t("deeplink.importSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
+        }
       } else if (result.type === "prompt") {
         // Prompts don't use React Query, trigger a custom event for refresh
         window.dispatchEvent(
@@ -274,12 +285,19 @@ export function DeepLinkImportDialog() {
             detail: { app: request.app },
           }),
         );
-        toast.success(t("deeplink.promptImportSuccess"), {
-          description: t("deeplink.promptImportSuccessDescription", {
-            name: request.name,
-          }),
-          closeButton: true,
-        });
+        if (result.activationError) {
+          toast.warning(t("deeplink.promptImportedNotEnabled"), {
+            description: result.activationError,
+            closeButton: true,
+          });
+        } else {
+          toast.success(t("deeplink.promptImportSuccess"), {
+            description: t("deeplink.promptImportSuccessDescription", {
+              name: request.name,
+            }),
+            closeButton: true,
+          });
+        }
       } else if (result.type === "mcp") {
         // 强制刷新 MCP 相关缓存，确保管理页重新从数据库加载
         await queryClient.invalidateQueries({
@@ -375,6 +393,16 @@ export function DeepLinkImportDialog() {
 
   const parsedConfig = useMemo(
     () => (request ? parseDeepLinkConfigPreview(request) : null),
+    [request],
+  );
+
+  const agyModels = useMemo(
+    () => (request?.app === "agy" ? agyLinkModels(request) : []),
+    [request],
+  );
+
+  const codexModels = useMemo(
+    () => (request?.app === "codex" ? codexLinkModels(request) : []),
     [request],
   );
 
@@ -476,8 +504,8 @@ export function DeepLinkImportDialog() {
                     <div className="font-medium text-sm text-fg-2">
                       {t("deeplink.app")}
                     </div>
-                    <div className="col-span-2 text-sm font-medium capitalize">
-                      {request.app}
+                    <div className="col-span-2 text-sm font-medium">
+                      {request.app ? getAppLabel(request.app) : null}
                     </div>
                   </div>
 
@@ -555,7 +583,7 @@ export function DeepLinkImportDialog() {
                   {request.app === "claude" ||
                   request.app === "claude-desktop" ? (
                     <>
-                      {/* Claude 四种模型字段 */}
+                      {/* Claude 五种模型字段 */}
                       {request.haikuModel && (
                         <div className="grid grid-cols-3 items-center gap-4">
                           <div className="font-medium text-sm text-fg-2">
@@ -586,6 +614,16 @@ export function DeepLinkImportDialog() {
                           </div>
                         </div>
                       )}
+                      {request.fableModel && (
+                        <div className="grid grid-cols-3 items-center gap-4">
+                          <div className="font-medium text-sm text-fg-2">
+                            {t("deeplink.fableModel")}
+                          </div>
+                          <div className="col-span-2 text-sm font-mono">
+                            {request.fableModel}
+                          </div>
+                        </div>
+                      )}
                       {request.model && (
                         <div className="grid grid-cols-3 items-center gap-4">
                           <div className="font-medium text-sm text-fg-2">
@@ -597,6 +635,60 @@ export function DeepLinkImportDialog() {
                         </div>
                       )}
                     </>
+                  ) : agyModels.length > 0 ? (
+                    // Antigravity 的链接可以带多个模型，第一个是默认模型
+                    <div className="grid grid-cols-3 items-start gap-4">
+                      <div className="font-medium text-sm text-fg-2">
+                        {t("deeplink.model")}
+                      </div>
+                      <ul className="col-span-2 space-y-2 text-sm">
+                        {agyModels.map((model) => (
+                          <li key={model.id}>
+                            <div className="font-mono break-all">
+                              {model.id}
+                            </div>
+                            {model.displayName && (
+                              <div className="text-xs text-fg-2 break-all">
+                                {model.displayName}
+                              </div>
+                            )}
+                            {model.levels.length > 0 && (
+                              <div className="text-xs text-fg-2">
+                                {t("provider.form.agy.effortVariants")}:{" "}
+                                {model.levels.join(" / ")}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : codexModels.length > 0 ? (
+                    // Codex 的链接可以通过 config.modelCatalog 带模型列表，第一个是默认模型
+                    <div className="grid grid-cols-3 items-start gap-4">
+                      <div className="font-medium text-sm text-fg-2">
+                        {t("deeplink.model")}
+                      </div>
+                      <ul className="col-span-2 space-y-2 text-sm">
+                        {codexModels.map((model) => (
+                          <li key={model.id}>
+                            <div className="font-mono break-all">
+                              {model.id}
+                            </div>
+                            {model.displayName && (
+                              <div className="text-xs text-fg-2 break-all">
+                                {model.displayName}
+                              </div>
+                            )}
+                            {model.levels.length > 0 && (
+                              <div className="text-xs text-fg-2">
+                                {t("codexConfig.catalogColumnReasoning")}:{" "}
+                                {model.levels.join(" / ")}
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ) : (
                     <>
                       {/* Codex 和 Gemini 使用通用 model 字段 */}
@@ -957,46 +1049,38 @@ export function DeepLinkImportDialog() {
                     </div>
                   )}
 
-                  {/* Antigravity 的卡没有「启用」，只导入，不给这个开关 */}
-                  {request.app !== "agy" && (
-                    <>
-                      {/*
+                  <>
+                    {/*
                         导入后是否立即生效由用户决定，链接里的 enabled 只是初始值。切换式应用打开后
                         会立即切到这家，客户端流量随之改走链接里的地址，所以打开时要给出提示。
                       */}
-                      <div className="flex items-center justify-between gap-4 pt-2 border-t border-border">
-                        <label
-                          htmlFor="deeplink-activate-after-import"
-                          className="text-sm font-medium"
-                        >
-                          {request.app && appHas(request.app, "additive")
-                            ? request.app === "pi"
-                              ? t("deeplink.enableInPiAfterImport")
-                              : t("deeplink.addToAppAfterImport", {
-                                  app: getAppLabel(request.app),
-                                })
-                            : t("deeplink.switchAfterImport")}
-                        </label>
-                        <Switch
-                          id="deeplink-activate-after-import"
-                          checked={activateAfterImport}
-                          onCheckedChange={setActivateAfterImport}
-                        />
-                      </div>
-                      {activateAfterImport &&
-                        !(request.app && appHas(request.app, "additive")) && (
-                          <div className="text-warning-text text-sm flex items-start gap-2">
-                            <span aria-hidden="true">⚠️</span>
-                            <span>{t("deeplink.providerEnabledWarning")}</span>
-                          </div>
-                        )}
-                    </>
-                  )}
-
-                  {/* Warning */}
-                  <div className="rounded-lg bg-warning-soft p-3 text-sm text-warning-text">
-                    {t("deeplink.warning")}
-                  </div>
+                    <div className="flex items-center justify-between gap-4 pt-2 border-t border-border">
+                      <label
+                        htmlFor="deeplink-activate-after-import"
+                        className="text-sm font-medium"
+                      >
+                        {request.app && appHas(request.app, "additive")
+                          ? request.app === "pi"
+                            ? t("deeplink.enableInPiAfterImport")
+                            : t("deeplink.addToAppAfterImport", {
+                                app: getAppLabel(request.app),
+                              })
+                          : t("deeplink.switchAfterImport")}
+                      </label>
+                      <Switch
+                        id="deeplink-activate-after-import"
+                        checked={activateAfterImport}
+                        onCheckedChange={setActivateAfterImport}
+                      />
+                    </div>
+                    {activateAfterImport &&
+                      !(request.app && appHas(request.app, "additive")) && (
+                        <div className="text-warning-text text-sm flex items-start gap-2">
+                          <span aria-hidden="true">⚠️</span>
+                          <span>{t("deeplink.providerEnabledWarning")}</span>
+                        </div>
+                      )}
+                  </>
                 </>
               )}
             </div>

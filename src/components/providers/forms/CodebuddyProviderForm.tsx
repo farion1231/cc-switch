@@ -12,6 +12,7 @@ import JsonEditor from "@/components/JsonEditor";
 import { useDarkMode } from "@/hooks/useDarkMode";
 import { useLatestRef } from "@/hooks/useLatestRef";
 import { useModelMetadataFill } from "@/hooks/useModelMetadataFill";
+import { useTypedModelId } from "@/hooks/useTypedModelId";
 import { toast } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
@@ -28,11 +29,29 @@ import {
   type CodebuddyModelConfig,
 } from "@/config/codebuddyProviderPresets";
 import { resolveManagedAccountId } from "@/lib/authBinding";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import { generateUUID } from "@/utils/uuid";
-import { CodebuddyOfficialAccountField } from "./CodebuddyOfficialAccountField";
 import { codebuddyPresetModelSources } from "@/config/presetModelMetadata";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
-import { ApiKeySection, EndpointField, ModelDropdown } from "./shared";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { useFormIssues } from "./hooks";
+import {
+  NAME_FIELD,
+  type FormIssue,
+  isHttpUrlOrTemplate,
+  nameIssues,
+  urlIssues,
+} from "./helpers/formIssues";
+import {
+  ApiKeySection,
+  EndpointField,
+  ModelDropdown,
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  useOfficialAccountAddStep,
+  FieldError,
+  fieldErrorProps,
+} from "./shared";
 import {
   fillCodebuddyModel,
   metadataFilledAnything,
@@ -50,19 +69,6 @@ const EMPTY_CONFIG: CodebuddyModelConfig = {
   url: "",
   apiKey: "",
   supportsToolCall: true,
-};
-
-const isValidUrl = (value: string) => {
-  const trimmed = value.trim();
-  if (trimmed.includes("${")) return true;
-  try {
-    const url = new URL(trimmed);
-    return (
-      (url.protocol === "http:" || url.protocol === "https:") && !!url.host
-    );
-  } catch {
-    return false;
-  }
 };
 
 const isModelConfig = (value: unknown): value is CodebuddyModelConfig =>
@@ -108,7 +114,8 @@ export function CodebuddyProviderForm({
   submitLabel,
   showButtons = true,
   onSubmittingChange,
-  onSubmitReadyChange,
+  onAccountLoginChange,
+  onManageAuthAccounts,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isDarkMode = useDarkMode();
@@ -134,18 +141,23 @@ export function CodebuddyProviderForm({
         CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
       ),
   );
+  const isEdit = Boolean(initialData);
+  const isOfficialAccountAdd = !isEdit && isOfficial;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // The key is the model `id` in models.json and the value of `/model`, so it
   // is fixed once the model exists.
-  const isEdit = Boolean(initialData);
   const [modelId, setModelId] = useState(providerId ?? "");
   const { data: existing } = useProvidersQuery("codebuddy");
   const trimmedId = modelId.trim();
   const keyTaken =
     !isEdit &&
     Object.prototype.hasOwnProperty.call(existing?.providers ?? {}, trimmedId);
-  const keyInvalid = !isEdit && modelId !== "" && trimmedId !== modelId;
   const form = useForm<ProviderFormData>({
     defaultValues: {
       name: initialData?.name ?? "",
@@ -158,32 +170,33 @@ export function CodebuddyProviderForm({
   });
   const name = form.watch("name");
   const url = config.url ?? "";
-  const urlInvalid = url.trim() !== "" && !isValidUrl(url);
-  const ready = isOfficial
-    ? Boolean(name.trim() && officialAccountId)
-    : Boolean(
-        jsonValid &&
-          name.trim() &&
-          (isEdit || (trimmedId && !keyInvalid && !keyTaken)) &&
-          url.trim() &&
-          !urlInvalid,
-      );
-  // 卡片名默认用账号名：名字还空着、或还是上次自动填的，就跟着换
-  const autoName = useRef<string | null>(null);
-  const chooseOfficialAccount = useCallback(
-    (accountId: string, login: string) => {
-      setOfficialAccountId(accountId);
-      const current = form.getValues("name").trim();
-      if (!current || current === autoName.current) {
-        autoName.current = login;
-        form.setValue("name", login, { shouldDirty: true });
-      }
-    },
-    [form],
-  );
-  useEffect(() => {
-    onSubmitReadyChange?.(ready);
-  }, [ready, onSubmitReadyChange]);
+  const modelIdIssues = (): FormIssue[] => {
+    const field = "codebuddy-model-id";
+    if (!trimmedId)
+      return [{ field, message: t("providerForm.validation.modelIdRequired") }];
+    if (keyTaken)
+      return [{ field, message: t("codebuddy.modelIdDuplicate"), live: true }];
+    return trimmedId === modelId
+      ? []
+      : [{ field, message: t("codebuddy.modelIdInvalid"), live: true }];
+  };
+  const issues: FormIssue[] = isOfficial
+    ? nameIssues(t, name)
+    : !jsonValid
+      ? [
+          {
+            field: "codebuddy-settings-config",
+            message: t("providerForm.configJsonError"),
+            live: true,
+          },
+        ]
+      : [
+          ...nameIssues(t, name),
+          ...urlIssues(t, "codebuddy-url", url, isHttpUrlOrTemplate),
+          ...(isEdit ? [] : modelIdIssues()),
+        ];
+  const { errorFor, blockSave } = useFormIssues(issues, presetId);
+  const modelIdError = errorFor("codebuddy-model-id");
 
   const configRef = useLatestRef(config);
   const modelIdRef = useLatestRef(trimmedId);
@@ -208,9 +221,9 @@ export function CodebuddyProviderForm({
     update({ ...next });
     setModelId(selected?.providerKey ?? "");
     setOfficialAccountId(null);
-    autoName.current = null;
+    setProxyUrl("");
     form.reset({
-      // 官方登录卡的名字等选了账号再填
+      // 官方登录卡在新增步走授权中心统一管理
       name:
         selected?.category === "official"
           ? ""
@@ -250,7 +263,9 @@ export function CodebuddyProviderForm({
     const generation = ++fetchGeneration.current;
     setFetchedModels([]);
     setIsFetchingModels(true);
-    fetchModelsForConfig(baseUrl, key, isFullUrl)
+    fetchModelsForConfig(baseUrl, key, isFullUrl, undefined, undefined, {
+      proxyUrl: proxyUrl.trim() || undefined,
+    })
       .then((models) => {
         if (generation !== fetchGeneration.current) return;
         setFetchedModels(models);
@@ -270,16 +285,15 @@ export function CodebuddyProviderForm({
       .finally(() => {
         if (generation === fetchGeneration.current) setIsFetchingModels(false);
       });
-  }, [url, apiKey, t]);
+  }, [url, apiKey, proxyUrl, t]);
 
+  const typedModelId = useTypedModelId();
   const fillModelMetadata = useModelMetadataFill({
     baseUrl: url,
     presets: codebuddyPresetModelSources,
     prefetch: fetchedModels.length > 0,
   });
-  const selectFetchedModel = (id: string) => {
-    setModelId(id);
-    modelIdRef.current = id;
+  const fillModelMetadataFor = (id: string) =>
     // 补全可能晚到：确认模型 ID 仍是这个再补。
     fillModelMetadata(id, (metadata) => {
       if (modelIdRef.current !== id) return false;
@@ -289,8 +303,32 @@ export function CodebuddyProviderForm({
       update(filled);
       return true;
     });
+  const selectFetchedModel = (id: string) => {
+    setModelId(id);
+    modelIdRef.current = id;
+    fillModelMetadataFor(id);
   };
   const [expanded, setExpanded] = useState(false);
+
+  const presetSelector = !initialData && (
+    <ProviderPresetSelector
+      selectedPresetId={presetId}
+      presetEntries={PRESET_ENTRIES}
+      onPresetChange={choosePreset}
+    />
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider={CODEBUDDY_OFFICIAL_AUTH_PROVIDER}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
 
   return (
     <Form {...form}>
@@ -298,24 +336,28 @@ export function CodebuddyProviderForm({
         id="provider-form"
         className="space-y-6"
         onSubmit={form.handleSubmit(async (identity) => {
-          if (!ready || busy) return;
+          if (busy || blockSave()) return;
           setBusy(true);
           onSubmittingChange?.(true);
           setError("");
           try {
             if (isOfficial) {
+              const meta = { ...(initialData?.meta ?? {}) };
+              delete meta.proxyUrl;
+              if (officialAccountId) {
+                meta.authBinding = {
+                  source: "managed_account",
+                  authProvider: CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
+                  accountId: officialAccountId,
+                };
+              } else {
+                delete meta.authBinding;
+              }
               await onSubmit({
                 ...identity,
                 name: identity.name.trim(),
                 icon: identity.icon || "codebuddy",
-                meta: {
-                  ...initialData?.meta,
-                  authBinding: {
-                    source: "managed_account",
-                    authProvider: CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
-                    accountId: officialAccountId ?? undefined,
-                  },
-                },
+                meta,
                 providerKey: isEdit
                   ? providerId
                   : `${CODEBUDDY_OFFICIAL_ID_PREFIX}${generateUUID()}`,
@@ -337,7 +379,7 @@ export function CodebuddyProviderForm({
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
-              meta: initialData?.meta,
+              meta: withProviderProxy(initialData?.meta, proxyUrl),
               providerKey: isEdit ? providerId : trimmedId,
               presetCategory: category,
               settingsConfig: JSON.stringify(settings),
@@ -350,21 +392,7 @@ export function CodebuddyProviderForm({
           }
         })}
       >
-        {!initialData && (
-          <ProviderPresetSelector
-            selectedPresetId={presetId}
-            presetEntries={PRESET_ENTRIES}
-            presetCategoryLabels={{
-              custom: t("providerPreset.custom"),
-              official: t("providerForm.categoryOfficial"),
-              cn_official: t("providerForm.categoryCnOfficial"),
-              aggregator: t("providerForm.categoryAggregation"),
-              third_party: t("providerForm.categoryThirdParty"),
-            }}
-            onPresetChange={choosePreset}
-            category={category}
-          />
-        )}
+        {presetSelector}
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}
@@ -375,11 +403,20 @@ export function CodebuddyProviderForm({
             disabled={busy}
             className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
           >
-            <BasicFormFields form={form} />
-            <CodebuddyOfficialAccountField
+            <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
+            <OfficialAccountManagedInfo
+              authProvider={CODEBUDDY_OFFICIAL_AUTH_PROVIDER}
               accountId={officialAccountId}
-              onAccountChange={chooseOfficialAccount}
-              preselectCurrent={!isEdit}
+              onManageAuthAccounts={onManageAuthAccounts}
+              onBind={
+                initialData &&
+                !resolveManagedAccountId(
+                  initialData.meta,
+                  CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
+                )?.trim()
+                  ? setOfficialAccountId
+                  : undefined
+              }
             />
           </fieldset>
         ) : (
@@ -388,7 +425,7 @@ export function CodebuddyProviderForm({
               disabled={busy || !jsonValid}
               className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
             >
-              <BasicFormFields form={form} />
+              <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
               <ApiKeySection
                 id="codebuddy-api-key"
                 value={apiKey}
@@ -403,21 +440,21 @@ export function CodebuddyProviderForm({
                   thirdParty: t("codebuddy.apiKeyPlaceholder"),
                 }}
               />
-              <div className="space-y-2">
-                <EndpointField
-                  id="codebuddy-url"
-                  label={t("providerForm.apiEndpoint")}
-                  value={url}
-                  onChange={(value) => setField("url", value)}
-                  placeholder="https://api.example.com/v1/chat/completions"
-                  hint={urlInvalid ? undefined : t("codebuddy.urlHint")}
-                />
-                {urlInvalid && (
-                  <p className="text-xs text-destructive">
-                    {t("codebuddy.urlInvalid")}
-                  </p>
-                )}
-              </div>
+              <EndpointField
+                id="codebuddy-url"
+                label={t("providerForm.apiEndpoint")}
+                value={url}
+                onChange={(value) => setField("url", value)}
+                placeholder="https://api.example.com/v1/chat/completions"
+                help={t("codebuddy.urlHint")}
+                error={errorFor("codebuddy-url")}
+              />
+              <ProviderProxyField
+                id="codebuddy-provider-proxy-url"
+                value={proxyUrl}
+                onChange={setProxyUrl}
+                directOnly
+              />
               <div className="space-y-2">
                 <Label htmlFor="codebuddy-vendor">
                   {t("codebuddy.vendor")}
@@ -489,10 +526,17 @@ export function CodebuddyProviderForm({
                           id="codebuddy-model-id"
                           value={modelId}
                           onChange={(event) => setModelId(event.target.value)}
+                          {...typedModelId((id) =>
+                            fillModelMetadataFor(id.trim()),
+                          )}
                           disabled={isEdit}
-                          placeholder="deepseek-chat"
+                          placeholder="deepseek-flash"
                           aria-label={t("opencode.modelId")}
-                          aria-invalid={keyTaken || keyInvalid}
+                          aria-required
+                          {...fieldErrorProps(
+                            "codebuddy-model-id",
+                            modelIdError,
+                          )}
                           autoComplete="off"
                           className="min-w-0 flex-1"
                         />
@@ -520,13 +564,11 @@ export function CodebuddyProviderForm({
                       {/* 一张卡片就是一个模型，不能删；留出和 Kimi 删除列同宽的位置让两列对齐。 */}
                       <span aria-hidden="true" className="h-9 w-9 shrink-0" />
                     </div>
-                    {(keyTaken || keyInvalid) && (
-                      <p className="ml-11 text-xs text-destructive">
-                        {keyTaken
-                          ? t("codebuddy.modelIdDuplicate")
-                          : t("codebuddy.modelIdInvalid")}
-                      </p>
-                    )}
+                    <FieldError
+                      field="codebuddy-model-id"
+                      message={modelIdError}
+                      className="ml-11"
+                    />
                     {expanded && (
                       <div className="ml-9 grid gap-3 border-l-2 border-muted pl-4 sm:grid-cols-2">
                         <div className="flex min-h-9 flex-wrap items-center gap-x-8 gap-y-2 sm:col-span-2">
@@ -585,9 +627,14 @@ export function CodebuddyProviderForm({
               </div>
             </fieldset>
             <div className="space-y-2">
-              <Label htmlFor="codebuddy-settings-config">
-                {t("provider.configJson")}
-              </Label>
+              <div className="flex items-center gap-1">
+                <Label htmlFor="codebuddy-settings-config">
+                  {t("provider.configJson")}
+                </Label>
+                <HelpTip title={t("provider.configJson")}>
+                  {t("codebuddy.jsonHint")}
+                </HelpTip>
+              </div>
               <JsonEditor
                 id="codebuddy-settings-config"
                 ariaLabel={t("provider.configJson")}
@@ -609,7 +656,10 @@ export function CodebuddyProviderForm({
                   }
                 }}
               />
-              <p className="text-xs text-fg-2">{t("codebuddy.jsonHint")}</p>
+              <FieldError
+                field="codebuddy-settings-config"
+                message={errorFor("codebuddy-settings-config")}
+              />
             </div>
           </>
         )}
@@ -623,7 +673,7 @@ export function CodebuddyProviderForm({
             >
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={busy || !ready}>
+            <Button type="submit" disabled={busy}>
               {submitLabel}
             </Button>
           </div>

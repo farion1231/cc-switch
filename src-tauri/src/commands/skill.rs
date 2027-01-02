@@ -1,7 +1,7 @@
 //! Skills 命令层
 //!
 //! v3.10.0+ 统一管理架构：
-//! - 支持三应用开关（Claude/Codex/Gemini）
+//! - 支持多应用启用开关（覆盖所有支持 Skills 的应用）
 //! - SSOT 存储在 ~/.cc-switch/skills/
 
 use super::run_db_task;
@@ -98,6 +98,27 @@ pub async fn uninstall_skill_unified(
     .await
 }
 
+/// 列出主副本已经不在的 Skill（记录还在），返回 ID
+#[tauri::command]
+pub async fn get_missing_skills(app_state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    run_db_task(&app_state, |state| {
+        SkillService::list_missing(&state.db).map_err(|e| e.to_string())
+    })
+    .await
+}
+
+/// 只移除主副本已经不在的 Skill 记录，返回实际移除的 ID
+#[tauri::command]
+pub async fn remove_missing_skills(
+    ids: Vec<String>,
+    app_state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    run_db_task(&app_state, move |state| {
+        SkillService::remove_missing(&state.db, &ids).map_err(|e| e.to_string())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn restore_skill_backup(
     backup_id: String,
@@ -153,17 +174,16 @@ pub async fn import_skills_from_apps(
 
 /// 发现可安装的 Skills（从仓库获取），并逐仓库报告没读到的仓库
 ///
-/// `force_refresh` 为 true（手动刷新）时绕过按仓库的发现缓存。
+/// `force_refresh` 为 true（手动刷新）时绕过按仓库的发现缓存（仍用远端 commit SHA 判重）。
 #[tauri::command]
 pub async fn discover_available_skills(
     force_refresh: Option<bool>,
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
 ) -> Result<SkillDiscoveryResult, String> {
-    let repos = app_state.db.get_skill_repos()?;
     service
         .0
-        .discover_available_report(repos, force_refresh.unwrap_or(false))
+        .discover_available_for_db(&app_state.db, force_refresh.unwrap_or(false))
         .await
         .map_err(|e| e.to_string())
 }
@@ -184,7 +204,7 @@ pub async fn discover_repo_skills(
     else {
         return Ok(SkillDiscoveryResult::default());
     };
-    Ok(service.0.discover_repo(&repo).await)
+    Ok(service.0.discover_repo_for_db(&app_state.db, &repo).await)
 }
 
 /// 检查 Skills 更新，并逐仓库报告没读到的仓库
@@ -192,10 +212,11 @@ pub async fn discover_repo_skills(
 pub async fn check_skill_updates(
     service: State<'_, SkillServiceState>,
     app_state: State<'_, AppState>,
+    ids: Option<Vec<String>>,
 ) -> Result<SkillUpdateCheckResult, String> {
     service
         .0
-        .check_updates_report(&app_state.db)
+        .check_updates_report(&app_state.db, ids.as_deref())
         .await
         .map_err(|e| e.to_string())
 }
@@ -269,12 +290,8 @@ pub async fn open_skill_dir(handle: AppHandle, directory: String) -> Result<bool
 
 /// 搜索 skills.sh 公共目录
 #[tauri::command]
-pub async fn search_skills_sh(
-    query: String,
-    limit: usize,
-    offset: usize,
-) -> Result<SkillsShSearchResult, String> {
-    SkillService::search_skills_sh(&query, limit, offset)
+pub async fn search_skills_sh(query: String, limit: usize) -> Result<SkillsShSearchResult, String> {
+    SkillService::search_skills_sh(&query, limit)
         .await
         .map_err(|e| e.to_string())
 }

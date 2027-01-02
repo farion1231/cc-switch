@@ -13,8 +13,9 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
+import { ImeSafeInput } from "@/components/ui/ime-safe-input";
 import { Label } from "@/components/ui/label";
+import { HelpTip } from "@/components/ui/help-tip";
 import {
   Collapsible,
   CollapsibleContent,
@@ -35,6 +36,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ProviderFormProps, ProviderFormValues } from "./ProviderForm";
+import { ProviderProxyField } from "./ProviderProxyField";
+import { withProviderProxy } from "@/lib/proxyUrl";
 import JsonEditor from "@/components/JsonEditor";
 import { BasicFormFields, REQUIRED_LABEL } from "./BasicFormFields";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
@@ -49,14 +52,30 @@ import { StructuredOptionsEditor } from "./StructuredOptionsEditor";
 import {
   ApiKeySection,
   EndpointField,
+  FieldError,
+  fieldErrorProps,
   GptContextWindowHint,
   ModelDropdown,
   NativeConfigEditor,
+  NoModels,
+  ProviderKeyField,
+  TokenLimitInput,
 } from "./shared";
+import {
+  apiKeyIssues,
+  modelIssues,
+  NAME_FIELD,
+  nameIssues,
+  providerKeyIssues,
+  urlIssues,
+  type FormIssue,
+} from "./helpers/formIssues";
+import { useFormIssues } from "./hooks";
 import {
   findRequestHeaderValue,
   normalizeRequestHeaders,
 } from "./helpers/requestHeaders";
+import { normalizeProviderKey } from "./helpers/providerKey";
 import {
   yamlNodeFromText,
   yamlNodeToText,
@@ -67,6 +86,17 @@ import {
   ompProviderPresets,
   type OmpProviderPreset,
 } from "@/config/ompProviderPresets";
+import {
+  STEPCODE_API_FORMATS,
+  STEPCODE_OFFICIAL_AUTH_PROVIDER,
+  stepcodeProviderPresets,
+} from "@/config/stepcodeProviderPresets";
+import { resolveManagedAccountId } from "@/lib/authBinding";
+import {
+  OfficialAccountAddForm,
+  OfficialAccountManagedInfo,
+  useOfficialAccountAddStep,
+} from "./shared";
 import {
   piProviderPresets,
   type PiApiFormat,
@@ -95,6 +125,7 @@ import {
   piSendsReasoningEffort,
   piThinkingLevelMapFromEfforts,
 } from "./modelMetadataFill";
+import { usePiCurrentState } from "@/lib/query/pi";
 import { providerSchema, type ProviderFormData } from "@/lib/schemas/provider";
 import type { ProviderCategory } from "@/types";
 import { translatePiProviderMutationError } from "@/utils/errorUtils";
@@ -163,33 +194,7 @@ interface PiModelDraft {
 }
 
 const OMP_SECTION = "providers";
-
-class PiFormValidationError extends Error {
-  constructor(
-    message: string,
-    readonly fieldSelector?: string,
-    readonly revealAdvanced = false,
-  ) {
-    super(message);
-    this.name = "PiFormValidationError";
-  }
-}
-
-function validatePiField<T>(
-  operation: () => T,
-  fieldSelector: string,
-  revealAdvanced = false,
-): T {
-  try {
-    return operation();
-  } catch (error) {
-    throw new PiFormValidationError(
-      error instanceof Error ? error.message : String(error),
-      fieldSelector,
-      revealAdvanced,
-    );
-  }
-}
+const CONFIG_FIELD = "pi-settings-config";
 
 function objectWithout(
   value: Record<string, unknown>,
@@ -271,28 +276,9 @@ function stringRecord(value: Record<string, unknown>): Record<string, string> {
   );
 }
 
-function validateAbsoluteHttpUrl(value: string, errorMessage: string): void {
-  let parsed: URL;
-  try {
-    parsed = new URL(value);
-  } catch {
-    throw new Error(errorMessage);
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new Error(errorMessage);
-  }
-}
-
-function positiveNumber(
-  value: string,
-  errorMessage: string,
-  fieldSelector: string,
-): number {
+function isPositiveNumber(value: string): boolean {
   const parsed = Number(value);
-  if (value.trim() === "" || !Number.isFinite(parsed) || parsed <= 0) {
-    throw new PiFormValidationError(errorMessage, fieldSelector, true);
-  }
-  return parsed;
+  return value.trim() !== "" && Number.isFinite(parsed) && parsed > 0;
 }
 
 function supportsImageInput(value: unknown): boolean {
@@ -512,17 +498,23 @@ export function PiProviderForm({
   submitLabel,
   onSubmit,
   onCancel,
+  onManageAuthAccounts,
+  onAccountLoginChange,
   onSubmittingChange,
-  onSubmitReadyChange,
   initialData,
   showButtons = true,
 }: ProviderFormProps) {
   const { t } = useTranslation();
   const isOmp = appId === "omp";
+  const isStepCode = appId === "stepcode";
   const rootControlledKeys = isOmp
     ? OMP_ROOT_CONTROLLED_KEYS
     : ROOT_CONTROLLED_KEYS;
-  const presets = isOmp ? ompProviderPresets : piProviderPresets;
+  const presets = isOmp
+    ? ompProviderPresets
+    : isStepCode
+      ? stepcodeProviderPresets
+      : piProviderPresets;
   const modelPreview = (model: PiModelDraft) => {
     const value = piModelPreview(model);
     if (isOmp) delete value.thinkingLevelMap;
@@ -534,6 +526,19 @@ export function PiProviderForm({
     [initialData?.settingsConfig],
   );
   const isEdit = Boolean(initialData);
+  const { data: piCurrentState, isLoading: isPiCurrentStateLoading } =
+    usePiCurrentState(
+      isEdit || isStepCode,
+      isStepCode ? "stepcode" : isOmp ? "omp" : "pi",
+    );
+  const isProviderKeyLockStateLoading =
+    isEdit && !isStepCode && isPiCurrentStateLoading;
+  const isProviderKeyLocked =
+    isEdit &&
+    (isStepCode ||
+      Boolean(
+        providerId && piCurrentState?.enabledProviderIds.includes(providerId),
+      ));
   const initialNativeName = optionalText(initialConfig.name);
   const initialDisplayName = initialData?.name ?? initialNativeName;
   const initialConfigHasNativeName = hasOwn(initialConfig, "name");
@@ -575,16 +580,34 @@ export function PiProviderForm({
   const [category, setCategory] = useState<ProviderCategory>(
     initialData?.category ?? "custom",
   );
+  const isStepcodeOfficial =
+    isStepCode &&
+    (category === "official" ||
+      initialData?.meta?.authBinding?.authProvider ===
+        STEPCODE_OFFICIAL_AUTH_PROVIDER);
+  const officialAccountId = resolveManagedAccountId(
+    initialData?.meta,
+    STEPCODE_OFFICIAL_AUTH_PROVIDER,
+  );
+  const isOfficialAccountAdd = !isEdit && isStepcodeOfficial;
+  const { showOfficialAccountAdd } = useOfficialAccountAddStep(
+    isOfficialAccountAdd,
+    onAccountLoginChange,
+  );
+  const [proxyUrl, setProxyUrl] = useState(initialData?.meta?.proxyUrl ?? "");
   const [providerKey, setProviderKey] = useState(providerId ?? "");
-  // Pi 和 omp 的供应商各管各的，查重只看当前应用。
-  const { data: existingProviders } = useProvidersQuery(isOmp ? "omp" : "pi");
+  // Pi / omp / Step Code 的供应商各管各的，查重只看当前应用。
+  const { data: existingProviders } = useProvidersQuery(appId);
+  const trimmedProviderKey = providerKey.trim();
   // 预设自带标识；同一家加第二次时会撞上已有的卡，在字段下直接提示。
   const isDuplicateProviderKey =
-    !isEdit &&
+    (!isEdit || trimmedProviderKey !== providerId) &&
     Object.prototype.hasOwnProperty.call(
       existingProviders?.providers ?? {},
-      providerKey.trim(),
+      trimmedProviderKey,
     );
+  const isReservedStepKey =
+    !isEdit && isStepCode && trimmedProviderKey.toLowerCase() === "step";
   const [baseUrl, setBaseUrl] = useState(optionalText(initialConfig.baseUrl));
   const [api, setApi] = useState(
     () => optionalText(initialConfig.api) || "openai-completions",
@@ -622,6 +645,7 @@ export function PiProviderForm({
   }, [initialConfig.models]);
   const [models, setModelsState] = useState<PiModelDraft[]>(initialModels);
   const modelsRef = useRef(initialModels);
+  const editedModelKey = useRef<string | null>(null);
   const [expandedModelKeys, setExpandedModelKeys] = useState<Set<string>>(
     () => new Set(),
   );
@@ -683,7 +707,6 @@ export function PiProviderForm({
   const isSettingsConfigValid = parseJsonObject(settingsConfigText) !== null;
   const displayName = form.watch("name");
   const hasConfigurationSelection = isEdit || selectedPresetId !== null;
-  const isSubmitReady = hasConfigurationSelection;
 
   const replaceModelsState = useCallback((nextModels: PiModelDraft[]) => {
     modelsRef.current = nextModels;
@@ -731,6 +754,11 @@ export function PiProviderForm({
     [updateSettingsConfig],
   );
 
+  // Returns false when the settings JSON draft cannot be parsed, so callers
+  // can roll back state they mutated alongside the models (see addModel).
+  // That is not a user-visible rejection path: every control that commits
+  // models sits inside the fieldset isSettingsConfigValid disables, so a
+  // keystroke cannot reach an unparseable draft.
   const commitModels = useCallback(
     (nextModels: PiModelDraft[]) => {
       if (!syncModelsToSettingsConfig(nextModels)) return false;
@@ -905,10 +933,6 @@ export function PiProviderForm({
     setNativeNameOverride(nextDisplayName);
   }, [displayName, form, nativeNameFollowsDisplay, updateSettingsConfig]);
 
-  useEffect(() => {
-    onSubmitReadyChange?.(isSubmitReady);
-  }, [isSubmitReady, onSubmitReadyChange]);
-
   // omp 的供应商在 models.yml 的 `providers.<标识>` 下：编辑框按这个位置显示 YAML，
   // 表单内部仍以 JSON 的 settingsConfig 为准，改动经 handleSettingsConfigChange 同步。
   const ompKey = providerKey.trim() || "custom";
@@ -960,6 +984,7 @@ export function PiProviderForm({
   const selectPreset = (id: string) => {
     setFormError(null);
     setSelectedPresetId(id);
+    setProxyUrl("");
     invalidateFetchedModels();
     if (id === "custom") {
       setSelectedPreset(null);
@@ -988,6 +1013,36 @@ export function PiProviderForm({
     const entry = presetEntries.find((candidate) => candidate.id === id);
     if (!entry) return;
     const preset = entry.preset;
+    if (isStepCode && preset.category === "official") {
+      setSelectedPreset(preset);
+      setCategory("official");
+      setProviderKey("");
+      setNativeNameFollowsDisplay(false);
+      setNativeNameOverride(undefined);
+      displayNameBaselineRef.current = "";
+      lastValidSettingsConfigRef.current = {};
+      form.reset({
+        name: "",
+        websiteUrl: preset.websiteUrl,
+        notes: "",
+        settingsConfig: "{}",
+        icon: preset.icon ?? "stepfun",
+        iconColor: preset.iconColor ?? "",
+      });
+      setBaseUrl("");
+      setApi("openai-completions");
+      setIncludeApi(false);
+      includeModelsRef.current = false;
+      setApiKey("");
+      setProviderHeaders({});
+      setProviderCompat({});
+      includeCompatRef.current = false;
+      setProviderPassthrough({});
+      replaceModelsState([]);
+      setExpandedModelKeys(new Set());
+      setExpandedThinkingMapKeys(new Set());
+      return;
+    }
     const presetConfig = asObject(preset.settingsConfig);
     const nextModels = preset.settingsConfig.models.map((model) =>
       modelDraft(model),
@@ -1069,13 +1124,18 @@ export function PiProviderForm({
   // 读最新的模型行，确认这一行仍是这个模型再补。
   const fillModelMetadataFor = (key: string, id: string, silent?: boolean) => {
     const row = modelsRef.current.find((model) => model.key === key);
+    if (!row || row.id !== id || !id.trim()) return;
     // 模型单独指向别的地址时，按它实际请求的地址查参数。
-    const rowBaseUrl = row && piModelProtocol(row, protocolRef.current).baseUrl;
+    const rowBaseUrl = piModelProtocol(row, protocolRef.current).baseUrl;
     fillModelMetadata(
       id,
       (metadata) => {
         const current = modelsRef.current.find((model) => model.key === key);
         if (current?.id !== id) return false;
+        if (
+          piModelProtocol(current, protocolRef.current).baseUrl !== rowBaseUrl
+        )
+          return false;
         const filled = fillPiModelDraft(
           current,
           metadata,
@@ -1234,6 +1294,7 @@ export function PiProviderForm({
       {
         apiFormat: api,
         requestHeaders,
+        proxyUrl,
       },
     )
       .then((result) => {
@@ -1257,7 +1318,7 @@ export function PiProviderForm({
           setIsFetchingModels(false);
         }
       });
-  }, [api, apiKey, baseUrl, providerHeaders, t]);
+  }, [api, apiKey, baseUrl, providerHeaders, proxyUrl, t]);
 
   const handleApiChange = useCallback(
     (value: string) => {
@@ -1352,186 +1413,199 @@ export function PiProviderForm({
     [updateSettingsConfig],
   );
 
-  const handleProviderKeyChange = useCallback((value: string) => {
-    const normalized = value.toLowerCase().replace(/[^a-z0-9-]/g, "");
-    setProviderKey(normalized);
-  }, []);
+  const isDraftReadable = isSettingsConfigValid && !ompError;
+  const modelText = (model: PiModelDraft, key: "api" | "baseUrl") =>
+    optionalText(model.passthrough[key]).trim();
+  const canSkipModels = isEdit || Boolean(isOmp && ompDiscoveryType);
+  // omp 的后端要求：写了模型的供应商必须自带地址和 Key，`auth` 为 none / oauth 时不用 Key。
+  // Pi 的卡可以只覆盖内置供应商的几个字段，缺的由 Pi 补，所以只在新建时要求填全。
+  const baseUrlRequired =
+    models.length === 0
+      ? !canSkipModels
+      : isOmp || (!isEdit && models.some((m) => !modelText(m, "baseUrl")));
+  const ompNeedsNoKey =
+    providerPassthrough.auth === "none" || providerPassthrough.auth === "oauth";
+  const apiKeyRequired = isOmp
+    ? !ompNeedsNoKey &&
+      (models.length > 0 ||
+        !canSkipModels ||
+        (!isEdit && selectedPreset !== null))
+    : isStepCode
+      ? (!isEdit || models.length > 0) &&
+        !piCurrentState?.nativeAuthProviderIds?.includes(trimmedProviderKey)
+      : !isEdit && selectedPreset !== null;
+
+  const detailIssues = (model: PiModelDraft): FormIssue[] => {
+    const reveal = () =>
+      setExpandedModelKeys((current) => new Set(current).add(model.key));
+    const limitIssue = (
+      field: string,
+      label: string,
+      included: boolean,
+      value: string,
+    ): FormIssue[] =>
+      !included || isPositiveNumber(value)
+        ? []
+        : [
+            {
+              field,
+              message: t("pi.form.positiveNumberRequired", { label }),
+              reveal,
+            },
+          ];
+    return [
+      ...((!isEdit || model.hasName) && !model.name.trim()
+        ? [
+            {
+              field: `pi-model-name-${model.key}`,
+              message: t("pi.form.modelNameRequired"),
+            },
+          ]
+        : []),
+      ...limitIssue(
+        `pi-model-context-window-${model.key}`,
+        t("providerForm.tokenLimits.contextWindow"),
+        !isEdit || model.hasContextWindow,
+        model.contextWindow,
+      ),
+      ...limitIssue(
+        `pi-model-max-tokens-${model.key}`,
+        t("providerForm.tokenLimits.maxOutputTokens"),
+        !isEdit || model.hasMaxTokens,
+        model.maxTokens,
+      ),
+      ...(!isOmp &&
+      model.hasThinkingLevelMap &&
+      !isPiThinkingLevelMap(model.thinkingLevelMap)
+        ? [
+            {
+              // 没开思考的模型不显示档位，只能到配置编辑框里改
+              field: model.reasoning
+                ? `pi-model-thinking-levels-${model.key}`
+                : CONFIG_FIELD,
+              message: t("pi.form.thinkingLevelMapInvalid"),
+              live: true,
+              reveal: () => {
+                reveal();
+                setExpandedThinkingMapKeys((current) =>
+                  new Set(current).add(model.key),
+                );
+              },
+            },
+          ]
+        : []),
+    ];
+  };
+  const modelWithoutApi =
+    isEdit || api.trim()
+      ? undefined
+      : models.find((model) => !modelText(model, "api"));
+  const modelIdIssues =
+    models.length === 0 && canSkipModels
+      ? []
+      : modelIssues(
+          t,
+          "pi-add-model",
+          models.map(({ key, id }) => ({ field: `pi-model-id-${key}`, id })),
+          // Pi 把模型 ID 当成不透明的字符串，去掉空格就成了另一个模型
+          { exactIds: true },
+        );
+  // 配置编辑框没读通时，上面的字段都锁着、也可能是旧的，只提示去修编辑框
+  const issues: FormIssue[] = isStepcodeOfficial
+    ? nameIssues(t, displayName)
+    : !isDraftReadable
+      ? [{ field: CONFIG_FIELD, message: "" }]
+      : [
+          ...(isReservedStepKey
+            ? [
+                {
+                  field: "pi-provider-key",
+                  message: t("stepcode.errors.reservedStepKey"),
+                },
+              ]
+            : providerKeyIssues(t, "pi-provider-key", {
+                value: trimmedProviderKey,
+                valid: true,
+                duplicate: isDuplicateProviderKey,
+              })),
+          ...nameIssues(t, displayName),
+          ...(modelWithoutApi
+            ? [
+                {
+                  field: "pi-provider-api-select",
+                  message: t("pi.form.effectiveApiRequired", {
+                    id: modelWithoutApi.id,
+                  }),
+                },
+              ]
+            : []),
+          ...apiKeyIssues(
+            t,
+            "pi-api-key",
+            !apiKeyRequired || (isStepCode ? apiKey.trim() : apiKey).length > 0,
+          ),
+          ...(baseUrlRequired || baseUrl.trim()
+            ? urlIssues(t, "pi-provider-base-url", baseUrl)
+            : []),
+          ...(models.length === 0
+            ? modelIdIssues
+            : models.flatMap((model) => [
+                ...modelIdIssues.filter(
+                  ({ field }) => field === `pi-model-id-${model.key}`,
+                ),
+                ...detailIssues(model),
+              ])),
+        ];
+  const { errorFor, blockSave } = useFormIssues(issues, selectedPresetId ?? "");
 
   const submit = async (identity: ProviderFormData) => {
-    onSubmittingChange?.(true);
     setFormError(null);
+    if (blockSave()) return;
+    onSubmittingChange?.(true);
     try {
-      if (!isEdit && selectedPresetId === null) {
-        throw new PiFormValidationError(t("pi.form.selectPresetRequired"));
-      }
-      if (!parseJsonObject(identity.settingsConfig)) {
-        throw new PiFormValidationError(
-          t("jsonEditor.mustBeObject"),
-          "#pi-settings-config",
-        );
-      }
-      // 编辑框里没读通的 YAML 不能按上一次读通的内容悄悄保存
-      if (isOmp && ompErrorMessage) {
-        throw new PiFormValidationError(ompErrorMessage, "#pi-settings-config");
-      }
       const trimmedName = identity.name.trim();
-      const trimmedKey = providerKey.trim();
-      if (!trimmedName) {
-        throw new PiFormValidationError(
-          t("pi.form.nameRequired"),
-          'input[name="name"]',
-        );
+      if (isStepcodeOfficial) {
+        const officialMeta = initialData?.meta
+          ? { ...initialData.meta }
+          : undefined;
+        if (officialMeta) delete officialMeta.proxyUrl;
+        await onSubmit({
+          ...identity,
+          name: trimmedName,
+          icon: identity.icon || "stepfun",
+          providerKey: providerId,
+          presetCategory: "official",
+          settingsConfig: "{}",
+          meta: officialMeta,
+        });
+        return;
       }
-      if (!isEdit && !trimmedKey) {
-        throw new PiFormValidationError(
-          t("pi.form.providerKeyRequired"),
-          "#pi-provider-key",
-        );
-      }
-      if (isDuplicateProviderKey) {
-        throw new PiFormValidationError(
-          t("pi.form.providerKeyDuplicate"),
-          "#pi-provider-key",
-        );
-      }
-      if (!isEdit && selectedPreset && apiKey.length === 0) {
-        throw new PiFormValidationError(
-          t("pi.form.credentialRequired"),
-          "#pi-api-key",
-        );
-      }
-      if (!isEdit && models.length === 0 && !(isOmp && ompDiscoveryType)) {
-        throw new PiFormValidationError(
-          t("pi.form.modelRequired"),
-          "#pi-add-model",
-          true,
-        );
-      }
-
       const headers = normalizeRequestHeaders(providerHeaders);
-      const seen = new Set<string>();
-      const normalizedModels = models.map((model, index) => {
-        // Pi treats model IDs as opaque strings. Trimming would rename an
-        // imported model.
-        const id = model.id;
-        if (id.length === 0) {
-          throw new PiFormValidationError(
-            t("pi.form.modelIdRequired", { index: index + 1 }),
-            `#pi-model-id-${model.key}`,
-            true,
-          );
-        }
-        if (seen.has(id)) {
-          throw new PiFormValidationError(
-            t("pi.form.duplicateModel", { id }),
-            `#pi-model-id-${model.key}`,
-            true,
-          );
-        }
-        seen.add(id);
-        const displayName = model.name.trim();
-        const includeName = !isEdit || model.hasName;
-        const includeReasoning = !isEdit || model.hasReasoning;
-        const includeInput = !isEdit || model.hasInput;
-        const includeContextWindow = !isEdit || model.hasContextWindow;
-        const includeMaxTokens = !isEdit || model.hasMaxTokens;
-        if (includeName && !displayName) {
-          throw new PiFormValidationError(
-            t("pi.form.modelNameRequired", { index: index + 1 }),
-            `#pi-model-name-${model.key}`,
-            true,
-          );
-        }
-        const contextWindow = includeContextWindow
-          ? positiveNumber(
-              model.contextWindow,
-              t("pi.form.positiveNumberRequired", {
-                label: t("pi.form.contextWindow"),
-              }),
-              `#pi-model-context-window-${model.key}`,
-            )
-          : undefined;
-        const maxTokens = includeMaxTokens
-          ? positiveNumber(
-              model.maxTokens,
-              t("pi.form.positiveNumberRequired", {
-                label: t("pi.form.maxTokens"),
-              }),
-              `#pi-model-max-tokens-${model.key}`,
-            )
-          : undefined;
-        if (
-          !isOmp &&
-          model.hasThinkingLevelMap &&
-          !isPiThinkingLevelMap(model.thinkingLevelMap)
-        ) {
-          throw new PiFormValidationError(
-            t("pi.form.thinkingLevelMapInvalid"),
-            `#pi-model-thinking-levels-${model.key}`,
-            true,
-          );
-        }
-        // Pi's schema supports rare per-model api/baseUrl overrides. Keep
-        // imported values losslessly, but use the provider-level format and
-        // endpoint as the normal product model.
-        const modelApi =
-          typeof model.passthrough.api === "string"
-            ? model.passthrough.api.trim()
-            : "";
-        const modelBaseUrl =
-          typeof model.passthrough.baseUrl === "string"
-            ? model.passthrough.baseUrl.trim()
-            : "";
-        // Existing explicit nodes may be partial overrides of a Pi built-in
-        // provider. Pi inherits the built-in transport in that case, so only
-        // require a complete transport when CC Switch creates a new provider.
-        if (!isEdit && !modelApi && !api.trim()) {
-          throw new PiFormValidationError(
-            t("pi.form.effectiveApiRequired", { id }),
-            "#pi-provider-api-select",
-            true,
-          );
-        }
-        const effectiveUrl = modelBaseUrl || baseUrl.trim();
-        if (!isEdit && !effectiveUrl) {
-          throw new PiFormValidationError(
-            t("pi.form.effectiveBaseUrlRequired", { id }),
-            "#pi-provider-base-url",
-          );
-        }
-        return {
-          ...model.passthrough,
-          id,
-          ...(includeName ? { name: displayName } : {}),
-          ...(includeReasoning ? { reasoning: model.reasoning } : {}),
-          ...(includeInput
-            ? {
-                input: withImageInput(
-                  model.input,
-                  supportsImageInput(model.input),
-                ),
-              }
-            : {}),
-          ...(contextWindow !== undefined ? { contextWindow } : {}),
-          ...(maxTokens !== undefined ? { maxTokens } : {}),
-          ...(!isOmp && model.hasThinkingLevelMap
-            ? { thinkingLevelMap: model.thinkingLevelMap }
-            : {}),
-        };
-      });
-      if (baseUrl.trim()) {
-        validatePiField(
-          () =>
-            validateAbsoluteHttpUrl(
-              baseUrl.trim(),
-              t("pi.form.absoluteHttpUrlRequired", {
-                label: t("opencode.baseUrl", { defaultValue: "Base URL" }),
-              }),
-            ),
-          "#pi-provider-base-url",
-          true,
-        );
-      }
+      const normalizedModels = models.map((model) => ({
+        ...model.passthrough,
+        id: model.id,
+        ...(!isEdit || model.hasName ? { name: model.name.trim() } : {}),
+        ...(!isEdit || model.hasReasoning
+          ? { reasoning: model.reasoning }
+          : {}),
+        ...(!isEdit || model.hasInput
+          ? {
+              input: withImageInput(
+                model.input,
+                supportsImageInput(model.input),
+              ),
+            }
+          : {}),
+        ...(!isEdit || model.hasContextWindow
+          ? { contextWindow: Number(model.contextWindow) }
+          : {}),
+        ...(!isEdit || model.hasMaxTokens
+          ? { maxTokens: Number(model.maxTokens) }
+          : {}),
+        ...(!isOmp && model.hasThinkingLevelMap
+          ? { thinkingLevelMap: model.thinkingLevelMap }
+          : {}),
+      }));
 
       const settingsConfig = buildPiSettingsConfig({
         passthrough: providerPassthrough,
@@ -1553,84 +1627,67 @@ export function PiProviderForm({
         settingsConfig: JSON.stringify(settingsConfig),
         icon: identity.icon || selectedPreset?.icon || "",
         iconColor: identity.iconColor || selectedPreset?.iconColor || "",
-        providerKey: isEdit ? providerId : trimmedKey,
+        providerKey: providerKey.trim(),
         presetId: selectedPresetId ?? undefined,
         presetCategory: category,
-        meta: initialData?.meta,
+        meta:
+          category === "official"
+            ? initialData?.meta
+            : withProviderProxy(initialData?.meta, proxyUrl),
       };
       await onSubmit(values);
     } catch (error) {
       const rawMessage = error instanceof Error ? error.message : String(error);
-      const message =
-        error instanceof PiFormValidationError
-          ? rawMessage
-          : translatePiProviderMutationError(rawMessage, t) || rawMessage;
-      setFormError(message);
-      if (error instanceof PiFormValidationError) {
-        const modelDetailsMatch = error.fieldSelector?.match(
-          /^#pi-model-(?:context-window|max-tokens|thinking-levels)-(.+)$/,
-        );
-        if (modelDetailsMatch) {
-          setExpandedModelKeys((current) => {
-            const next = new Set(current);
-            next.add(modelDetailsMatch[1]);
-            return next;
-          });
-          if (error.fieldSelector?.includes("thinking-levels")) {
-            setExpandedThinkingMapKeys((current) => {
-              const next = new Set(current);
-              next.add(modelDetailsMatch[1]);
-              return next;
-            });
-          }
-        }
-        if (error.fieldSelector) {
-          requestAnimationFrame(() => {
-            document.querySelector<HTMLElement>(error.fieldSelector!)?.focus();
-          });
-        }
-        toast.error(message);
-      }
+      setFormError(
+        translatePiProviderMutationError(rawMessage, t) || rawMessage,
+      );
     } finally {
       onSubmittingChange?.(false);
     }
   };
 
-  const presetCategoryLabels = useMemo<Record<string, string>>(
-    () => ({
-      official: t("providerForm.categoryOfficial"),
-      cn_official: t("providerForm.categoryCnOfficial"),
-      aggregator: t("providerForm.categoryAggregation"),
-      third_party: t("providerForm.categoryThirdParty"),
-      custom: t("providerPreset.custom"),
-    }),
-    [t],
-  );
   const apiFormats = isOmp
     ? PI_API_FORMATS.filter((format) => OMP_API_FORMATS.includes(format.value))
-    : PI_API_FORMATS;
+    : isStepCode
+      ? PI_API_FORMATS.filter((format) =>
+          STEPCODE_API_FORMATS.includes(format.value),
+        )
+      : PI_API_FORMATS;
   const isKnownApiFormat = apiFormats.some((format) => format.value === api);
+
+  const presetSelector = (
+    <ProviderPresetSelector
+      selectedPresetId={selectedPresetId}
+      presetEntries={presetEntries}
+      onPresetChange={selectPreset}
+    />
+  );
+
+  if (isOfficialAccountAdd) {
+    return (
+      <OfficialAccountAddForm
+        form={form}
+        presetSelector={presetSelector}
+        showPanel={showOfficialAccountAdd}
+        authProvider={STEPCODE_OFFICIAL_AUTH_PROVIDER}
+        onManageAuthAccounts={onManageAuthAccounts}
+      />
+    );
+  }
 
   return (
     <Form {...form}>
       <form
         id="provider-form"
-        onSubmit={form.handleSubmit(submit)}
+        // 网址格式不对时 zod 先拦下，其余没填的也要一起标出来
+        onSubmit={form.handleSubmit(submit, blockSave)}
         noValidate
         onChangeCapture={() => {
           if (formError) setFormError(null);
         }}
         className="space-y-6"
       >
-        {!isEdit && (
-          <ProviderPresetSelector
-            selectedPresetId={selectedPresetId}
-            presetEntries={presetEntries}
-            presetCategoryLabels={presetCategoryLabels}
-            onPresetChange={selectPreset}
-            category={category}
-          />
-        )}
+        {!isEdit && presetSelector}
 
         {formError && (
           <div
@@ -1642,57 +1699,59 @@ export function PiProviderForm({
           </div>
         )}
 
-        {hasConfigurationSelection && !isSettingsConfigValid && (
-          <p
-            role="status"
-            className="rounded-lg border border-transparent bg-warning-soft px-4 py-3 text-sm text-warning-text"
-          >
-            {t("pi.form.fixJsonFirst")}
-          </p>
+        {hasConfigurationSelection &&
+          !isStepcodeOfficial &&
+          !isSettingsConfigValid && (
+            <p
+              role="status"
+              className="rounded-lg border border-transparent bg-warning-soft px-4 py-3 text-sm text-warning-text"
+            >
+              {t("pi.form.fixJsonFirst")}
+            </p>
+          )}
+
+        {hasConfigurationSelection && isStepcodeOfficial && (
+          <fieldset className="min-w-0 space-y-6 border-0 p-0">
+            <BasicFormFields form={form} nameError={errorFor(NAME_FIELD)} />
+            <OfficialAccountManagedInfo
+              authProvider={STEPCODE_OFFICIAL_AUTH_PROVIDER}
+              accountId={officialAccountId}
+              onManageAuthAccounts={onManageAuthAccounts}
+            />
+          </fieldset>
         )}
 
-        {hasConfigurationSelection && (
+        {/* The JSON editor below stays outside this fieldset so an unparseable
+            draft remains repairable. Disabling everything else is what keeps
+            the structured controls and the draft from disagreeing: no field
+            can commit while updateSettingsConfig would reject the write. */}
+        {hasConfigurationSelection && !isStepcodeOfficial && (
           <fieldset
             disabled={!isSettingsConfigValid || Boolean(ompError)}
             className="min-w-0 space-y-6 border-0 p-0 disabled:opacity-50"
           >
             <BasicFormFields
               form={form}
+              nameError={errorFor(NAME_FIELD)}
               beforeNameSlot={
-                <div className="space-y-2">
-                  <Label htmlFor="pi-provider-key" className={REQUIRED_LABEL}>
-                    {t("pi.form.providerKey")}
-                  </Label>
-                  <Input
-                    id="pi-provider-key"
-                    value={providerKey}
-                    onChange={(event) =>
-                      handleProviderKeyChange(event.target.value)
-                    }
-                    disabled={isEdit}
-                    placeholder="my-provider"
-                    autoComplete="off"
-                  />
-                  <p
-                    className={
-                      isDuplicateProviderKey
-                        ? "text-xs text-destructive"
-                        : "text-xs text-fg-2"
-                    }
-                  >
-                    {isDuplicateProviderKey
-                      ? t("pi.form.providerKeyDuplicate")
-                      : isEdit
-                        ? t("opencode.providerKeyLockedHint", {
-                            defaultValue:
-                              "该供应商已添加到应用配置中，供应商标识不可修改",
-                          })
-                        : t("opencode.providerKeyHint", {
-                            defaultValue:
-                              "配置文件中的唯一标识符，只能使用小写字母、数字和连字符",
-                          })}
-                  </p>
-                </div>
+                <ProviderKeyField
+                  id="pi-provider-key"
+                  value={providerKey}
+                  onChange={setProviderKey}
+                  normalize={normalizeProviderKey}
+                  locked={isProviderKeyLocked || isProviderKeyLockStateLoading}
+                  placeholder="my-provider"
+                  error={
+                    isReservedStepKey
+                      ? t("stepcode.errors.reservedStepKey")
+                      : errorFor("pi-provider-key")
+                  }
+                  hint={
+                    isProviderKeyLocked
+                      ? t("opencode.providerKeyLockedHint")
+                      : t("opencode.providerKeyHint")
+                  }
+                />
               }
             />
 
@@ -1703,7 +1762,14 @@ export function PiProviderForm({
               htmlFor="pi-provider-api-select"
             >
               <Select value={api} onValueChange={handleApiChange}>
-                <SelectTrigger id="pi-provider-api-select" className="w-full">
+                <SelectTrigger
+                  id="pi-provider-api-select"
+                  className="w-full"
+                  {...fieldErrorProps(
+                    "pi-provider-api-select",
+                    errorFor("pi-provider-api-select"),
+                  )}
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1717,6 +1783,10 @@ export function PiProviderForm({
                   )}
                 </SelectContent>
               </Select>
+              <FieldError
+                field="pi-provider-api-select"
+                message={errorFor("pi-provider-api-select")}
+              />
             </Field>
 
             <ApiKeySection
@@ -1724,7 +1794,8 @@ export function PiProviderForm({
               label={t("pi.form.credential")}
               value={apiKey}
               onChange={handleApiKeyChange}
-              category={category}
+              required={apiKeyRequired}
+              error={errorFor("pi-api-key")}
               shouldShowLink={Boolean(selectedPreset?.apiKeyUrl)}
               websiteUrl={selectedPreset?.apiKeyUrl ?? ""}
               isPartner={selectedPreset?.isPartner}
@@ -1738,16 +1809,16 @@ export function PiProviderForm({
                 value={baseUrl}
                 onChange={handleBaseUrlChange}
                 placeholder="https://api.example.com/v1"
+                required={baseUrlRequired}
+                error={errorFor("pi-provider-base-url")}
               />
             </div>
 
-            <div
-              id="pi-models-section"
-              tabIndex={-1}
-              className="space-y-3 border-l border-border pl-3 outline-none"
-            >
+            <div className="space-y-3 border-l border-border pl-3">
               <div className="flex items-center justify-between gap-3">
-                <FormLabel>
+                <FormLabel
+                  className={canSkipModels ? undefined : REQUIRED_LABEL}
+                >
                   {t("opencode.models", { defaultValue: "模型配置" })}
                 </FormLabel>
                 <div className="flex gap-1">
@@ -1774,11 +1845,10 @@ export function PiProviderForm({
               </div>
 
               {models.length === 0 ? (
-                <p role="status" className="py-2 text-sm text-fg-2">
-                  {t("pi.form.noModels", {
-                    defaultValue: "暂无模型配置",
-                  })}
-                </p>
+                <NoModels
+                  addButton="pi-add-model"
+                  error={errorFor("pi-add-model")}
+                />
               ) : (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2 px-1 text-xs text-fg-2">
@@ -1786,7 +1856,13 @@ export function PiProviderForm({
                     <span className={cn("flex-1", REQUIRED_LABEL)}>
                       {t("pi.form.modelId")}
                     </span>
-                    <span className={cn("flex-1", REQUIRED_LABEL)}>
+                    <span
+                      className={cn(
+                        "flex-1",
+                        (!isEdit || models.some((model) => model.hasName)) &&
+                          REQUIRED_LABEL,
+                      )}
+                    >
                       {t("pi.form.modelName")}
                     </span>
                     <span className="w-9" />
@@ -1804,9 +1880,14 @@ export function PiProviderForm({
                     const thinkingMapIsExpanded = expandedThinkingMapKeys.has(
                       model.key,
                     );
+                    const idField = `pi-model-id-${model.key}`;
+                    const nameField = `pi-model-name-${model.key}`;
+                    const contextField = `pi-model-context-window-${model.key}`;
+                    const outputField = `pi-model-max-tokens-${model.key}`;
+                    const thinkingField = `pi-model-thinking-levels-${model.key}`;
                     return (
                       <div key={model.key} className="space-y-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-start gap-2">
                           <Button
                             type="button"
                             variant="ghost"
@@ -1823,41 +1904,67 @@ export function PiProviderForm({
                               }`}
                             />
                           </Button>
-                          <div className="flex min-w-0 flex-1 gap-1">
-                            <Input
-                              id={`pi-model-id-${model.key}`}
-                              value={model.id}
-                              onChange={(event) =>
-                                changeModelId(model.key, event.target.value)
-                              }
-                              placeholder="model-id"
-                              aria-label={t("pi.form.modelId")}
-                              required
-                              className="min-w-0 flex-1"
-                            />
-                            {fetchedModels.length > 0 && (
-                              <ModelDropdown
-                                models={fetchedModels}
-                                onSelect={(id) =>
-                                  selectFetchedModelId(model.key, id)
-                                }
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex gap-1">
+                              <ImeSafeInput
+                                id={idField}
+                                value={model.id}
+                                onValueChange={(next) => {
+                                  editedModelKey.current = model.key;
+                                  changeModelId(model.key, next);
+                                }}
+                                onBlur={(event) => {
+                                  if (editedModelKey.current === model.key) {
+                                    fillModelMetadataFor(
+                                      model.key,
+                                      event.currentTarget.value,
+                                    );
+                                  }
+                                  editedModelKey.current = null;
+                                }}
+                                placeholder="model-id"
+                                aria-label={t("pi.form.modelId")}
+                                required
+                                className="min-w-0 flex-1"
+                                {...fieldErrorProps(idField, errorFor(idField))}
                               />
-                            )}
+                              {fetchedModels.length > 0 && (
+                                <ModelDropdown
+                                  models={fetchedModels}
+                                  onSelect={(id) =>
+                                    selectFetchedModelId(model.key, id)
+                                  }
+                                />
+                              )}
+                            </div>
+                            <FieldError
+                              field={idField}
+                              message={errorFor(idField)}
+                            />
                           </div>
-                          <Input
-                            id={`pi-model-name-${model.key}`}
-                            value={model.name}
-                            onChange={(event) =>
-                              updateModelOverride(model.key, {
-                                name: event.target.value,
-                                hasName: true,
-                              })
-                            }
-                            placeholder={t("pi.form.modelNamePlaceholder")}
-                            aria-label={t("pi.form.modelName")}
-                            required={!isEdit || model.hasName}
-                            className="min-w-0 flex-1"
-                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <ImeSafeInput
+                              id={nameField}
+                              value={model.name}
+                              onValueChange={(next) =>
+                                updateModelOverride(model.key, {
+                                  name: next,
+                                  hasName: true,
+                                })
+                              }
+                              placeholder={t("pi.form.modelNamePlaceholder")}
+                              aria-label={t("pi.form.modelName")}
+                              required={!isEdit || model.hasName}
+                              {...fieldErrorProps(
+                                nameField,
+                                errorFor(nameField),
+                              )}
+                            />
+                            <FieldError
+                              field={nameField}
+                              message={errorFor(nameField)}
+                            />
+                          </div>
                           <HoverTip content={t("pi.form.removeModel")}>
                             <Button
                               type="button"
@@ -1916,26 +2023,24 @@ export function PiProviderForm({
                               </div>
                             </div>
                             <Field
-                              label={t("pi.form.contextWindow")}
-                              required
-                              htmlFor={`pi-model-context-window-${model.key}`}
+                              label={t(
+                                "providerForm.tokenLimits.contextWindow",
+                              )}
+                              required={!isEdit || model.hasContextWindow}
+                              htmlFor={contextField}
                             >
-                              <Input
-                                id={`pi-model-context-window-${model.key}`}
-                                aria-label={t("pi.form.contextWindow")}
-                                type="number"
-                                step="any"
-                                min="1"
-                                inputMode="decimal"
+                              <TokenLimitInput
+                                kind="context"
+                                id={contextField}
                                 required={!isEdit || model.hasContextWindow}
+                                error={errorFor(contextField)}
                                 value={model.contextWindow}
-                                onChange={(event) =>
+                                onChange={(contextWindow) =>
                                   updateModelOverride(model.key, {
-                                    contextWindow: event.target.value,
+                                    contextWindow,
                                     hasContextWindow: true,
                                   })
                                 }
-                                placeholder="128000"
                               />
                               <GptContextWindowHint
                                 modelId={model.id}
@@ -1943,32 +2048,29 @@ export function PiProviderForm({
                               />
                             </Field>
                             <Field
-                              label={t("pi.form.maxTokens")}
-                              required
-                              htmlFor={`pi-model-max-tokens-${model.key}`}
+                              label={t(
+                                "providerForm.tokenLimits.maxOutputTokens",
+                              )}
+                              required={!isEdit || model.hasMaxTokens}
+                              htmlFor={outputField}
                             >
-                              <Input
-                                id={`pi-model-max-tokens-${model.key}`}
-                                aria-label={t("pi.form.maxTokens")}
-                                type="number"
-                                step="any"
-                                min="1"
-                                inputMode="decimal"
+                              <TokenLimitInput
+                                kind="output"
+                                id={outputField}
                                 required={!isEdit || model.hasMaxTokens}
+                                error={errorFor(outputField)}
                                 value={model.maxTokens}
-                                onChange={(event) =>
+                                onChange={(maxTokens) =>
                                   updateModelOverride(model.key, {
-                                    maxTokens: event.target.value,
+                                    maxTokens,
                                     hasMaxTokens: true,
                                   })
                                 }
-                                placeholder="16384"
                               />
                             </Field>
                             {!isOmp && model.reasoning === true && (
                               <div
-                                id={`pi-model-thinking-levels-${model.key}`}
-                                tabIndex={-1}
+                                id={thinkingField}
                                 className="w-full space-y-2 sm:col-span-2"
                               >
                                 <div className="flex min-h-9 items-center">
@@ -2012,6 +2114,10 @@ export function PiProviderForm({
                                     />
                                   </Button>
                                 </div>
+                                <FieldError
+                                  field={thinkingField}
+                                  message={errorFor(thinkingField)}
+                                />
 
                                 {thinkingMapIsExpanded &&
                                   editableThinkingLevelMap && (
@@ -2147,20 +2253,19 @@ export function PiProviderForm({
                                                     "pi.form.thinkingLevelMapTo",
                                                   )}
                                                 </label>
-                                                <Input
+                                                <ImeSafeInput
                                                   value={
                                                     typeof mappedValue ===
                                                     "string"
                                                       ? mappedValue
                                                       : level
                                                   }
-                                                  onChange={(event) =>
+                                                  onValueChange={(next) =>
                                                     updateThinkingLevelMap(
                                                       model.key,
                                                       (map) => ({
                                                         ...map,
-                                                        [level]:
-                                                          event.target.value,
+                                                        [level]: next,
                                                       }),
                                                     )
                                                   }
@@ -2250,6 +2355,7 @@ export function PiProviderForm({
                   <Field
                     label={t("omp.form.discoveryType")}
                     htmlFor="omp-discovery-type"
+                    help={t("omp.form.discoveryHint")}
                   >
                     <Select
                       value={ompDiscoveryType || OMP_DISCOVERY_OFF}
@@ -2277,9 +2383,6 @@ export function PiProviderForm({
                           )}
                       </SelectContent>
                     </Select>
-                    <p className="text-xs text-muted-foreground">
-                      {t("omp.form.discoveryHint")}
-                    </p>
                   </Field>
                 )}
 
@@ -2302,27 +2405,36 @@ export function PiProviderForm({
           </fieldset>
         )}
 
-        {hasConfigurationSelection && isOmp && (
+        {hasConfigurationSelection &&
+          !isStepcodeOfficial &&
+          category !== "official" && (
+            <ProviderProxyField
+              id="pi-provider-proxy-url"
+              value={proxyUrl}
+              onChange={setProxyUrl}
+              directOnly
+            />
+          )}
+
+        {hasConfigurationSelection && !isStepcodeOfficial && isOmp && (
           <NativeConfigEditor
             appId="omp"
             file="models.yml"
-            id="pi-settings-config"
+            id={CONFIG_FIELD}
             value={ompText}
             onChange={handleOmpTextChange}
             error={ompErrorMessage}
           />
         )}
-        {hasConfigurationSelection && !isOmp && (
+        {hasConfigurationSelection && !isStepcodeOfficial && !isOmp && (
           <FormField
             control={form.control}
             name="settingsConfig"
             render={() => (
               <FormItem className="space-y-2">
-                <Label htmlFor="pi-settings-config">
-                  {t("provider.configJson")}
-                </Label>
+                <Label htmlFor={CONFIG_FIELD}>{t("provider.configJson")}</Label>
                 <JsonEditor
-                  id="pi-settings-config"
+                  id={CONFIG_FIELD}
                   ariaLabel={t("provider.configJson")}
                   value={settingsConfigText}
                   onChange={handleSettingsConfigChange}
@@ -2332,6 +2444,10 @@ export function PiProviderForm({
                   showValidation={true}
                   language="json"
                   darkMode={isDarkMode}
+                />
+                <FieldError
+                  field={CONFIG_FIELD}
+                  message={errorFor(CONFIG_FIELD)}
                 />
                 <FormMessage />
               </FormItem>
@@ -2344,9 +2460,7 @@ export function PiProviderForm({
             <Button type="button" variant="outline" onClick={onCancel}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={!isSubmitReady}>
-              {submitLabel}
-            </Button>
+            <Button type="submit">{submitLabel}</Button>
           </div>
         )}
       </form>
@@ -2358,21 +2472,31 @@ function Field({
   label,
   htmlFor,
   required,
+  help,
   children,
 }: {
-  label: React.ReactNode;
+  label: string;
   htmlFor: string;
   required?: boolean;
+  /** 填写说明放进字段名后的「?」，不占页面。 */
+  help?: string;
   children: React.ReactNode;
 }) {
+  const labelNode = (
+    <Label htmlFor={htmlFor} className={required ? REQUIRED_LABEL : undefined}>
+      {label}
+    </Label>
+  );
   return (
     <div className="space-y-2">
-      <Label
-        htmlFor={htmlFor}
-        className={required ? REQUIRED_LABEL : undefined}
-      >
-        {label}
-      </Label>
+      {help ? (
+        <div className="flex items-center gap-1">
+          {labelNode}
+          <HelpTip title={label}>{help}</HelpTip>
+        </div>
+      ) : (
+        labelNode
+      )}
       {children}
     </div>
   );

@@ -12,9 +12,14 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { HelpTip } from "@/components/ui/help-tip";
 import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
-import { authApi, providersApi, settingsApi } from "@/lib/api";
+import { providersApi, settingsApi } from "@/lib/api";
+import {
+  agyAuthStatusQuery,
+  invalidateAgyLoginCaches,
+} from "@/lib/query/subscription";
 import {
   canSwitchAgyAccount,
   resolveManagedAccountId,
@@ -251,8 +256,7 @@ export function OpenTerminalDialog({
       ? resolveManagedAccountId(provider.meta, "agy_oauth")
       : null;
   const { data: agyStatus } = useQuery({
-    queryKey: ["managed-auth-status", "agy_oauth"],
-    queryFn: () => authApi.authGetStatus("agy_oauth"),
+    ...agyAuthStatusQuery,
     enabled: boundAgyAccount !== null,
   });
   const canUseCurrentAgyLogin = boundAgyAccount !== null && isLinux();
@@ -268,12 +272,6 @@ export function OpenTerminalDialog({
     !useCurrentAgyLogin &&
     !agyBindingMissing &&
     agyStatus.default_account_id !== boundAgyAccount;
-  const { data: agyRunning } = useQuery({
-    queryKey: ["agy-running", provider?.id],
-    queryFn: () => authApi.agyAccountIsRunning(),
-    enabled: agyWillSwitch,
-    staleTime: 0,
-  });
   useEffect(() => {
     if (!provider) return;
     const stored = readRecent();
@@ -320,11 +318,6 @@ export function OpenTerminalDialog({
       writeSkipPermissions(appId, skipPermissions);
       writeExtraArgs(appId, args);
       toast.success(t("provider.terminalOpened"));
-      if (agyWillSwitch) {
-        void queryClient.invalidateQueries({
-          queryKey: ["managed-auth-status", "agy_oauth"],
-        });
-      }
       onClose();
     } catch (error) {
       console.error("[OpenTerminalDialog] Failed to open terminal", error);
@@ -333,6 +326,10 @@ export function OpenTerminalDialog({
         t("provider.terminalOpenFailed") + (message ? `: ${message}` : ""),
       );
       setOpening(false);
+    } finally {
+      if (boundAgyAccount && !useCurrentAgyLogin) {
+        void invalidateAgyLoginCaches(queryClient);
+      }
     }
   };
 
@@ -360,12 +357,11 @@ export function OpenTerminalDialog({
         <div className="min-h-0 flex-auto space-y-4 overflow-y-auto px-6 py-3">
           {provider && terminalIsIsolated(provider, appId) && (
             <Notice title={t("provider.openTerminalDialog.isolationTitle")}>
-              {/* Antigravity 没有「切换」，Claude Code 那句「之后切换不会影响它」对它不成立 */}
               {t(
-                appId === "agy"
-                  ? "provider.openTerminalDialog.isolationBodyAgy"
-                  : appId === "copilot"
-                    ? "provider.openTerminalDialog.isolationBodyCopilot"
+                appId === "copilot"
+                  ? "provider.openTerminalDialog.isolationBodyCopilot"
+                  : appId === "agy"
+                    ? "provider.openTerminalDialog.isolationBodyAgy"
                     : "provider.openTerminalDialog.isolationBody",
                 { name: provider.name },
               )}
@@ -374,7 +370,7 @@ export function OpenTerminalDialog({
 
           {agyWillSwitch && (
             <Notice
-              tone={agyRunning ? "warning" : "neutral"}
+              tone="neutral"
               title={t("provider.openTerminalDialog.agySwitchTitle", {
                 defaultValue: "会切换 agy 的登录",
               })}
@@ -388,12 +384,6 @@ export function OpenTerminalDialog({
                     defaultValue: "不在这台电脑上的账号",
                   }),
               })}
-              {agyRunning &&
-                " " +
-                  t("provider.openTerminalDialog.agySwitchRunning", {
-                    defaultValue:
-                      "检测到 agy 正在运行：已打开的 agy 仍用原账号，还可能把原账号写回去，最好先退出它们。",
-                  })}
             </Notice>
           )}
 
@@ -500,12 +490,17 @@ export function OpenTerminalDialog({
           </label>
 
           <div className="space-y-1">
-            <label
-              htmlFor="open-terminal-extra-args"
-              className="text-caption text-fg-3"
-            >
-              {t("provider.openTerminalDialog.extraArgs")}
-            </label>
+            <div className="flex items-center gap-1">
+              <label
+                htmlFor="open-terminal-extra-args"
+                className="text-caption text-fg-3"
+              >
+                {t("provider.openTerminalDialog.extraArgs")}
+              </label>
+              <HelpTip title={t("provider.openTerminalDialog.extraArgs")}>
+                {t("provider.openTerminalDialog.extraArgsHint")}
+              </HelpTip>
+            </div>
             <Input
               id="open-terminal-extra-args"
               value={extraArgs}
@@ -530,9 +525,6 @@ export function OpenTerminalDialog({
               autoCorrect="off"
               className="font-mono"
             />
-            <p className="text-caption text-fg-3">
-              {t("provider.openTerminalDialog.extraArgsHint")}
-            </p>
           </div>
         </div>
 

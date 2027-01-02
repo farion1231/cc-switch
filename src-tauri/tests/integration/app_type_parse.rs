@@ -28,3 +28,19 @@ fn parse_unknown_app_returns_localized_error_message() {
     assert!(msg.contains("可选值") || msg.contains("Allowed"));
     assert!(msg.contains("unknown"));
 }
+
+#[test]
+fn qoder_is_one_app_for_both_editions() {
+    assert_eq!(AppType::from_str("qoder").unwrap(), AppType::Qoder);
+    assert_eq!(AppType::from_str("qodercli").unwrap(), AppType::Qoder);
+    assert!(AppType::from_str("qoder-cn").is_err());
+    assert_eq!(AppType::Qoder.as_str(), "qoder");
+}
+
+#[test]
+fn parse_stepcode_aliases() {
+    assert_eq!(AppType::from_str("stepcode").unwrap(), AppType::StepCode);
+    assert_eq!(AppType::from_str("step-code").unwrap(), AppType::StepCode);
+    assert_eq!(AppType::from_str("step_code").unwrap(), AppType::StepCode);
+    assert_eq!(AppType::StepCode.as_str(), "stepcode");
+}

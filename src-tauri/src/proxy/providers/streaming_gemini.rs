@@ -4,6 +4,7 @@
 //! SSE events for Claude-compatible clients.
 
 use super::gemini_shadow::{GeminiShadowStore, GeminiToolCallMeta};
+use super::streaming::{named_error_event, upstream_error_event};
 use super::transform_gemini::{
     build_anthropic_usage, is_synthesized_tool_call_id, rectify_tool_call_parts,
     synthesize_tool_call_id, AnthropicToolSchemaHints,
@@ -32,7 +33,7 @@ fn map_finish_reason(reason: Option<&str>, has_tool_use: bool, blocked: bool) ->
     }
 }
 
-fn extract_visible_text(parts: &[Value]) -> String {
+pub(crate) fn extract_visible_text(parts: &[Value]) -> String {
     parts
         .iter()
         .filter(|part| part.get("thought").and_then(|value| value.as_bool()) != Some(true))
@@ -40,7 +41,7 @@ fn extract_visible_text(parts: &[Value]) -> String {
         .collect::<String>()
 }
 
-fn extract_tool_calls(
+pub(crate) fn extract_tool_calls(
     parts: &[Value],
     tool_schema_hints: Option<&AnthropicToolSchemaHints>,
 ) -> Vec<GeminiToolCallMeta> {
@@ -80,7 +81,7 @@ fn extract_tool_calls(
         .collect()
 }
 
-fn extract_text_thought_signature(parts: &[Value]) -> Option<String> {
+pub(crate) fn extract_text_thought_signature(parts: &[Value]) -> Option<String> {
     parts
         .iter()
         .filter(|part| part.get("text").is_some() && part.get("functionCall").is_none())
@@ -191,7 +192,7 @@ fn merge_tool_call_snapshots(
     }
 }
 
-fn build_shadow_assistant_parts(
+pub(crate) fn build_shadow_assistant_parts(
     text: Option<&str>,
     text_thought_signature: Option<&str>,
     tool_calls: &[GeminiToolCallMeta],
@@ -241,8 +242,25 @@ pub fn create_anthropic_sse_stream_from_gemini<E: std::error::Error + Send + 'st
     session_id: Option<String>,
     tool_schema_hints: Option<AnthropicToolSchemaHints>,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
+    convert_gemini_stream(
+        stream,
+        shadow_store,
+        provider_id,
+        session_id,
+        tool_schema_hints,
+        SseBuffer::new(),
+    )
+}
+
+fn convert_gemini_stream<E: std::error::Error + Send + 'static>(
+    stream: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
+    shadow_store: Option<Arc<GeminiShadowStore>>,
+    provider_id: Option<String>,
+    session_id: Option<String>,
+    tool_schema_hints: Option<AnthropicToolSchemaHints>,
+    mut sse: SseBuffer,
+) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send {
     async_stream::stream! {
-        let mut sse = SseBuffer::new();
         let mut message_id: Option<String> = None;
         let mut current_model: Option<String> = None;
         let mut has_sent_message_start = false;
@@ -260,7 +278,10 @@ pub fn create_anthropic_sse_stream_from_gemini<E: std::error::Error + Send + 'st
         while let Some(chunk) = stream.next().await {
             match chunk {
                 Ok(bytes) => {
-                    sse.push_bytes(&bytes);
+                    if let Err(error) = sse.try_push_bytes(&bytes) {
+                        yield Err(error);
+                        return;
+                    }
 
                     while let Some(block) = sse.next_block() {
                         if block.trim().is_empty() {
@@ -283,10 +304,27 @@ pub fn create_anthropic_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                             break;
                         }
 
+                        // 上游中途报错：以 error 收尾，半截回答也不进 shadow store（#10666）。
+                        // 已经有 finishReason 时回答是完整的，之后的报错不算。
+                        let answer_open = latest_finish_reason.is_none();
+                        if answer_open {
+                            if let Some(event) = named_error_event(block, &data) {
+                                yield Ok(event);
+                                return;
+                            }
+                        }
+
                         let chunk_json: Value = match serde_json::from_str(&data) {
                             Ok(value) => value,
                             Err(_) => continue,
                         };
+
+                        if answer_open {
+                            if let Some(event) = upstream_error_event(chunk_json.get("error")) {
+                                yield Ok(event);
+                                return;
+                            }
+                        }
 
                         if message_id.is_none() {
                             message_id = chunk_json
@@ -337,7 +375,11 @@ pub fn create_anthropic_sse_stream_from_gemini<E: std::error::Error + Send + 'st
                             .and_then(|value| value.as_array())
                             .and_then(|value| value.first())
                         {
-                            if let Some(reason) = candidate.get("finishReason").and_then(|value| value.as_str()) {
+                            if let Some(reason) = candidate
+                                .get("finishReason")
+                                .and_then(|value| value.as_str())
+                                .filter(|reason| !reason.is_empty() && *reason != "FINISH_REASON_UNSPECIFIED")
+                            {
                                 latest_finish_reason = Some(reason.to_string());
                             }
                             if let Some(parts) = candidate
@@ -631,6 +673,33 @@ mod tests {
     }
 
     #[test]
+    fn stops_on_oversized_sse_before_polling_upstream_again() {
+        let prefix = [b'x'; 32];
+        let stream = futures::stream::iter([
+            Bytes::from_static(b"data: "),
+            Bytes::copy_from_slice(&prefix),
+        ])
+        .map(Ok::<_, std::io::Error>)
+        .chain(futures::stream::poll_fn(|_| {
+            panic!("polled past the event limit")
+        }));
+        let converted = convert_gemini_stream(
+            stream,
+            None,
+            None,
+            None,
+            None,
+            SseBuffer::with_max_pending_bytes(32),
+        );
+        futures::executor::block_on(async {
+            futures::pin_mut!(converted);
+            let error = converted.next().await.unwrap().unwrap_err();
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            assert!(converted.next().await.is_none());
+        });
+    }
+
+    #[test]
     fn converts_text_stream_to_anthropic_sse() {
         let output = collect_stream_output(vec![
             "data: {\"responseId\":\"resp_1\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hel\"}]}}],\"usageMetadata\":{\"promptTokenCount\":10,\"totalTokenCount\":13}}\n\n",
@@ -726,6 +795,44 @@ mod tests {
 
         assert!(output.contains("你好，Gemini"));
         assert!(!output.contains('\u{fffd}'));
+    }
+
+    /// 上游在 200 的流里报错时以 error 收尾，半截回答也不留给下一轮回放（#10666）。
+    #[test]
+    fn upstream_error_ends_with_error_event_and_skips_shadow() {
+        for error in [
+            "data: {\"error\":{\"code\":503,\"message\":\"The model is overloaded\",\"status\":\"UNAVAILABLE\"}}\n\n",
+            "event: error\ndata: {\"code\":503,\"message\":\"The model is overloaded\"}\n\n",
+        ] {
+            let store = Arc::new(GeminiShadowStore::with_limits(8, 4));
+            let output = collect_stream_output_with_shadow(
+                vec![
+                    "data: {\"responseId\":\"r\",\"modelVersion\":\"gemini-2.5-pro\",\"candidates\":[{\"finishReason\":\"FINISH_REASON_UNSPECIFIED\",\"content\":{\"parts\":[{\"text\":\"half\"}]}}]}\n\n",
+                    error,
+                ],
+                store.clone(),
+                "provider-a",
+                "session-1",
+            );
+            assert!(output.contains("half"));
+            assert!(output.contains("event: error"));
+            assert!(output.contains("The model is overloaded"));
+            assert!(!output.contains("message_delta"));
+            assert!(!output.contains("message_stop"));
+            assert!(store
+                .latest_assistant_content("provider-a", "session-1")
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn error_after_finish_reason_keeps_the_normal_ending() {
+        let output = collect_stream_output(vec![
+            "data: {\"responseId\":\"r\",\"error\":null,\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"done\"}]}}]}\n\n",
+            "data: {\"error\":{\"message\":\"late\"}}\n\n",
+        ]);
+        assert!(output.contains("event: message_stop"));
+        assert!(!output.contains("event: error"));
     }
 
     #[test]

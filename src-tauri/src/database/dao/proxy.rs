@@ -5,6 +5,7 @@
 use crate::app_config::AppType;
 use crate::error::AppError;
 use crate::proxy::types::*;
+use rusqlite::OptionalExtension;
 
 use super::super::{lock_conn, lock_recovering, Database};
 
@@ -29,7 +30,7 @@ impl Database {
 
     /// 获取全局代理配置（统一字段）
     ///
-    /// 从 claude 行读取（三行镜像一致）
+    /// 从 claude 行读取（五行镜像一致）
     pub async fn get_global_proxy_config(&self) -> Result<GlobalProxyConfig, AppError> {
         self.run_blocking(move |db| db.get_global_proxy_config_sync())
             .await
@@ -71,7 +72,7 @@ impl Database {
         }
     }
 
-    /// 更新全局代理配置（镜像写三行）
+    /// 更新全局代理配置（镜像写五行）
     pub async fn update_global_proxy_config(
         &self,
         config: GlobalProxyConfig,
@@ -264,6 +265,13 @@ impl Database {
 
     fn update_proxy_config_for_app_sync(&self, config: AppProxyConfig) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
+        let previous_failover = conn
+            .query_row(
+                "SELECT auto_failover_enabled != 0 FROM proxy_config WHERE app_type = ?1",
+                [&config.app_type],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?;
 
         conn.execute(
             "UPDATE proxy_config SET
@@ -296,6 +304,12 @@ impl Database {
             ],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;
+        if let (true, Ok(app)) = (
+            previous_failover.is_some_and(|previous| previous != config.auto_failover_enabled),
+            config.app_type.parse(),
+        ) {
+            self.advance_route_revision(&app);
+        }
 
         Ok(())
     }
@@ -313,6 +327,7 @@ impl Database {
                 AppType::Codex => (3, 60, 120, 4, 2, 60, 0.6, 10),
                 AppType::Gemini => (5, 60, 120, 4, 2, 60, 0.6, 10),
                 AppType::GrokBuild => (3, 60, 120, 4, 2, 60, 0.6, 10),
+                AppType::Agy => (3, 60, 120, 4, 2, 60, 0.6, 10),
                 _ => (3, 60, 120, 4, 2, 60, 0.6, 10), // 默认值
             };
 
@@ -340,7 +355,7 @@ impl Database {
         Ok(())
     }
 
-    /// 初始化 proxy_config 表的三行数据
+    /// 初始化 proxy_config 表的五行数据（claude/codex/gemini/grokbuild/agy）
     ///
     /// 使用与 schema.rs seed 相同的 per-app 默认值
     fn init_proxy_config_rows(&self) -> Result<(), AppError> {
@@ -391,6 +406,18 @@ impl Database {
                 circuit_failure_threshold, circuit_success_threshold, circuit_timeout_seconds,
                 circuit_error_rate_threshold, circuit_min_requests
             ) VALUES ('grokbuild', 3, 60, 120, 600, 4, 2, 60, 0.6, 10)",
+            [],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+
+        // agy: genai / OpenAI Chat passthrough, same defaults as Codex.
+        conn.execute(
+            "INSERT OR IGNORE INTO proxy_config (
+                app_type, max_retries,
+                streaming_first_byte_timeout, streaming_idle_timeout, non_streaming_timeout,
+                circuit_failure_threshold, circuit_success_threshold, circuit_timeout_seconds,
+                circuit_error_rate_threshold, circuit_min_requests
+            ) VALUES ('agy', 3, 60, 120, 600, 4, 2, 60, 0.6, 10)",
             [],
         )
         .map_err(|e| AppError::Database(e.to_string()))?;

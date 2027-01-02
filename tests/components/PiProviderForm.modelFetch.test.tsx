@@ -103,9 +103,12 @@ describe("PiProviderForm model fetching", () => {
     await user.click(
       screen.getByRole("button", { name: "展开或收起模型详情" }),
     );
-    fireEvent.change(screen.getByLabelText("pi.form.maxTokens"), {
-      target: { value: "777" },
-    });
+    fireEvent.change(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+      {
+        target: { value: "777" },
+      },
+    );
     openAdvancedOptions();
     await user.click(screen.getByRole("button", { name: "Add header" }));
     const headerName = screen.getByLabelText("Header");
@@ -139,8 +142,12 @@ describe("PiProviderForm model fetching", () => {
     expect(screen.getByLabelText("pi.form.modelName")).toHaveValue(
       "remote-model-b",
     );
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(777);
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("777");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
   });
 
   it("ignores a stale model-list response after the request config changes", async () => {
@@ -270,8 +277,12 @@ describe("PiProviderForm model fetching", () => {
       screen.getByRole("button", { name: "展开或收起模型详情" }),
     );
     expect(screen.getByLabelText("pi.form.reasoning")).not.toBeChecked();
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("");
   });
 
   it("keeps unknown fetched models on Pi defaults when the endpoint changes", async () => {
@@ -321,8 +332,12 @@ describe("PiProviderForm model fetching", () => {
       screen.getByRole("button", { name: "展开或收起模型详情" }),
     );
     expect(screen.getByLabelText("pi.form.reasoning")).not.toBeChecked();
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("");
   });
 
   it("does not enrich an id-only legacy model from fetched ownership data", async () => {
@@ -428,8 +443,12 @@ describe("PiProviderForm model fetching", () => {
     );
     expect(screen.getByLabelText("pi.form.reasoning")).not.toBeChecked();
     expect(screen.getByLabelText("pi.form.imageInput")).not.toBeChecked();
-    expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(null);
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(null);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+    ).toHaveValue("");
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("");
     expect(
       screen.queryByRole("button", { name: "pi.form.restoreModelAutofill" }),
     ).not.toBeInTheDocument();
@@ -510,11 +529,13 @@ describe("PiProviderForm model fetching", () => {
     );
     // models.dev 按地址认出了这家，GPT 窗口照用它登记的值，不封顶。
     await waitFor(() =>
-      expect(screen.getByLabelText("pi.form.contextWindow")).toHaveValue(
-        400000,
-      ),
+      expect(
+        screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+      ).toHaveValue("400000"),
     );
-    expect(screen.getByLabelText("pi.form.maxTokens")).toHaveValue(128000);
+    expect(
+      screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+    ).toHaveValue("128000");
     expect(screen.getByLabelText("pi.form.reasoning")).toBeChecked();
     expect(screen.getByLabelText("pi.form.imageInput")).toBeChecked();
     // Chat Completions 会把档位原样作为 reasoning_effort 发出，按 Pi 官方规则生成映射。
@@ -585,7 +606,7 @@ describe("PiProviderForm model fetching", () => {
     );
   });
 
-  describe("fetched model picker", () => {
+  describe("model metadata and fetched model picker", () => {
     function serveModels(ids: string[]) {
       server.use(
         http.post(`${TAURI_ENDPOINT}/fetch_models_for_config`, () =>
@@ -656,6 +677,124 @@ describe("PiProviderForm model fetching", () => {
         }),
       );
     }
+
+    it("fills capabilities on Pi model ID blur even when both limits are set", async () => {
+      const user = userEvent.setup();
+      serveModels([]);
+      const editor = await fillCustomProvider(user, "pi");
+      await user.click(
+        screen.getByRole("button", { name: "pi.form.addModel" }),
+      );
+      await user.click(
+        screen.getByRole("button", { name: "展开或收起模型详情" }),
+      );
+      fireEvent.change(
+        screen.getByLabelText("providerForm.tokenLimits.contextWindow"),
+        {
+          target: { value: "65536" },
+        },
+      );
+      const output = screen.getByLabelText(
+        "providerForm.tokenLimits.maxOutputTokens",
+      );
+      fireEvent.change(output, { target: { value: "8192" } });
+      const id = screen.getByLabelText("pi.form.modelId");
+      await user.type(id, "model-x");
+      const model = () => JSON.parse(editor.value).models[0];
+      expect(model().reasoning).toBe(false);
+      await user.tab();
+      await waitFor(() =>
+        expect(model()).toMatchObject({
+          contextWindow: 65536,
+          maxTokens: 8192,
+          reasoning: true,
+          input: ["text", "image"],
+          thinkingLevelMap: { low: "low", medium: "medium", high: "high" },
+        }),
+      );
+
+      // 清空上限后，仅聚焦再离开 ID 输入框不应把它补回来。
+      fireEvent.change(output, { target: { value: "" } });
+      await user.click(id);
+      await user.tab();
+      expect(model()).not.toHaveProperty("maxTokens");
+    });
+
+    it("fills a typed omp model without adding a Pi thinking map", async () => {
+      const user = userEvent.setup();
+      serveModels([]);
+      const editor = await fillCustomProvider(user, "omp");
+      await user.click(
+        screen.getByRole("button", { name: "pi.form.addModel" }),
+      );
+      await user.type(screen.getByLabelText("pi.form.modelId"), "model-x");
+      await user.tab();
+
+      await waitFor(() =>
+        expect(ompNode(editor).models[0]).toMatchObject({
+          contextWindow: 123456,
+          maxTokens: 32000,
+          reasoning: true,
+          input: ["text", "image"],
+        }),
+      );
+      expect(ompNode(editor).models[0]).not.toHaveProperty("thinkingLevelMap");
+    });
+
+    it("ignores late metadata but keeps fields already filled when the ID changes", async () => {
+      const user = userEvent.setup();
+      serveModels([]);
+      const editor = await fillCustomProvider(user, "pi");
+      const add = screen.getByRole("button", { name: "pi.form.addModel" });
+      await user.click(add);
+      await user.click(add);
+      const [first, second] = screen.getAllByLabelText("pi.form.modelId");
+      fireEvent.focus(first);
+      fireEvent.change(first, { target: { value: "model-x" } });
+      fireEvent.blur(first);
+      fireEvent.focus(first);
+      fireEvent.change(first, { target: { value: "unknown-model" } });
+      fireEvent.blur(first);
+      fireEvent.focus(second);
+      fireEvent.change(second, { target: { value: "model-x" } });
+      fireEvent.blur(second);
+
+      await waitFor(() =>
+        expect(JSON.parse(editor.value).models[1]).toMatchObject({
+          contextWindow: 123456,
+          maxTokens: 32000,
+        }),
+      );
+      const original = JSON.parse(editor.value).models[0];
+      expect(original).toMatchObject({
+        id: "unknown-model",
+        reasoning: false,
+        input: ["text"],
+      });
+      expect(original).not.toHaveProperty("contextWindow");
+      expect(original).not.toHaveProperty("maxTokens");
+
+      // 和从下拉列表选择一样，更改 ID 后已填入的上限均保留。
+      await user.click(
+        screen.getAllByRole("button", { name: "展开或收起模型详情" })[1],
+      );
+      fireEvent.change(
+        screen.getByLabelText("providerForm.tokenLimits.maxOutputTokens"),
+        {
+          target: { value: "8192" },
+        },
+      );
+      fireEvent.focus(second);
+      fireEvent.change(second, { target: { value: "another-unknown" } });
+      fireEvent.blur(second);
+      await waitFor(() =>
+        expect(JSON.parse(editor.value).models[1]).toMatchObject({
+          id: "another-unknown",
+          contextWindow: 123456,
+          maxTokens: 8192,
+        }),
+      );
+    });
 
     it("adds checked models with models.dev metadata and removes unchecked ones", async () => {
       const user = userEvent.setup();

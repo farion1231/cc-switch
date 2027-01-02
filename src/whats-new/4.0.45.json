@@ -1,0 +1,33 @@
+{
+  "version": "4.0.45",
+  "items": [
+    {
+      "type": "improve",
+      "zh": "Antigravity 第三方卡改为切换即生效，CLI 和桌面版都能用",
+      "zh-TW": "Antigravity 第三方卡改為切換即生效，CLI 和桌面版都能用",
+      "en": "Antigravity third-party cards now take effect on switch, for both the CLI and the desktop app",
+      "ja": "Antigravity のサードパーティカードが切り替えで有効に（CLI・デスクトップ版）"
+    },
+    {
+      "type": "new",
+      "zh": "托盘可以直接切换 Antigravity 的供应商卡片",
+      "zh-TW": "托盤可以直接切換 Antigravity 的供應商卡片",
+      "en": "Switch Antigravity provider cards right from the tray",
+      "ja": "トレイから Antigravity のプロバイダーカードを直接切り替え可能に"
+    },
+    {
+      "type": "new",
+      "zh": "Claude Desktop 模型映射卡新增「完整 URL」开关",
+      "zh-TW": "Claude Desktop 模型映射卡新增「完整 URL」開關",
+      "en": "Claude Desktop model-mapping cards get the Full URL switch",
+      "ja": "Claude Desktop のモデルマッピングカードに「フル URL」スイッチを追加"
+    },
+    {
+      "type": "fix",
+      "zh": "修复 Windows 用户名带空格和括号时装不上工具",
+      "zh-TW": "修正 Windows 使用者名稱含空格和括號時無法安裝工具",
+      "en": "Fixed tool installs failing on Windows when the user name has spaces and parentheses",
+      "ja": "Windows のユーザー名に空白と括弧があるとツールをインストールできない問題を修正"
+    }
+  ]
+}

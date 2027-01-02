@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
@@ -229,6 +229,32 @@ describe("ProviderCard Grok Build quota and subscription tier", () => {
     expect(xaiQuotaFooterProps).not.toHaveBeenCalled();
   });
 
+  it("refreshes bound Grok login status while quota is disabled", async () => {
+    const account = xaiAccount("xai-1", "grok@x.ai");
+    authGetStatus.mockResolvedValue(xaiStatus([account]));
+    const provider = boundGrokOfficial();
+    provider.meta!.usage_script = {
+      enabled: false,
+      language: "javascript",
+      code: "",
+    };
+    vi.useFakeTimers();
+    const view = renderGrokCard(provider);
+    try {
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText("grok@x.ai")).toBeInTheDocument();
+
+      authGetStatus.mockResolvedValue(
+        xaiStatus([{ ...account, requires_reauth: true }]),
+      );
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(screen.getByText("需要重新登录")).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps manual notes alongside the subscription tier on bound cards", async () => {
     authGetStatus.mockResolvedValue(
       xaiStatus([xaiAccount("xai-1", "grok@x.ai")]),
@@ -268,5 +294,35 @@ describe("ProviderCard Grok Build quota and subscription tier", () => {
     expect(screen.queryByText("· SuperGrok")).not.toBeInTheDocument();
     expect(screen.queryByText("grok-cli-quota")).not.toBeInTheDocument();
     expect(subscriptionQuotaFooterProps).not.toHaveBeenCalled();
+  });
+
+  it("keeps a linked desktop account out of the main account's place", async () => {
+    authGetStatus.mockResolvedValue({
+      ...xaiStatus([xaiAccount("desktop-1", "work@example.com")]),
+      provider: "grokbuild_desktop_account",
+    });
+    renderGrokCard(
+      unboundGrokOfficial(false, {
+        meta: { grokDesktopAccountId: "desktop-1" },
+      }),
+    );
+
+    expect(await screen.findByText(/桌面端/)).toHaveTextContent("·");
+    expect(screen.getByText("未绑定官方账号")).toBeInTheDocument();
+    expect(screen.queryByText("work@example.com")).toBeNull();
+  });
+
+  it("marks only the cards that also sync to the desktop app", () => {
+    const relay = (meta: Provider["meta"]): Provider => ({
+      id: "relay",
+      name: "Relay",
+      settingsConfig: { config: "" },
+      meta,
+    });
+    const { unmount } = renderGrokCard(relay({ grokDesktopSync: true }));
+    expect(screen.getByText("同步桌面端")).toBeInTheDocument();
+    unmount();
+    renderGrokCard(relay({}));
+    expect(screen.queryByText("同步桌面端")).toBeNull();
   });
 });

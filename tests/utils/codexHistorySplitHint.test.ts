@@ -14,6 +14,8 @@ vi.mock("@/lib/toast", () => ({
     success: (...args: unknown[]) => successMock(...args),
     error: (...args: unknown[]) => errorMock(...args),
   },
+  showScopedSuccess: (_scope: string, ...args: unknown[]) =>
+    successMock(...args),
 }));
 
 const t = ((key: string, options?: Record<string, unknown>) =>
@@ -28,7 +30,7 @@ describe("codexHistorySplitToastExtras", () => {
     errorMock.mockReset();
   });
 
-  it("is one line on the success toast naming the locked group, without a button", () => {
+  it("is one line on the success toast naming the group that won't follow, without a button", () => {
     const extras = codexHistorySplitToastExtras(
       { previousBucket: "openai", currentBucket: "custom", lockedThreads: 12 },
       t,
@@ -36,7 +38,7 @@ describe("codexHistorySplitToastExtras", () => {
     expect(extras).toEqual({
       description:
         "notifications.codexHistorySplit.hint:notifications.codexHistorySplit.officialBucket:12",
-      duration: 6000,
+      duration: 8000,
     });
     expect(warningMock).not.toHaveBeenCalled();
     expect(successMock).not.toHaveBeenCalled();

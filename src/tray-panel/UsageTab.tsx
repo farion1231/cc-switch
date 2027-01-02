@@ -174,7 +174,7 @@ function Stat({
 }: {
   label: string;
   value: string;
-  /** 数值下面的一行小字（细分） */
+  /** 数值下面的小字（细分）；放不下时在「·」后折行，所以名字和数之间用不换行空格 */
   detail?: string;
 }) {
   return (
@@ -184,7 +184,7 @@ function Stat({
         {value}
       </div>
       {detail && (
-        <div className="truncate text-[10.5px] tabular-nums text-muted-foreground">
+        <div className="break-words break-keep text-[10.5px] leading-4 tabular-nums text-muted-foreground">
           {detail}
         </div>
       )}
@@ -298,12 +298,12 @@ export function UsageTab({
             <Stat
               label={t("usage.realTotal")}
               value={formatTokensCompact(summary.realTotalTokens, locale)}
-              detail={`${t("usage.inputTokens")} ${formatTokensCompact(summary.totalInputTokens, locale)} · ${t("usage.outputTokens")} ${formatTokensCompact(summary.totalOutputTokens, locale)}`}
+              detail={`${t("usage.inputTokens")}\u00a0${formatTokensCompact(summary.totalInputTokens, locale)} · ${t("usage.outputTokens")}\u00a0${formatTokensCompact(summary.totalOutputTokens, locale)}`}
             />
             <Stat
               label={t("usage.cacheHitRate")}
               value={formatHitRatePercent(summary.cacheHitRate)}
-              detail={`${t("usage.cacheWrite")} ${formatTokensCompact(summary.totalCacheCreationTokens, locale)} · ${t("usage.cacheRead")} ${formatTokensCompact(summary.totalCacheReadTokens, locale)}`}
+              detail={`${t("usage.cacheWrite")}\u00a0${formatTokensCompact(summary.totalCacheCreationTokens, locale)} · ${t("usage.cacheRead")}\u00a0${formatTokensCompact(summary.totalCacheReadTokens, locale)}`}
             />
           </div>
           {/* 下半：按时间的明细 */}

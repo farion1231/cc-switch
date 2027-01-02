@@ -6,6 +6,12 @@ use std::collections::HashMap;
 #[derive(Debug, Default)]
 pub(crate) struct RequestInfo {
     pub model: Option<String>,
+    /// The `config.toml` provider key, which is also the CC Switch provider id. Taken from
+    /// `modelAlias` (`<key>/<model>`): the `provider` fields only name the wire protocol.
+    pub provider: Option<String>,
+    /// `thinkingEffort` of the final `llm.request` attempt for this step, or the level the
+    /// session was set to when the step began if the wire has no request events.
+    pub reasoning_effort: Option<String>,
     pub latency_ms: i64,
     pub first_token_ms: Option<i64>,
     /// When the final `llm.request` attempt for this step started. Committed messages carry
@@ -18,6 +24,10 @@ struct Step {
     uuid: String,
     turn_step: Option<String>,
     model: Option<String>,
+    provider: Option<String>,
+    reasoning_effort: Option<String>,
+    /// The session's thinking level when the step began.
+    session_effort: Option<String>,
     request_ms: Option<i64>,
     response_ms: Option<i64>,
     has_tools: bool,
@@ -30,6 +40,8 @@ struct Step {
 pub(crate) struct RequestIndex {
     /// The agent whose wire is being read; `None` means the main agent.
     agent: Option<String>,
+    /// The session's thinking level, set by `profile.bind` and changed by `config.update`.
+    reasoning_effort: Option<String>,
     step: Option<Step>,
     messages: HashMap<String, RequestInfo>,
 }
@@ -46,6 +58,29 @@ fn model_name(value: &Value) -> Option<&str> {
     value
         .as_str()
         .filter(|name| !name.trim().is_empty() && !matches!(*name, "agent-loop" | "unknown"))
+}
+
+fn provider_key(alias: &str) -> Option<&str> {
+    alias.split_once('/').map(|(provider, _)| provider)
+}
+
+/// The model part of a `<provider key>/<model>` alias. The model may contain slashes itself.
+pub(crate) fn alias_model(alias: &str) -> &str {
+    alias
+        .split_once('/')
+        .map(|(_, model)| model)
+        .filter(|model| !model.trim().is_empty())
+        .unwrap_or(alias)
+}
+
+/// Kimi writes `off` when thinking is disabled; other apps record that as `none`.
+fn thinking_effort(value: &Value) -> Option<String> {
+    let effort = value.as_str()?.trim().to_ascii_lowercase();
+    match effort.as_str() {
+        "" => None,
+        "off" => Some("none".into()),
+        _ => Some(effort),
+    }
 }
 
 fn duration_ms(value: &Value) -> Option<i64> {
@@ -70,6 +105,15 @@ impl RequestIndex {
         }
         match record["type"].as_str() {
             Some("agent.switched" | "agent.turn.started") => self.step = None,
+            // Newer wires have no `llm.request`. A step keeps the level it began with; later
+            // changes only reach the next one.
+            Some("profile.bind" | "config.update") => {
+                if let Some(effort) = thinking_effort(&record["thinkingEffort"])
+                    .or_else(|| thinking_effort(&record["thinkingLevel"]))
+                {
+                    self.reasoning_effort = Some(effort);
+                }
+            }
             Some("llm.request") => {
                 if record["kind"].as_str().is_some_and(|kind| kind != "loop") {
                     return;
@@ -84,6 +128,11 @@ impl RequestIndex {
                     }
                     // Retries replace the failed attempt; native timing belongs to the final one.
                     step.model = model_name(&record["model"]).map(str::to_owned);
+                    step.provider = record["modelAlias"]
+                        .as_str()
+                        .and_then(provider_key)
+                        .map(str::to_owned);
+                    step.reasoning_effort = thinking_effort(&record["thinkingEffort"]);
                     step.request_ms = timestamp_ms(&record["time"]);
                     step.response_ms = None;
                     step.has_tools = false;
@@ -95,6 +144,7 @@ impl RequestIndex {
                     Some("step.begin") => {
                         self.step = event["uuid"].as_str().map(|uuid| Step {
                             uuid: uuid.into(),
+                            session_effort: self.reasoning_effort.clone(),
                             turn_step: event["turnId"]
                                 .as_str()
                                 .zip(event["step"].as_u64())
@@ -146,6 +196,11 @@ impl RequestIndex {
                         // A fork can repeat a step without the original request events.
                         let info = self.messages.entry(id.into()).or_default();
                         info.model = step.model.or_else(|| info.model.take());
+                        info.provider = step.provider.or_else(|| info.provider.take());
+                        info.reasoning_effort = step
+                            .reasoning_effort
+                            .or_else(|| info.reasoning_effort.take())
+                            .or(step.session_effort);
                         info.request_ms = step.request_ms.or(info.request_ms);
                         if latency_ms > 0 {
                             info.latency_ms = latency_ms;
@@ -169,6 +224,15 @@ impl RequestIndex {
         self.get(meta)
             .and_then(|info| info.model.as_deref())
             .or_else(|| model_name(&meta["model"]["model"]))
+    }
+
+    /// The provider key of the request, see [`RequestInfo::provider`]. Wires without request
+    /// events still carry it as the prefix of the recorded model alias.
+    pub fn provider<'a>(&'a self, meta: &'a Value) -> Option<&'a str> {
+        self.get(meta)
+            .and_then(|info| info.provider.as_deref())
+            .or_else(|| provider_key(meta["model"]["alias"].as_str()?))
+            .or_else(|| provider_key(self.model(meta)?))
     }
 }
 
@@ -214,6 +278,94 @@ mod tests {
             index.model(&json!({"model":{"model":"legacy-real-model"}})),
             Some("legacy-real-model")
         );
+    }
+
+    #[test]
+    fn kimi_reasoning_effort_follows_final_attempt() {
+        for (retry, expected) in [
+            (json!("MAX"), Some("max")),
+            (json!("off"), Some("none")),
+            (json!(" "), None),
+            (Value::Null, None),
+        ] {
+            let mut index = RequestIndex::default();
+            index.observe(&loop_event(
+                1_700_000_000_000,
+                json!({"type":"step.begin","uuid":"step","turnId":"1","step":2}),
+            ));
+            index.observe(&json!({"type":"llm.request","time":1_700_000_000_010i64,"kind":"loop","turnStep":"1.2","model":"m","thinkingEffort":"on"}));
+            index.observe(&json!({"type":"llm.request","time":1_700_000_001_000i64,"kind":"loop","turnStep":"1.2","model":"m","thinkingEffort":retry}));
+            index.observe(&loop_event(
+                1_700_000_002_000,
+                json!({"type":"step.end","uuid":"step","messageId":"message"}),
+            ));
+            let info = index.get(&json!({"messageId":"message"})).unwrap();
+            assert_eq!(info.reasoning_effort.as_deref(), expected, "{retry}");
+        }
+    }
+
+    #[test]
+    fn kimi_reasoning_effort_falls_back_to_the_level_the_step_began_with() {
+        let mut index = RequestIndex::default();
+        let mut step = |id: &str, during: Value| {
+            index.observe(&loop_event(
+                1_700_000_000_000,
+                json!({"type":"step.begin","uuid":id,"turnId":"1","step":1}),
+            ));
+            index.observe(&during);
+            index.observe(&loop_event(
+                1_700_000_002_000,
+                json!({"type":"step.end","uuid":id,"messageId":id}),
+            ));
+            let info = index.get(&json!({"messageId":id})).unwrap();
+            info.reasoning_effort.clone()
+        };
+        let update =
+            |effort: &str| json!({"type":"config.update","agentId":"main","thinkingEffort":effort});
+        assert_eq!(
+            step(
+                "a",
+                json!({"type":"profile.bind","agentId":"main","modelAlias":"p/m","thinkingEffort":"max"})
+            ),
+            None
+        );
+        assert_eq!(step("b", update("off")).as_deref(), Some("max"));
+        // Updates of other settings leave the level alone; other agents have their own.
+        assert_eq!(
+            step(
+                "c",
+                json!({"type":"config.update","agentId":"main","modelAlias":"p/n"})
+            )
+            .as_deref(),
+            Some("none")
+        );
+        assert_eq!(
+            step(
+                "d",
+                json!({"type":"config.update","agentId":"agent-0","thinkingEffort":"low"})
+            )
+            .as_deref(),
+            Some("none")
+        );
+        // A request event still wins over the session's level.
+        assert_eq!(
+            step("e", json!({"type":"llm.request","kind":"loop","turnStep":"1.1","model":"m","thinkingEffort":"high"})).as_deref(),
+            Some("high")
+        );
+        // A fork repeating that step without its request event keeps the recorded level.
+        assert_eq!(step("e", update("low")).as_deref(), Some("high"));
+    }
+
+    #[test]
+    fn kimi_alias_model_drops_only_the_provider_key() {
+        for (alias, model) in [
+            ("Kimi For Coding/k3.2-flash", "k3.2-flash"),
+            ("relay/vendor/model", "vendor/model"),
+            ("plain", "plain"),
+            ("relay/", "relay/"),
+        ] {
+            assert_eq!(alias_model(alias), model);
+        }
     }
 
     #[test]

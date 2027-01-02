@@ -23,7 +23,9 @@ export interface DeepLinkImportRequest {
     | "kimi"
     | "dsh"
     | "omp"
-    | "workbuddy";
+    | "workbuddy"
+    | "zcode"
+    | "stepcode";
   name?: string;
   enabled?: boolean;
 
@@ -39,6 +41,7 @@ export interface DeepLinkImportRequest {
   haikuModel?: string;
   sonnetModel?: string;
   opusModel?: string;
+  fableModel?: string;
   /** 接口格式，后端按应用换算成各自的字段 */
   apiFormat?:
     | "anthropic"
@@ -74,8 +77,9 @@ export interface DeepLinkImportRequest {
 }
 
 export type ImportResult =
-  | { type: "provider"; id: string }
-  | { type: "prompt"; id: string }
+  // activationError：已经保存，但随后的切换 / 启用失败的原因
+  | { type: "provider"; id: string; activationError?: string | null }
+  | { type: "prompt"; id: string; activationError?: string | null }
   | {
       type: "mcp";
       importedCount: number;

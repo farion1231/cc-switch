@@ -5,7 +5,7 @@ use crate::error::AppError;
 use crate::provider::{Provider, ProviderMeta};
 use indexmap::IndexMap;
 use rusqlite::{params, OptionalExtension};
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::LazyLock};
 
 #[cfg(test)]
 #[path = "providers_tests.rs"]
@@ -46,7 +46,8 @@ fn row_to_provider(row: &rusqlite::Row<'_>) -> rusqlite::Result<Provider> {
 }
 
 impl Database {
-    /// Detach Codex providers bound to these deleted local accounts, atomically.
+    /// Detach non-official Codex providers bound to deleted local accounts, atomically.
+    /// Logout keeps official cards bound. Explicit removal deletes them separately.
     /// Only this device's account IDs are passed in: provider rows sync across
     /// devices, and a row bound to another device's account must stay bound.
     /// Keep raw JSON so unrelated and future metadata survives the update.
@@ -101,10 +102,10 @@ impl Database {
             let mut provider = Provider::with_id(id.clone(), String::new(), settings.clone(), None);
             provider.category = category;
             provider.meta = Some(serde_json::from_value(meta.clone()).map_err(parse_error)?);
-            if provider.category.is_none()
-                && crate::proxy::providers::is_codex_official_provider(&provider)
-            {
-                provider.category = Some("official".to_string());
+            // Official account cards are never converted to unbound cards.
+            // Otherwise they would become native-login cards and appear on every device.
+            if crate::services::provider::codex_direct::is_official(&provider) {
+                continue;
             }
             meta.as_object_mut()
                 .ok_or_else(|| AppError::Config(format!("供应商 {id} 的 meta 必须是对象")))?
@@ -192,6 +193,43 @@ impl Database {
         .map_err(|e| AppError::Database(e.to_string()))
     }
 
+    pub(super) fn routing_current_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        proxy_id: Option<&str>,
+        local_id: Option<&str>,
+    ) -> Result<Option<Provider>, AppError> {
+        // Match mode::current's pointer precedence within the routing snapshot.
+        static QUERY: LazyLock<String> = LazyLock::new(|| {
+            format!(
+                "{PROVIDER_SELECT}
+                 WHERE app_type = ?1 AND id = COALESCE(
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?2),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND id = ?3),
+                     (SELECT id FROM providers WHERE app_type = ?1 AND is_current = 1 LIMIT 1)
+                 )"
+            )
+        });
+        let current = conn
+            .prepare_cached(&QUERY)?
+            .query_row(params![app_type, proxy_id, local_id], |row| {
+                super::read_row(row, row_to_provider)
+            })
+            .optional()?;
+        match current {
+            Some(Ok(provider)) => Ok(Some(provider)),
+            Some(Err(entry)) => {
+                log::warn!(
+                    "故障转移: 跳过读不出来的当前供应商 {}: {}",
+                    entry.id,
+                    entry.error
+                );
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    }
+
     /// 路由只加载故障转移队列；端点一次批量读取，避免每张卡再查一次。
     pub(super) fn load_providers(
         &self,
@@ -199,6 +237,14 @@ impl Database {
         failover_only: bool,
     ) -> Result<Rows<Provider>, AppError> {
         let conn = lock_conn!(self.conn);
+        Self::load_providers_on_conn(&conn, app_type, failover_only)
+    }
+
+    pub(super) fn load_providers_on_conn(
+        conn: &rusqlite::Connection,
+        app_type: &AppType,
+        failover_only: bool,
+    ) -> Result<Rows<Provider>, AppError> {
         let query = if failover_only {
             format!(
                 "{PROVIDER_SELECT} WHERE app_type = ?1 AND in_failover_queue = 1
@@ -495,6 +541,89 @@ impl Database {
         Ok(())
     }
 
+    /// Delete all cards for one removed account in a single statement, including their endpoints.
+    pub(crate) fn delete_provider_rows(
+        &self,
+        app_type: &AppType,
+        ids: &[String],
+    ) -> Result<(), AppError> {
+        if !ids.is_empty() {
+            let ids =
+                serde_json::to_string(ids).map_err(|source| AppError::JsonSerialize { source })?;
+            lock_conn!(self.conn).execute(
+                "DELETE FROM providers WHERE app_type = ?1 AND id IN (SELECT value FROM json_each(?2))",
+                params![app_type, ids],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Replace a provider's catalog key and all database-owned references atomically.
+    pub fn replace_provider_id(
+        &self,
+        app_type: &AppType,
+        original_id: &str,
+        provider: &Provider,
+    ) -> Result<(), AppError> {
+        let mut conn = lock_conn!(self.conn);
+        let tx = conn
+            .transaction()
+            .map_err(|e| AppError::Database(e.to_string()))?;
+        let (is_current, in_failover_queue): (bool, bool) = tx
+            .query_row(
+                "SELECT is_current, in_failover_queue FROM providers WHERE id = ?1 AND app_type = ?2",
+                params![original_id, app_type],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .map_err(|e| AppError::Database(e.to_string()))?;
+
+        let mut meta = provider.meta.clone().unwrap_or_default();
+        // Custom endpoints are stored in their own table and copied below.
+        meta.custom_endpoints.clear();
+        tx.execute(
+            "INSERT INTO providers (
+                id, app_type, name, settings_config, website_url, category,
+                created_at, sort_index, notes, icon, icon_color, meta, is_current, in_failover_queue
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                provider.id,
+                app_type,
+                provider.name,
+                serde_json::to_string(&provider.settings_config).map_err(
+                    |e| AppError::Database(format!("Failed to serialize settings_config: {e}"))
+                )?,
+                provider.website_url,
+                provider.category,
+                provider.created_at,
+                provider.sort_index,
+                provider.notes,
+                provider.icon,
+                provider.icon_color,
+                serde_json::to_string(&meta)
+                    .map_err(|e| AppError::Database(format!("Failed to serialize meta: {e}")))?,
+                is_current,
+                in_failover_queue,
+            ],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        tx.execute(
+            "UPDATE provider_endpoints SET provider_id = ?1 WHERE provider_id = ?2 AND app_type = ?3",
+            params![provider.id, original_id, app_type],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        tx.execute(
+            "UPDATE provider_health SET provider_id = ?1 WHERE provider_id = ?2 AND app_type = ?3",
+            params![provider.id, original_id, app_type],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        tx.execute(
+            "DELETE FROM providers WHERE id = ?1 AND app_type = ?2",
+            params![original_id, app_type],
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        tx.commit().map_err(|e| AppError::Database(e.to_string()))
+    }
+
     pub fn delete_provider(&self, app_type: &AppType, id: &str) -> Result<(), AppError> {
         let conn = lock_conn!(self.conn);
         conn.execute(
@@ -671,6 +800,26 @@ impl Database {
         Ok(())
     }
 
+    /// 这一类（`omo` / `omo-slim`）当前项的 id。只读 id，不解析各行存的 JSON。
+    pub fn get_current_omo_provider_id(
+        &self,
+        app_type: &AppType,
+        category: &str,
+    ) -> Result<Option<String>, AppError> {
+        let conn = lock_conn!(self.conn);
+        match conn.query_row(
+            "SELECT id FROM providers
+             WHERE app_type = ?1 AND category = ?2 AND is_current = 1
+             LIMIT 1",
+            params![app_type, category],
+            |row| row.get(0),
+        ) {
+            Ok(id) => Ok(Some(id)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(AppError::Database(e.to_string())),
+        }
+    }
+
     pub fn get_current_omo_provider(
         &self,
         app_type: &AppType,
@@ -789,7 +938,9 @@ impl Database {
     /// 比 `get_all_providers` 轻量得多：只读 id 列、无 endpoint 子查询、首条命中即返回。
     /// 用于 `import_default_config` 决定是否跳过 live 导入。
     pub fn has_non_official_seed_provider(&self, app_type: &AppType) -> Result<bool, AppError> {
-        use crate::database::dao::providers_seed::is_official_seed_id;
+        use crate::database::dao::providers_seed::{
+            is_official_account_card_id, is_official_seed_id,
+        };
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
             .prepare("SELECT id FROM providers WHERE app_type = ?1")
@@ -799,7 +950,7 @@ impl Database {
             .map_err(|e| AppError::Database(e.to_string()))?;
         while let Some(row) = rows.next().map_err(|e| AppError::Database(e.to_string()))? {
             let id: String = row.get(0).map_err(|e| AppError::Database(e.to_string()))?;
-            if !is_official_seed_id(&id) {
+            if !is_official_seed_id(&id) && !is_official_account_card_id(&id) {
                 return Ok(true);
             }
         }
@@ -807,7 +958,7 @@ impl Database {
     }
 
     /// 计算指定 app 下一个可用的 sort_index（追加到末尾）。
-    fn next_sort_index_for_app(&self, app_type: &AppType) -> Result<usize, AppError> {
+    pub(crate) fn next_sort_index_for_app(&self, app_type: &AppType) -> Result<usize, AppError> {
         let conn = lock_conn!(self.conn);
         let max: Option<i64> = conn
             .query_row(
@@ -819,10 +970,10 @@ impl Database {
         Ok(max.map(|v| (v + 1) as usize).unwrap_or(0))
     }
 
-    /// 启动时调用：补齐缺失的官方预设供应商（Claude / Codex / Gemini）。
+    /// 启动时调用：补齐缺失的官方预设供应商（Claude / Claude Desktop / Codex / Gemini / Grok Build）。
     ///
     /// 使用 settings flag `official_providers_seeded` 保证每个数据库只执行一次：
-    /// - 全新用户：seed 三条官方预设
+    /// - 全新用户：seed 五条官方预设（见 `OFFICIAL_SEEDS`）
     /// - 老用户升级：同样会触发一次（flag 不存在），追加到末尾，不影响已有排序
     /// - 用户删除 seed 后：不再重建（flag 已为 true），尊重用户意图
     ///

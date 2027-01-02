@@ -25,16 +25,28 @@ vi.mock("@/contexts/UpdateContext", () => ({
   useUpdate: () => ({ hasUpdate: false, updateInfo: null }),
 }));
 
-vi.mock("@/hooks/useSidebarStatus", () => ({
-  useSidebarStatus: () => ({
-    appStatus: () => ({ mode: "direct", alert: false }),
-    todayCost: status.todayCost,
-    todayTokens: status.todayTokens,
-    todayRequests: status.todayRequests,
-    todayHitRate: status.todayHitRate,
-    authNeedsAttention: false,
-  }),
-}));
+const useSidebarStatus = vi.hoisted(() => vi.fn());
+vi.mock("@/hooks/useSidebarStatus", () => ({ useSidebarStatus }));
+useSidebarStatus.mockImplementation(({ usage = true } = {}) =>
+  // 和真的一样：用量统计功能关着时各项都是 0
+  usage
+    ? {
+        appStatus: () => ({ mode: "direct", alert: false }),
+        todayCost: status.todayCost,
+        todayTokens: status.todayTokens,
+        todayRequests: status.todayRequests,
+        todayHitRate: status.todayHitRate,
+        authNeedsAttention: false,
+      }
+    : {
+        appStatus: () => ({ mode: "direct", alert: false }),
+        todayCost: 0,
+        todayTokens: 0,
+        todayRequests: 0,
+        todayHitRate: 0,
+        authNeedsAttention: false,
+      },
+);
 
 const renderSidebar = (settings: Partial<Settings>) => {
   const client = createTestQueryClient();
@@ -109,6 +121,23 @@ describe("sidebar Today label", () => {
     status.todayTokens = 0;
     status.todayCost = 0;
     renderSidebar({ usageDisplay: { sidebarTodayItems: ["hitRate"] } });
+    expect(screen.queryByText(/^nav\.today/)).not.toBeInTheDocument();
+  });
+
+  it("leaves out the entries of features that are turned off", () => {
+    status.todayCost = 47.2;
+    renderSidebar({ disabledFeatures: ["mcp", "sessions", "usage"] });
+    const labels = screen
+      .getAllByRole("button")
+      .map((button) => button.textContent);
+    expect(labels).toEqual(
+      expect.arrayContaining(["nav.skills", "nav.plugins", "nav.prompts"]),
+    );
+    expect(screen.queryByRole("button", { name: "MCP" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "nav.sessions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /nav\.usage/ })).toBeNull();
+    // 用量统计关着：今日用量也不查
+    expect(useSidebarStatus).toHaveBeenLastCalledWith({ usage: false });
     expect(screen.queryByText(/^nav\.today/)).not.toBeInTheDocument();
   });
 

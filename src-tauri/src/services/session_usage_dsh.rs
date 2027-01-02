@@ -21,9 +21,29 @@
 //! 语义入库。耗时用 `step/start` 到 `assistant/message` 的时间差估算，首字时间
 //! 取 `stream` 里最早的一块时间戳。
 //!
+//! `/compact` 和自动压缩另发一次模型请求，不产生 `assistant/message`，用量挂在
+//! `compaction/summary` 上，口径相同，模型和路由直接写在 `data` 里：
+//!
+//! ```json
+//! {"type":"compaction/summary","time":1792746645334,"data":{
+//!   "compactionId":"...","provider":"deepseek-account","model":"deepseek-flash",
+//!   "usage":{"inputTokens":1895,"outputTokens":561,"cacheReadTokens":8704},
+//!   "summary":[...]}}
+//! ```
+//!
+//! 思考强度不在上面两种事件里，而在 `request/header` 上：它是请求配置的完整快照，
+//! 发请求前写入，之后配置不变就不再写。`reasoningEffort` 是最终生效的值（没选时是
+//! 模型的默认档），模型不支持调节时没有这个字段：
+//!
+//! ```json
+//! {"type":"request/header","time":1792746632600,"data":{
+//!   "header":{"config":{"provider":"deepseek-account","model":"deepseek-flash","reasoningEffort":"high"}},
+//!   "reason":"initial"}}
+//! ```
+//!
 //! 数据流：
 //! ```text
-//! ~/.dsh/sessions/*/*/session.v4.jsonl.zstd → 逐帧解压 → 解析 assistant/message
+//! ~/.dsh/sessions/*/*/session.v4.jsonl.zstd → 逐帧解压 → 解析 assistant/message、compaction/summary
 //!   → 去重 → 费用计算 → proxy_request_logs 表
 //! ```
 
@@ -32,8 +52,8 @@ use crate::error::AppError;
 use crate::proxy::usage::parser::TokenUsage;
 use crate::services::{
     session_usage::{
-        cost_columns, estimated_first_token_ms, estimated_latency_ms, metadata_modified_nanos,
-        SessionSyncResult, SyncCursor,
+        backfill_reasoning_effort_on_conn, cost_columns, estimated_first_token_ms,
+        estimated_latency_ms, metadata_modified_nanos, SessionSyncResult, SyncCursor,
     },
     sql_helpers::INPUT_TOKEN_SEMANTICS_FRESH,
     usage_stats::find_model_pricing,
@@ -63,7 +83,7 @@ const DSH_PROVIDER_ID: &str = "_dsh_session";
 const DSH_PROVIDER_TYPE: &str = "dsh_session";
 /// DeepSeek 账号（OAuth 登录）路由的请求单独记一个占位供应商，用量面板能分开看
 /// 登录账号和 API Key 供应商各用了多少。Web 和 Desktop 共用同一份登录。
-const DSH_ACCOUNT_PROVIDER_ID: &str = "_dsh_account_session";
+const DSH_ACCOUNT_PROVIDER_ID: &str = crate::proxy::usage::peak_pricing::DSH_ACCOUNT_PROVIDER_ID;
 const DSH_ACCOUNT_PROVIDER_TYPE: &str = "dsh_account_session";
 /// DSH 账号路由在会话日志 `source.provider` 里的名字（`@deepseek-ai/dsh-llm-deepseek-account`）。
 const DSH_ACCOUNT_ROUTE: &str = "deepseek-account";
@@ -82,6 +102,35 @@ struct PendingRequest {
     session_id: String,
     /// 走的是 DeepSeek 账号（OAuth）路由
     via_account: bool,
+    reasoning_effort: Option<String>,
+}
+
+/// 解析到某个字节位置时的上下文，和游标一起存进 `session_log_sync.parser_state`。
+#[derive(Default)]
+struct LogContext {
+    /// (turn, step) → step/start 时间，用来估算本次请求的耗时与首字。
+    step_starts: HashMap<(u64, u64), i64>,
+    /// 最近一条 `request/header` 的思考强度，之后的请求都用它。
+    reasoning_effort: Option<String>,
+}
+
+impl LogContext {
+    fn decode(state: &str) -> Result<Self, AppError> {
+        let (step_starts, reasoning_effort): (Vec<_>, _) =
+            serde_json::from_str(state).map_err(|error| {
+                AppError::Config(format!("Invalid DSH session parser state: {error}"))
+            })?;
+        Ok(Self {
+            step_starts: step_starts.into_iter().collect(),
+            reasoning_effort,
+        })
+    }
+
+    fn encode(self) -> Result<String, AppError> {
+        let step_starts = self.step_starts.into_iter().collect::<Vec<_>>();
+        serde_json::to_string(&(step_starts, self.reasoning_effort))
+            .map_err(|error| AppError::Config(error.to_string()))
+    }
 }
 
 /// 扫描并导入 DSH 会话用量（后台定时任务与手动同步共用）。
@@ -188,9 +237,11 @@ fn sync_file(
     let modified = metadata_modified_nanos(&metadata);
     let size = metadata.len() as i64;
     let cursor = cursors.get(key);
+    let effort_synced = cursor.is_some_and(|cursor| cursor.reasoning_effort_synced);
     // 上次已经处理到文件末尾、文件也没变：直接跳过。
     if cursor.is_some_and(|cursor| {
-        cursor.last_modified == modified
+        effort_synced
+            && cursor.last_modified == modified
             && cursor.last_byte_offset == Some(size)
             && cursor.parser_state.is_some()
     }) {
@@ -206,35 +257,35 @@ fn sync_file(
         .and_then(|cursor| cursor.last_byte_offset)
         .filter(|offset| (0..=size).contains(offset))
         .unwrap_or(0);
-    let mut chunk = read_chunk(path, start)?;
+    let mut chunk = read_chunk(path, start, None)?;
     if !chunk.boundary_ok {
         // 续读点不在帧头说明文件被重写过，从头重扫（去重账本保证不会重复入库）。
         start = 0;
-        chunk = read_chunk(path, 0)?;
+        chunk = read_chunk(path, 0, None)?;
     }
+    // 记录思考强度之前留下的游标：把已处理过的那一段再读一次，补上强度并恢复上下文。
+    // 这一段只更新已有明细、绝不插入，否则旧版没导入的压缩请求会被补计进历史用量。
+    let replay_prefix = start > 0 && !effort_synced;
     // 还没有完整帧（刚创建、正在写第一帧）或没有新内容：这一轮先不动游标，下一轮再看，
     // 别把它当成同步错误。
-    if chunk.text.is_empty() {
+    if chunk.text.is_empty() && !replay_prefix {
         return Ok(SessionSyncResult {
             files_scanned: 1,
             ..Default::default()
         });
     }
-    let mut step_starts: HashMap<(u64, u64), i64> = if start > 0 {
-        serde_json::from_str::<Vec<((u64, u64), i64)>>(
-            cursor
-                .and_then(|cursor| cursor.parser_state.as_deref())
-                .unwrap_or("[]"),
-        )
-        .map_err(|error| AppError::Config(format!("Invalid DSH session parser state: {error}")))?
-        .into_iter()
-        .collect()
-    } else {
-        HashMap::new()
-    };
-    let pending = collect_requests(&chunk.text, session_id, &mut step_starts);
-    let parser_state = serde_json::to_string(&step_starts.into_iter().collect::<Vec<_>>())
-        .map_err(|error| AppError::Config(error.to_string()))?;
+    let mut context = LogContext::default();
+    let mut already_synced = Vec::new();
+    if replay_prefix {
+        let prefix = read_chunk(path, 0, Some(start))?;
+        already_synced = collect_requests(&prefix.text, session_id, &mut context);
+    } else if start > 0 {
+        if let Some(state) = cursor.and_then(|cursor| cursor.parser_state.as_deref()) {
+            context = LogContext::decode(state)?;
+        }
+    }
+    let pending = collect_requests(&chunk.text, session_id, &mut context);
+    let parser_state = context.encode()?;
     // 游标推进到这批增量最后一个完整帧的末尾：下一轮只读新追加的部分。测试与真实日志里
     // 一次 append 就是一帧，所以窗口边界永远落在帧边界上。
     let next_offset = chunk
@@ -247,8 +298,12 @@ fn sync_file(
         files_scanned: 1,
         ..Default::default()
     };
+    let mut effort_updated = 0;
     let mut conn = lock_conn!(db.conn);
     let tx = conn.transaction()?;
+    for request in &already_synced {
+        effort_updated += fill_reasoning_effort(&tx, request)?;
+    }
     for request in pending {
         // 先记长期收据：日志被重写、分叉或明细行被汇总剪掉之后，都不会重导。
         if tx.execute(
@@ -257,6 +312,7 @@ fn sync_file(
             rusqlite::params![DSH_DATA_SOURCE, request.request_id],
         )? == 0
         {
+            effort_updated += fill_reasoning_effort(&tx, &request)?;
             result.skipped += 1;
             continue;
         }
@@ -277,8 +333,8 @@ fn sync_file(
                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                 input_cost_usd, output_cost_usd, cache_read_cost_usd, cache_creation_cost_usd, total_cost_usd,
                 latency_ms, first_token_ms, status_code, session_id, provider_type, is_streaming,
-                cost_multiplier, created_at, data_source, input_token_semantics
-            ) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 200, ?17, ?18, 1, '1', ?19, ?20, ?21)",
+                cost_multiplier, created_at, data_source, input_token_semantics, reasoning_effort
+            ) VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, 200, ?17, ?18, 1, '1', ?19, ?20, ?21, ?22)",
             rusqlite::params![
                 request.request_id,
                 if request.via_account {
@@ -309,13 +365,30 @@ fn sync_file(
                 request.created_at_ms / 1000,
                 DSH_DATA_SOURCE,
                 INPUT_TOKEN_SEMANTICS_FRESH,
+                request.reasoning_effort,
             ],
         )?;
+        Database::apply_session_peak_pricing(&tx, &request.request_id, priced_as, None, None)?;
         result.imported += 1;
     }
     update_dsh_sync_state(&tx, key, modified, size, next_offset, &parser_state)?;
     tx.commit()?;
+    if effort_updated > 0 {
+        crate::usage_events::notify_log_recorded();
+    }
     Ok(result)
+}
+
+fn fill_reasoning_effort(
+    conn: &rusqlite::Connection,
+    request: &PendingRequest,
+) -> Result<usize, AppError> {
+    backfill_reasoning_effort_on_conn(
+        conn,
+        &request.request_id,
+        DSH_DATA_SOURCE,
+        request.reasoning_effort.as_deref(),
+    )
 }
 
 /// 游标同时记下文件大小（判断“这一轮没新内容”）和已处理到的字节位置（下一轮从这里续读）。
@@ -333,8 +406,9 @@ fn update_dsh_sync_state(
         .unwrap_or(0);
     conn.prepare_cached(
         "INSERT OR REPLACE INTO session_log_sync
-             (file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset, parser_state)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+             (file_path, last_modified, last_line_offset, last_synced_at, last_byte_offset, parser_state,
+              reasoning_effort_synced)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1)",
     )
     .and_then(|mut stmt| {
         stmt.execute(rusqlite::params![
@@ -350,15 +424,16 @@ fn update_dsh_sync_state(
     Ok(())
 }
 
-/// 从 `start` 读到文件末尾，只留下完整的帧或完整的行。
-fn read_chunk(path: &Path, start: i64) -> Result<SessionChunk, AppError> {
+/// 从 `start` 读到 `end`（`None` 是文件末尾），只留下完整的帧或完整的行。
+fn read_chunk(path: &Path, start: i64, end: Option<i64>) -> Result<SessionChunk, AppError> {
     let mut file = fs::File::open(path).map_err(|error| AppError::io(path, error))?;
     if start > 0 {
         file.seek(SeekFrom::Start(start as u64))
             .map_err(|error| AppError::io(path, error))?;
     }
     let mut tail = Vec::new();
-    file.read_to_end(&mut tail)
+    file.take(end.map_or(u64::MAX, |end| (end - start) as u64))
+        .read_to_end(&mut tail)
         .map_err(|error| AppError::io(path, error))?;
     if path.extension().and_then(OsStr::to_str) == Some("zstd") {
         decode_zstd_frames(&tail, start, path)
@@ -497,14 +572,13 @@ fn scan_zstd_frames(buffer: &[u8]) -> (Vec<(usize, usize)>, Option<usize>) {
     (frames, None)
 }
 
-/// 逐行解析会话日志，收集所有带用量的 `assistant/message`。
+/// 逐行解析会话日志，收集所有带用量的 `assistant/message` 和 `compaction/summary`。
 fn collect_requests(
     text: &[u8],
     session_id: &str,
-    step_starts: &mut HashMap<(u64, u64), i64>,
+    context: &mut LogContext,
 ) -> Vec<PendingRequest> {
     let mut requests = Vec::new();
-    // (turn, step) → step/start 时间，用来估算本次请求的耗时与首字。
     for line in text.split(|byte| *byte == b'\n') {
         if line.iter().all(|byte| byte.is_ascii_whitespace()) {
             continue;
@@ -520,17 +594,29 @@ fn collect_requests(
                     data.get("step").and_then(Value::as_u64).unwrap_or(u64::MAX),
                 );
                 if let Some(time) = value.get("time").and_then(Value::as_i64) {
-                    step_starts.insert(key, time);
+                    context.step_starts.insert(key, time);
                 }
             }
+            // 每条都是完整快照：没有这个字段就清空，不沿用上一条的强度。
+            Some("request/header") => {
+                context.reasoning_effort = value
+                    .pointer("/data/header/config/reasoningEffort")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|effort| !effort.is_empty())
+                    .map(str::to_owned);
+            }
             Some("assistant/message") => {
-                if let Some(request) = parse_assistant_message(&value, session_id, step_starts) {
+                if let Some(request) = parse_assistant_message(&value, session_id, context) {
                     requests.push(request);
-                    step_starts.remove(&(
+                    context.step_starts.remove(&(
                         value["data"]["turn"].as_u64().unwrap_or(u64::MAX),
                         value["data"]["step"].as_u64().unwrap_or(u64::MAX),
                     ));
                 }
+            }
+            Some("compaction/summary") => {
+                requests.extend(parse_compaction_summary(&value, session_id));
             }
             _ => {}
         }
@@ -541,21 +627,10 @@ fn collect_requests(
 fn parse_assistant_message(
     value: &Value,
     session_id: &str,
-    step_starts: &HashMap<(u64, u64), i64>,
+    context: &LogContext,
 ) -> Option<PendingRequest> {
     let data = value.get("data")?;
-    let usage = data.get("usage")?;
-    let input_tokens = token_count(usage.get("inputTokens"));
-    let output_tokens = token_count(usage.get("outputTokens"));
-    let cache_read_tokens = token_count(usage.get("cacheReadTokens"));
-    let cache_creation_tokens = token_count(usage.get("cacheWriteTokens"));
-    if input_tokens == 0
-        && output_tokens == 0
-        && cache_read_tokens == 0
-        && cache_creation_tokens == 0
-    {
-        return None;
-    }
+    let usage = parse_usage(data)?;
     let created_at_ms = value.get("time").and_then(Value::as_i64)?;
     let message = data.get("message");
     let message_id = message
@@ -575,7 +650,7 @@ fn parse_assistant_message(
         .and_then(Value::as_str)
         == Some(DSH_ACCOUNT_ROUTE);
 
-    let step_start = step_starts.get(&(
+    let step_start = context.step_starts.get(&(
         data.get("turn").and_then(Value::as_u64).unwrap_or(u64::MAX),
         data.get("step").and_then(Value::as_u64).unwrap_or(u64::MAX),
     ));
@@ -595,20 +670,66 @@ fn parse_assistant_message(
         request_id: format!("dsh:{message_id}"),
         model: model.to_owned(),
         usage: TokenUsage {
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_creation_tokens,
-            cache_creation_1h_tokens: 0,
             model: Some(model.to_owned()),
             message_id: Some(message_id),
+            ..usage
         },
         created_at_ms,
         latency_ms,
         first_token_ms,
         session_id: session_id.to_owned(),
         via_account,
+        reasoning_effort: context.reasoning_effort.clone(),
     })
+}
+
+/// 一次压缩（`/compact` 或自动压缩）的摘要请求。
+///
+/// `compactionId` 是 DSH 给每次压缩生成的 UUID，分叉会话会原样抄过去，所以和
+/// message id 一样跨文件去重。没有它的只有最早的 v0 日志，DSH 迁移时会补一个新 id，
+/// 按内容指纹去重会把迁移前后的两份各记一次，直接跳过。
+fn parse_compaction_summary(value: &Value, session_id: &str) -> Option<PendingRequest> {
+    let data = value.get("data")?;
+    let usage = parse_usage(data)?;
+    let text = |key: &str| {
+        data.get(key)
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+    };
+    let compaction_id = text("compactionId")?;
+    let model = text("model").unwrap_or("unknown");
+    Some(PendingRequest {
+        request_id: format!("dsh:compaction:{compaction_id}"),
+        model: model.to_owned(),
+        usage: TokenUsage {
+            model: Some(model.to_owned()),
+            ..usage
+        },
+        created_at_ms: value.get("time").and_then(Value::as_i64)?,
+        latency_ms: 0,
+        first_token_ms: None,
+        session_id: session_id.to_owned(),
+        via_account: text("provider") == Some(DSH_ACCOUNT_ROUTE),
+        // 摘要请求走自己的配置，DSH 没有记它的思考强度，不能拿对话的强度来填。
+        reasoning_effort: None,
+    })
+}
+
+/// 读事件 `data.usage` 里的四项 token；没有用量或全为 0 时返回 `None`。
+fn parse_usage(data: &Value) -> Option<TokenUsage> {
+    let usage = data.get("usage")?;
+    let usage = TokenUsage {
+        input_tokens: token_count(usage.get("inputTokens")),
+        output_tokens: token_count(usage.get("outputTokens")),
+        cache_read_tokens: token_count(usage.get("cacheReadTokens")),
+        cache_creation_tokens: token_count(usage.get("cacheWriteTokens")),
+        ..Default::default()
+    };
+    (usage.input_tokens != 0
+        || usage.output_tokens != 0
+        || usage.cache_read_tokens != 0
+        || usage.cache_creation_tokens != 0)
+        .then_some(usage)
 }
 
 /// `stream` 里最早一块的时间戳：`time` 是整块的发送时间，`time0` 是打包块的起始时间。
@@ -699,6 +820,25 @@ mod tests {
         })
     }
 
+    fn compaction_summary(id: &str, time: i64, provider: &str, usage: Option<Value>) -> Value {
+        let mut event = json!({
+            "type":"compaction/summary","seq":5,"time":time,
+            "data":{
+                "compactionId":id,
+                "summary":[{"type":"text","text":"summary"}],
+                "rawOutput":[{"type":"text","text":"summary"}],
+                "llmStreamCall":true,
+                "shadowedRange":{"start":1,"end":4},"shadowedSeqs":[1,2,3,4],
+                "shadowedTokenCount":5_000,
+                "provider":provider,"model":"deepseek-flash","maxTokens":8_192
+            }
+        });
+        if let Some(usage) = usage {
+            event["data"]["usage"] = usage;
+        }
+        event
+    }
+
     fn write_lines(path: &Path, events: &[Value]) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
@@ -719,6 +859,255 @@ mod tests {
                 row.get(0)
             })
             .unwrap()
+    }
+
+    #[test]
+    fn dsh_usage_counts_each_compaction_request_once() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("--proj--");
+        let path = project.join("session-test").join("session.v4.jsonl.zstd");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let time = 1_700_000_003_000;
+        let conversation = [
+            header(),
+            step_start(1, 1, time - 3_000),
+            assistant_message(1, 1, "m1", time, "deepseek-flash", 100, 50, 900, time),
+        ];
+        // 推理 token 已含在输出里，不另外相加。
+        let usage = json!({"inputTokens":30,"outputTokens":400,"cacheReadTokens":4_000,
+            "cacheWriteTokens":7,"reasoningTokens":120,"totalTokens":4_437});
+        let compactions = [
+            json!({"type":"compaction/start","seq":4,"time":time + 1_000,
+                   "data":{"compactionId":"c1","turn":null}}),
+            compaction_summary("c1", time + 9_000, DSH_ACCOUNT_ROUTE, Some(usage.clone())),
+            json!({"type":"compaction/end","seq":7,"time":time + 9_000,
+                   "data":{"compactionId":"c1","turn":null}}),
+            compaction_summary("c2", time + 20_000, "my-relay", Some(usage.clone())),
+            // 供应商没报用量、用量全 0、v0 日志没有 compactionId：都不入库。
+            compaction_summary("c3", time + 30_000, "my-relay", None),
+            compaction_summary(
+                "c4",
+                time + 40_000,
+                "my-relay",
+                Some(json!({"inputTokens":0,"outputTokens":0})),
+            ),
+            compaction_summary("", time + 50_000, "my-relay", Some(usage)),
+        ];
+
+        fs::write(&path, frame(&conversation)).unwrap();
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 1);
+        // 压缩事件在已有游标之后追加，按增量读到。
+        let mut bytes = frame(&conversation);
+        bytes.extend(frame(&compactions));
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 2);
+
+        {
+            let conn = db.conn.lock().unwrap();
+            let rows = conn
+                .prepare(
+                    "SELECT request_id, provider_id, model, input_tokens, output_tokens,
+                            cache_read_tokens, cache_creation_tokens, created_at, session_id
+                     FROM proxy_request_logs WHERE request_id LIKE 'dsh:compaction:%'
+                     ORDER BY created_at",
+                )
+                .unwrap()
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        [row.get(3)?, row.get(4)?, row.get(5)?, row.get(6)?],
+                        row.get::<_, i64>(7)?,
+                        row.get::<_, String>(8)?,
+                    ))
+                })
+                .unwrap()
+                .collect::<Result<Vec<(String, String, String, [i64; 4], i64, String)>, _>>()
+                .unwrap();
+            let expected = |id: &str, provider: &str, at_ms: i64| {
+                (
+                    format!("dsh:compaction:{id}"),
+                    provider.to_string(),
+                    "deepseek-flash".to_string(),
+                    [30, 400, 4_000, 7],
+                    at_ms / 1000,
+                    "session-test".to_string(),
+                )
+            };
+            assert_eq!(
+                rows,
+                vec![
+                    expected("c1", DSH_ACCOUNT_PROVIDER_ID, time + 9_000),
+                    expected("c2", DSH_PROVIDER_ID, time + 20_000),
+                ]
+            );
+        }
+
+        // 游标丢失后整份重读、分叉会话抄走同一段日志，都不重复计数。
+        db.conn
+            .lock()
+            .unwrap()
+            .execute("DELETE FROM session_log_sync", [])
+            .unwrap();
+        let fork = project.join("session-fork").join("session.v4.jsonl.zstd");
+        fs::create_dir_all(fork.parent().unwrap()).unwrap();
+        fs::write(&fork, &bytes).unwrap();
+        let again = sync_dsh_usage_from(&db, dir.path()).unwrap();
+        assert_eq!((again.imported, again.skipped), (0, 6));
+        assert_eq!(row_count(&db), 3);
+    }
+
+    fn request_header(effort: Option<&str>) -> Value {
+        let mut event = json!({"type":"request/header","seq":3,"time":1_700_000_000_000i64,
+            "data":{"header":{"config":{"provider":"my-relay","model":"k3.1-pro","maxTokens":8_192}},
+                    "reason":"change"}});
+        if let Some(effort) = effort {
+            event["data"]["header"]["config"]["reasoningEffort"] = json!(effort);
+        }
+        event
+    }
+
+    fn message(step: u64, id: &str) -> Value {
+        let time = 1_700_000_000_000 + step as i64 * 1_000;
+        assistant_message(1, step, id, time, "k3.1-pro", 100, 50, 900, time)
+    }
+
+    fn efforts(db: &Database) -> Vec<(String, Option<String>)> {
+        db.conn
+            .lock()
+            .unwrap()
+            .prepare(
+                "SELECT request_id, reasoning_effort FROM proxy_request_logs ORDER BY request_id",
+            )
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn effort(id: &str, value: Option<&str>) -> (String, Option<String>) {
+        (format!("dsh:{id}"), value.map(str::to_owned))
+    }
+
+    #[test]
+    fn dsh_usage_records_the_effort_of_the_latest_request_header() {
+        for name in ["session.v4.jsonl", "session.v4.jsonl.zstd"] {
+            let db = Database::memory().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("--proj--").join("session-test").join(name);
+            let mut events = vec![header(), message(1, "m1"), request_header(Some("max"))];
+            let write = |events: &[Value]| {
+                if name.ends_with(".zstd") {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    let frames = events
+                        .iter()
+                        .flat_map(|event| frame(std::slice::from_ref(event)));
+                    fs::write(&path, frames.collect::<Vec<_>>()).unwrap();
+                } else {
+                    write_lines(&path, events);
+                }
+            };
+            write(&events);
+            assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 1);
+
+            // 配置没变就不会再写 header，强度要跨同步保留；压缩请求不套用它。
+            let usage = json!({"inputTokens":30,"outputTokens":400});
+            events.extend([
+                message(2, "m2"),
+                compaction_summary("c1", 1_700_000_002_500, "my-relay", Some(usage)),
+            ]);
+            write(&events);
+            assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 2);
+
+            events.extend([
+                request_header(Some("off")),
+                message(3, "m3"),
+                request_header(None),
+                message(4, "m4"),
+            ]);
+            write(&events);
+            assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 2);
+            assert_eq!(
+                efforts(&db),
+                [
+                    effort("compaction:c1", None),
+                    effort("m1", None),
+                    effort("m2", Some("max")),
+                    effort("m3", Some("off")),
+                    effort("m4", None),
+                ]
+            );
+        }
+    }
+
+    /// 旧版留下的游标：补上强度，但不重算费用、不恢复已清理的明细，也不把旧版没导入的
+    /// 压缩请求补计进去。
+    #[test]
+    fn dsh_usage_backfills_effort_without_importing_the_processed_part_again() {
+        let db = Database::memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir
+            .path()
+            .join("--proj--")
+            .join("session-test")
+            .join("session.v4.jsonl.zstd");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let usage = json!({"inputTokens":30,"outputTokens":400});
+        let mut bytes = frame(&[
+            header(),
+            request_header(Some("max")),
+            message(1, "m1"),
+            message(2, "pruned"),
+            compaction_summary("c1", 1_700_000_002_500, "my-relay", Some(usage)),
+        ]);
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 3);
+        let as_old_version = || {
+            db.conn
+                .lock()
+                .unwrap()
+                .execute_batch(
+                    "UPDATE proxy_request_logs SET reasoning_effort = NULL, total_cost_usd = '0.42';
+                     UPDATE session_log_sync SET reasoning_effort_synced = 0, parser_state = '[]';
+                     DELETE FROM proxy_request_logs WHERE request_id != 'dsh:m1';
+                     DELETE FROM session_usage_dedup WHERE request_id LIKE 'dsh:compaction:%';",
+                )
+                .unwrap();
+        };
+
+        // 文件没变也补一次，之后不再读。
+        as_old_version();
+        for _ in 0..2 {
+            let result = sync_dsh_usage_from(&db, dir.path()).unwrap();
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            assert_eq!(result.imported, 0);
+            assert_eq!(efforts(&db), [effort("m1", Some("max"))]);
+        }
+        assert_eq!(cursor_byte_offset(&db, &path), Some(bytes.len() as i64));
+
+        // 升级前后会话又往下写了：旧的部分只补强度，新请求照常导入并沿用同一份 header。
+        as_old_version();
+        bytes.extend(frame(&[message(3, "m3")]));
+        fs::write(&path, &bytes).unwrap();
+        assert_eq!(sync_dsh_usage_from(&db, dir.path()).unwrap().imported, 1);
+        assert_eq!(
+            efforts(&db),
+            [effort("m1", Some("max")), effort("m3", Some("max"))]
+        );
+        let cost: String = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT total_cost_usd FROM proxy_request_logs WHERE request_id = 'dsh:m1'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(cost, "0.42");
     }
 
     #[test]
@@ -1193,6 +1582,7 @@ mod tests {
                 )),
                 read_cache: Default::default(),
                 log_count_cache: std::sync::Arc::new(std::sync::Mutex::new(None)),
+                route_revisions: Default::default(),
             };
             db.create_tables().unwrap();
             db

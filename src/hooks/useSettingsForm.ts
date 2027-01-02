@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSettingsQuery } from "@/lib/query";
 import {
+  canonicalizeLanguage,
   DEFAULT_LANGUAGE,
-  isLanguage,
   isTraditionalChineseTag,
   normalizeLanguageTag,
   type Language,
@@ -19,16 +19,18 @@ const normalizeLanguage = (lang?: string | null): Language => {
   if (!lang) return DEFAULT_LANGUAGE;
   const normalized = normalizeLanguageTag(lang);
   if (isTraditionalChineseTag(normalized)) return "zh-TW";
-  return isLanguage(normalized) ? normalized : DEFAULT_LANGUAGE;
+  return canonicalizeLanguage(lang) ?? DEFAULT_LANGUAGE;
 };
 
 const isSupportedLanguage = (lang?: string | null): boolean => {
   if (!lang) return false;
   const normalized = normalizeLanguageTag(lang);
-  return isLanguage(normalized) || normalized.startsWith("zh-");
+  return (
+    canonicalizeLanguage(lang) !== undefined || normalized.startsWith("zh-")
+  );
 };
 
-function normalizeSettings(
+export function normalizeSettings(
   data: Settings,
   readPersistedLanguage: () => Language,
 ): SettingsFormState {
