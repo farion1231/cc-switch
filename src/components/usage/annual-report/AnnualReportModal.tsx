@@ -34,6 +34,7 @@ import { cn } from "@/lib/utils";
 import { isTextEditableTarget } from "@/utils/domUtils";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { resolveDefaultYear } from "./annualReportModel";
+import { hideAnnualReportShortcut } from "./annualReportShortcut";
 import { resolveAnnualScreens } from "./screens";
 import { PosterPanel } from "./screens/PosterPanel";
 import {
@@ -82,6 +83,11 @@ export function AnnualReportModal({
   const contentRef = useRef<HTMLDivElement>(null);
   const windowControls = useContext(WindowControlsContext);
   const regular = useSyncExternalStore(subscribeResize, isRegularWindow);
+
+  // 打开就算看过，升级弹窗以后不再放入口；从关于页打开的也算
+  useEffect(() => {
+    if (open) hideAnnualReportShortcut();
+  }, [open]);
 
   const { years, isLoading: yearsLoading } = useAnnualReportYears(open);
   // 手动选过的年份；没选过（或选的那年不在列表里）就按默认规则走

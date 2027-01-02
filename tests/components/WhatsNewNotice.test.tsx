@@ -54,6 +54,7 @@ vi.mock("@/components/usage/annual-report/AnnualFlowingNoiseBg", () => ({
 }));
 
 import { WhatsNewNotice } from "@/components/WhatsNewDialog";
+import { hideAnnualReportShortcut } from "@/components/usage/annual-report/annualReportShortcut";
 
 const entry = (version: string, ...texts: string[]): WhatsNewEntry => ({
   version,
@@ -297,6 +298,7 @@ describe("WhatsNewNotice", () => {
 
     afterEach(() => {
       vi.useRealTimers();
+      localStorage.clear();
     });
 
     it("opens the annual report and closes the summary", async () => {
@@ -338,6 +340,29 @@ describe("WhatsNewNotice", () => {
       vi.setSystemTime(new Date(2027, 1, 1));
       renderNotice();
       await screen.findByText("v4.0.67");
+      expect(shortcut()).toBeNull();
+    });
+
+    it("can be dismissed for good without closing the summary", async () => {
+      const first = renderNotice();
+      await screen.findByText("v4.0.68");
+      fireEvent.click(screen.getByRole("button", { name: "common.close" }));
+      expect(shortcut()).toBeNull();
+      expect(screen.queryByRole("button", { name: "common.close" })).toBeNull();
+      expect(title()).toBeInTheDocument();
+      expect(screen.queryByTestId("annual-report-modal")).toBeNull();
+      expect(mocks.save).not.toHaveBeenCalled();
+      first.unmount();
+
+      renderNotice();
+      await screen.findByText("v4.0.68");
+      expect(shortcut()).toBeNull();
+    });
+
+    it("stays away once the report has been opened", async () => {
+      hideAnnualReportShortcut();
+      renderNotice();
+      await screen.findByText("v4.0.68");
       expect(shortcut()).toBeNull();
     });
 

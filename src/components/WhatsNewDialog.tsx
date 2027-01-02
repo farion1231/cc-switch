@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getVersion } from "@tauri-apps/api/app";
-import { ChevronRight, ExternalLink, Sparkles } from "lucide-react";
+import { ChevronRight, ExternalLink, Sparkles, X } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -15,6 +15,10 @@ import { Button } from "@/components/ui/button";
 import { useNewLayoutNoticePending } from "@/components/shell/NewLayoutDialog";
 import { AnnualReportEntryButton } from "@/components/usage/annual-report/AnnualReportEntryButton";
 import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReportModal";
+import {
+  hideAnnualReportShortcut,
+  isAnnualReportShortcutHidden,
+} from "@/components/usage/annual-report/annualReportShortcut";
 import { isFeatureEnabled } from "@/config/features";
 import { settingsApi } from "@/lib/api";
 import { useSettingsQuery } from "@/lib/query";
@@ -33,7 +37,8 @@ import {
 const EXPANDED_VERSIONS = 3;
 
 /**
- * 这个时间之前，升级后弹出的摘要顶部都放一个年度报告入口，不管列了哪几版，只放一个。
+ * 这个时间之前，升级后弹出的摘要顶部都放一个年度报告入口，不管列了哪几版，只放一个；
+ * 看过报告或点了旁边的叉就不再放。
  * 2 月起年度报告默认打开新的一年（resolveDefaultYear），只有一个月的数据，所以到 1 月底为止。
  * 限时功能，删年度报告时连同这里一起删。
  */
@@ -62,9 +67,13 @@ export function WhatsNewDialog({
   const [showAll, setShowAll] = useState(false);
   const { data: settings } = useSettingsQuery();
   const [annualReportOpen, setAnnualReportOpen] = useState(false);
+  const [shortcutHidden, setShortcutHidden] = useState(
+    isAnnualReportShortcutHidden,
+  );
   // 只在升级后弹出的摘要里放；关于页的「近期更新」旁边本来就有入口
   const annualReportEntry =
     !!updatedTo &&
+    !shortcutHidden &&
     isFeatureEnabled(settings, "usage") &&
     Date.now() < ANNUAL_REPORT_UNTIL;
 
@@ -117,13 +126,30 @@ export function WhatsNewDialog({
             flex-basis: 0% 的正文按 0 计，弹窗只剩标题和按钮那么高，日志被截成一行 */}
         <div className="min-h-0 flex-auto space-y-5 overflow-y-auto px-6 py-4">
           {annualReportEntry && (
-            <AnnualReportEntryButton
-              className="w-full"
-              onClick={() => {
-                onClose();
-                setAnnualReportOpen(true);
-              }}
-            />
+            // 叉放在正文右侧的留白（px-6）里，入口才能和下面的内容一样宽
+            <div className="relative">
+              <AnnualReportEntryButton
+                className="w-full"
+                onClick={() => {
+                  onClose();
+                  setAnnualReportOpen(true);
+                }}
+              />
+              <Button
+                type="button"
+                variant="quiet"
+                size="icon-compact"
+                className="absolute left-full top-1/2 h-6 w-6 -translate-y-1/2"
+                onClick={() => {
+                  setShortcutHidden(true);
+                  hideAnnualReportShortcut();
+                }}
+                aria-label={t("common.close")}
+                title={t("common.close")}
+              >
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
           )}
           {visible.map((entry) => (
             <section key={entry.version}>

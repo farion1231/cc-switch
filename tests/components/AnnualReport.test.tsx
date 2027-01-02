@@ -1,8 +1,16 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AnnualReportModal } from "@/components/usage/annual-report/AnnualReportModal";
+import { isAnnualReportShortcutHidden } from "@/components/usage/annual-report/annualReportShortcut";
 import {
   buildAnnualReportData,
   getPreviousYearTimestampBounds,
@@ -463,6 +471,7 @@ describe("AnnualReportModal", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    localStorage.clear();
   });
 
   function renderModal(open = true) {
@@ -482,6 +491,14 @@ describe("AnnualReportModal", () => {
     within(screen.getByRole("navigation"))
       .getAllByRole("button")
       .map((button) => button.getAttribute("aria-label"));
+
+  it("retires the update summary shortcut once opened", () => {
+    renderModal(false);
+    expect(isAnnualReportShortcutHidden()).toBe(false);
+    cleanup();
+    renderModal(true);
+    expect(isAnnualReportShortcutHidden()).toBe(true);
+  });
 
   it("does not fetch any usage data while closed", () => {
     renderModal(false);
