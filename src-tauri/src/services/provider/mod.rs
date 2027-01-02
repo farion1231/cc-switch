@@ -2233,6 +2233,25 @@ GEMINI_TIMEOUT_MS=30000
         );
     }
 
+    #[test]
+    fn claude_save_keeps_unset_role_models_unset() {
+        let settings = json!({"env": {
+            "ANTHROPIC_MODEL": "fallback",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL": "custom-sonnet"
+        }});
+        let mut provider = Provider::with_id("p1".into(), "Claude".into(), settings.clone(), None);
+        ProviderService::normalize_provider_if_claude(&AppType::Claude, &mut provider);
+        assert_eq!(provider.settings_config, settings);
+
+        provider.settings_config["env"]["ANTHROPIC_SMALL_FAST_MODEL"] = json!("legacy");
+        ProviderService::normalize_provider_if_claude(&AppType::Claude, &mut provider);
+        let env = &provider.settings_config["env"];
+        assert!(env.get("ANTHROPIC_SMALL_FAST_MODEL").is_none());
+        assert_eq!(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], "legacy");
+        assert_eq!(env["ANTHROPIC_DEFAULT_SONNET_MODEL"], "custom-sonnet");
+        assert_eq!(env["ANTHROPIC_DEFAULT_OPUS_MODEL"], "fallback");
+    }
+
     /// Regression for issue #4272: Fable tier env keys must not enter the shared
     /// Claude common-config snippet (same class as haiku/sonnet/opus model pins).
     #[test]
@@ -6116,11 +6135,12 @@ impl ProviderService {
     }
 
     fn normalize_provider_if_claude(app_type: &AppType, provider: &mut Provider) {
-        if matches!(app_type, AppType::Claude) {
-            let mut v = provider.settings_config.clone();
-            if normalize_claude_models_in_value(&mut v) {
-                provider.settings_config = v;
-            }
+        // Only migrate legacy cards on save. ANTHROPIC_MODEL alone is a fallback
+        // and should not pin unconfigured roles to its current value.
+        if matches!(app_type, AppType::Claude)
+            && provider.settings_config["env"]["ANTHROPIC_SMALL_FAST_MODEL"].is_string()
+        {
+            normalize_claude_models_in_value(&mut provider.settings_config);
         }
     }
 
