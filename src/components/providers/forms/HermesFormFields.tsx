@@ -251,7 +251,10 @@ export function HermesFormFields({
         </FormLabel>
         <Select
           value={apiMode}
-          onValueChange={(v) => onApiModeChange(v as HermesApiMode)}
+          onValueChange={(v) => {
+            // Radix reports "" for a value that is not in the list.
+            if (v) onApiModeChange(v as HermesApiMode);
+          }}
         >
           <SelectTrigger id="hermes-api-mode">
             <SelectValue />
@@ -376,7 +379,7 @@ export function HermesFormFields({
                     <div className="flex min-w-0 flex-1 items-center gap-1">
                       <ImeSafeInput
                         id={idField}
-                        value={model.id}
+                        value={model.id ?? ""}
                         onValueChange={(value) => changeModelId(index, value)}
                         {...typedModelId((id) =>
                           fillModelMetadataFor(index, id),
@@ -517,7 +520,7 @@ export function HermesFormFields({
         <Input
           id="hermes-rate-limit-delay"
           type="number"
-          step="0.1"
+          step="any"
           min="0"
           value={rateLimitDelay ?? ""}
           onChange={(e) => {

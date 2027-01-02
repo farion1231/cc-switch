@@ -261,7 +261,13 @@ export function OpenClawFormFields({
             defaultValue: "API 协议",
           })}
         </FormLabel>
-        <Select value={api} onValueChange={onApiChange}>
+        <Select
+          value={api}
+          onValueChange={(value) => {
+            // Radix reports "" for a value that is not in the list.
+            if (value) onApiChange(value);
+          }}
+        >
           <SelectTrigger id="openclaw-api">
             <SelectValue
               placeholder={t("openclaw.selectProtocol", {
@@ -403,7 +409,7 @@ export function OpenClawFormFields({
                     <div className="flex min-w-0 flex-1 gap-1">
                       <ImeSafeInput
                         id={idField}
-                        value={model.id}
+                        value={model.id ?? ""}
                         onValueChange={(value) => changeModelId(index, value)}
                         {...typedModelId((id) =>
                           fillModelMetadataFor(index, id),
@@ -428,7 +434,7 @@ export function OpenClawFormFields({
                       )}
                     </div>
                     <ImeSafeInput
-                      value={model.name}
+                      value={model.name ?? ""}
                       onValueChange={(value) =>
                         handleModelChange(index, "name", value)
                       }
@@ -497,11 +503,14 @@ export function OpenClawFormFields({
                               className="flex cursor-pointer select-none items-center gap-1.5"
                             >
                               <Checkbox
-                                checked={(model.input ?? ["text"]).includes(
-                                  type,
-                                )}
+                                checked={(Array.isArray(model.input)
+                                  ? model.input
+                                  : ["text"]
+                                ).includes(type)}
                                 onCheckedChange={(checked) => {
-                                  const current = model.input ?? ["text"];
+                                  const current = Array.isArray(model.input)
+                                    ? model.input
+                                    : ["text"];
                                   const next = checked
                                     ? [...new Set([...current, type])]
                                     : current.filter((value) => value !== type);

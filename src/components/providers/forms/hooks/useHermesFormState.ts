@@ -1,6 +1,7 @@
-import { useState, useCallback, useMemo } from "react";
+import { useState, useCallback, useMemo, useRef } from "react";
 import type { AppId } from "@/lib/api";
 import { useProvidersQuery } from "@/lib/query/queries";
+import { modelRowsFromJson } from "../helpers/opencodeFormUtils";
 import {
   HERMES_DEFAULT_API_MODE,
   type HermesApiMode,
@@ -44,6 +45,7 @@ export interface HermesFormState {
   handleHermesApiModeChange: (mode: HermesApiMode) => void;
   handleHermesModelsChange: (models: HermesModel[]) => void;
   handleHermesRateLimitDelayChange: (delay: number | undefined) => void;
+  syncHermesStateFromConfig: (config: string) => void;
   resetHermesState: (
     config?: Partial<HermesProviderSettingsConfig>,
     providerKey?: string,
@@ -116,7 +118,9 @@ export function useHermesFormState({
 
   const [hermesModels, setHermesModels] = useState<HermesModel[]>(() => {
     if (appId !== "hermes") return [];
-    return parseHermesField<HermesModel[]>(initialData, "models", []);
+    return modelRowsFromJson<HermesModel>(
+      parseHermesField<unknown>(initialData, "models", []),
+    );
   });
 
   const [hermesRateLimitDelay, setHermesRateLimitDelay] = useState<
@@ -126,12 +130,18 @@ export function useHermesFormState({
     return parseRateLimitDelay(initialData?.settingsConfig?.rate_limit_delay);
   });
 
+  // Last settingsConfig these fields wrote or read, so their own write is not
+  // taken for an outside change (it would undo a slash while it is typed).
+  const syncedConfigRef = useRef<string | null>(null);
+
   const updateHermesConfig = useCallback(
     (updater: (config: Record<string, unknown>) => void) => {
       try {
         const config = JSON.parse(getSettingsConfig() || HERMES_DEFAULT_CONFIG);
         updater(config);
-        onSettingsConfigChange(JSON.stringify(config, null, 2));
+        const next = JSON.stringify(config, null, 2);
+        syncedConfigRef.current = next;
+        onSettingsConfigChange(next);
       } catch {
         // ignore
       }
@@ -197,6 +207,31 @@ export function useHermesFormState({
     [updateHermesConfig],
   );
 
+  // The JSON editor writes settingsConfig directly; keep the fields in step with
+  // edits made there, or the next field edit writes back what they still hold.
+  // Invalid drafts keep the last known state.
+  const syncHermesStateFromConfig = useCallback((config: string) => {
+    if (syncedConfigRef.current === config) return;
+    syncedConfigRef.current = config;
+    try {
+      // An emptied box starts from the defaults, as the next field edit does.
+      const parsed = JSON.parse(config || HERMES_DEFAULT_CONFIG);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return;
+      }
+      const text = (value: unknown) => (typeof value === "string" ? value : "");
+      setHermesBaseUrl(text(parsed.base_url));
+      setHermesApiKey(text(parsed.api_key));
+      setHermesApiMode(
+        (text(parsed.api_mode) as HermesApiMode) || HERMES_DEFAULT_API_MODE,
+      );
+      setHermesModels(modelRowsFromJson<HermesModel>(parsed.models));
+      setHermesRateLimitDelay(parseRateLimitDelay(parsed.rate_limit_delay));
+    } catch {
+      // ignore incomplete JSON while typing
+    }
+  }, []);
+
   const resetHermesState = useCallback(
     (config?: Partial<HermesProviderSettingsConfig>, providerKey?: string) => {
       setHermesProviderKey(providerKey ?? "");
@@ -223,6 +258,7 @@ export function useHermesFormState({
     handleHermesApiModeChange,
     handleHermesModelsChange,
     handleHermesRateLimitDelayChange,
+    syncHermesStateFromConfig,
     resetHermesState,
   };
 }
