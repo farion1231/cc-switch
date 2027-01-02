@@ -13,6 +13,17 @@ const byName = (name: string) =>
   workbuddyProviderPresets.find((preset) => preset.name === name)!;
 
 describe("workbuddyProviderPresets", () => {
+  it("keeps Wylon's low effort and thinking toggle when deriving the model", () => {
+    const model = byName("Wylon").settingsConfig.models.find(
+      (item) => item.id === "deepseek-ai/DeepSeek-V4.1-Flash",
+    )!;
+    expect(model.reasoning).toEqual({
+      supportedEfforts: ["low", "high", "max"],
+      defaultEffort: "high",
+      canDisableThinking: true,
+    });
+  });
+
   it("derives only Chat Completions Pi presets", () => {
     expect(workbuddyProviderPresets.length).toBeGreaterThan(0);
     const chatOnly = new Set(workbuddyChatPresets.map((p) => p.name));
