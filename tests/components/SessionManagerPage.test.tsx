@@ -505,12 +505,13 @@ describe("SessionManagerPage", () => {
     await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
 
     // 列表内容不变（正文可能变了）：刷新后仍要再同步一次
-    await userEvent.click(
-      screen.getByRole("button", { name: "会话的更多操作" }),
-    );
-    await userEvent.click(
-      await screen.findByRole("menuitem", { name: "刷新列表" }),
-    );
+    const refreshButton = screen.getByRole("button", { name: "刷新列表" });
+    const moreButton = screen.getByRole("button", { name: "会话的更多操作" });
+    expect(
+      refreshButton.compareDocumentPosition(moreButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    await userEvent.click(refreshButton);
     await waitFor(() => expect(sync).toHaveBeenCalledTimes(2));
     sync.mockRestore();
   });

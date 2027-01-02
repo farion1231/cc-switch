@@ -112,6 +112,7 @@ export function RefreshAllQuotaButton() {
       }}
     >
       <RefreshCw
+        aria-hidden="true"
         className={cn("h-4 w-4", fetching && "motion-safe:animate-spin")}
         strokeWidth={2}
       />

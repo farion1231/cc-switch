@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Loader2 } from "lucide-react";
+import { ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -353,12 +353,14 @@ export function UsageSettingsSheet({
                     disabled={syncing}
                     onClick={onSyncNow}
                   >
-                    {syncing && (
-                      <Loader2
-                        aria-hidden="true"
-                        className="h-3.5 w-3.5 motion-safe:animate-spin"
-                      />
-                    )}
+                    <RefreshCw
+                      aria-hidden="true"
+                      className={cn(
+                        "h-4 w-4",
+                        syncing && "motion-safe:animate-spin",
+                      )}
+                      strokeWidth={2}
+                    />
                     {t("usage.sessionSync.syncNow")}
                   </Button>
                 </div>
