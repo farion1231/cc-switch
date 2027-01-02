@@ -2,7 +2,7 @@
 //! SQLite update hooks invalidate affected tables, and the backup API invalidates
 //! hook-backed caches. The disk-backed failover reader checks SQLite commits directly.
 
-use super::{dao::failover::FailoverReader, Database};
+use super::{dao::failover::FailoverReader, Database, FailoverQueue};
 use crate::{
     error::AppError,
     provider::Provider,
@@ -78,7 +78,7 @@ pub(crate) struct ProxyReadCache {
     pub providers: ReadCache<Option<Provider>>,
     pub provider_exists: ReadCache<bool>,
     pub current_provider: ReadCache<Option<String>>,
-    pub failover: ReadCache<Vec<Provider>>,
+    pub failover: ReadCache<FailoverQueue>,
     pub(super) failover_reader: Option<Mutex<FailoverReader>>,
 }
 
@@ -193,7 +193,7 @@ mod tests {
         db.provider_exists("cached", &AppType::Claude).unwrap();
         db.get_provider_by_id("cached", &AppType::Claude).unwrap();
         db.get_current_provider(&AppType::Claude).unwrap();
-        db.get_failover_providers(&AppType::Claude).unwrap();
+        db.failover_queue_snapshot(&AppType::Claude).unwrap();
         let guard = db.conn.lock().unwrap();
         let worker_db = db.clone();
         let (tx, rx) = mpsc::channel();
@@ -226,7 +226,7 @@ mod tests {
                 .get_provider_by_id("cached", &AppType::Claude)
                 .unwrap();
             worker_db.get_current_provider(&AppType::Claude).unwrap();
-            worker_db.get_failover_providers(&AppType::Claude).unwrap();
+            worker_db.failover_queue_snapshot(&AppType::Claude).unwrap();
             let _ = tx.send(());
         });
         let completed = rx.recv_timeout(Duration::from_secs(2));
@@ -335,7 +335,7 @@ mod tests {
             "Old"
         );
         assert!(db
-            .get_failover_providers(&AppType::Claude)
+            .failover_queue_snapshot(&AppType::Claude)
             .unwrap()
             .is_empty());
         provider.name = "New".into();
@@ -350,7 +350,7 @@ mod tests {
             "New"
         );
         assert_eq!(
-            db.get_failover_providers(&AppType::Claude).unwrap().len(),
+            db.failover_queue_snapshot(&AppType::Claude).unwrap().len(),
             1
         );
     }
@@ -389,7 +389,14 @@ mod tests {
         };
         let (_, result) = tokio::join!(
             heartbeat,
-            db.update_provider_health_with_threshold("fixture", &AppType::Claude, true, None, 3)
+            db.update_provider_health_with_threshold(
+                "fixture",
+                &AppType::Claude,
+                true,
+                None,
+                3,
+                false,
+            )
         );
         holder.join().unwrap();
         result.unwrap();

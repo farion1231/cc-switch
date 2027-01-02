@@ -32,7 +32,8 @@ fn require_failover_provider(
                 "这张卡只能直连（官方订阅、没填 Key 或用了自定义 CA 证书），不能加入故障转移队列"
                     .to_string()
             }
-            _ => "Codex Official 账号卡不支持自动故障转移".to_string(),
+            AppType::Codex => "Codex Official 账号卡不支持自动故障转移".to_string(),
+            _ => "官方供应商不支持自动故障转移".to_string(),
         });
     }
     // Antigravity 的队列只收和路由那家同协议的卡（选家时也会跳过，防止之后换了路由留下的）。
@@ -146,6 +147,18 @@ mod tests {
         assert!(require_failover_provider(&db, &AppType::Agy, "rc").is_ok());
         // 路由那家自己（开故障转移时队列为空会自动加进来）
         assert!(require_failover_provider(&db, &AppType::Agy, "packy").is_ok());
+        // An incompatible legacy member cannot stand in for the last eligible backup.
+        db.add_to_failover_queue(&AppType::Agy, "rc").unwrap();
+        db.add_to_failover_queue(&AppType::Agy, "deepseek").unwrap();
+        db.set_auto_failover_enabled_sync(&AppType::Agy, true)
+            .unwrap();
+        assert!(matches!(
+            db.remove_from_failover_queue(&AppType::Agy, "rc"),
+            Err(crate::error::AppError::Localized {
+                key: "failover.queue.last_provider",
+                ..
+            })
+        ));
         // 路由是 openai 那家时，genai 的卡反过来进不去
         db.set_current_provider(&AppType::Agy, "deepseek")
             .expect("set current");
@@ -161,9 +174,6 @@ pub async fn get_failover_queue(
 ) -> Result<Vec<FailoverQueueItem>, String> {
     let app_enum = require_failover_app(&app_type)?;
     let queue = state.db.get_failover_queue(&app_enum)?;
-    if !matches!(app_enum, AppType::Codex | AppType::Agy) {
-        return Ok(queue);
-    }
     let providers = state
         .db
         .get_provider_rows(&app_enum)?
@@ -187,8 +197,12 @@ pub async fn add_to_failover_queue(
     provider_id: String,
 ) -> Result<(), String> {
     let app_enum = require_failover_app(&app_type)?;
+    let guard = crate::mode::controller::lock_settled(state.inner(), &app_enum)
+        .await
+        .map_err(|error| error.to_string())?;
     require_failover_provider(&state.db, &app_enum, &provider_id)?;
     state.db.add_to_failover_queue(&app_enum, &provider_id)?;
+    drop(guard);
     crate::tray::refresh_tray_menu(&app);
     Ok(())
 }
@@ -202,10 +216,14 @@ pub async fn remove_from_failover_queue(
     provider_id: String,
 ) -> Result<(), String> {
     let app_enum = require_failover_app(&app_type)?;
+    let guard = crate::mode::controller::lock_settled(state.inner(), &app_enum)
+        .await
+        .map_err(|error| error.to_string())?;
     state
         .proxy_service
         .remove_from_failover_queue(&app_enum, &provider_id)
         .await?;
+    drop(guard);
     crate::tray::refresh_tray_menu(&app);
     Ok(())
 }
@@ -241,9 +259,6 @@ pub async fn set_auto_failover_enabled(
     let guard = crate::mode::controller::lock_settled(state.inner(), &app_enum)
         .await
         .map_err(|e| e.to_string())?;
-
-    // 读取当前配置
-    let mut config = state.db.get_proxy_config_for_app(&app_enum).await?;
 
     if enabled && !crate::mode::current::is_proxy(&app_enum) {
         return Err("需要先让该应用进入路由模式，再开启故障转移".to_string());
@@ -332,12 +347,9 @@ pub async fn set_auto_failover_enabled(
         }
     }
 
-    // 更新 auto_failover_enabled 字段（enabled 是模式的镜像，保持和模式一致）
-    config.auto_failover_enabled = enabled;
-    config.enabled = crate::mode::current::is_proxy(&app_enum);
-
-    // 写回数据库
-    state.db.update_proxy_config_for_app(config).await?;
+    state
+        .db
+        .set_auto_failover_enabled_sync(&app_enum, enabled)?;
     drop(guard);
 
     if enabled {

@@ -379,6 +379,7 @@ fn test_forwarder(
         app_handle: None,
         current_provider_id_at_start: String::new(),
         route_revision: None,
+        failover_queue: None,
         session_id: String::new(),
         session_client_provided: false,
         rectifier_config: RectifierConfig::default(),
@@ -6087,6 +6088,76 @@ mod bookkeeping {
     }
 
     #[tokio::test]
+    #[serial_test::serial]
+    async fn failover_request_skips_a_backup_removed_during_its_first_attempt() {
+        let home = crate::test_support::TestHome::new();
+        let disk = !crate::config::sqlite_unsupported_in_temp_dir();
+        let db = Arc::new(if disk {
+            Database::init().unwrap()
+        } else {
+            Database::memory().unwrap()
+        });
+        let external = disk.then(|| {
+            rusqlite::Connection::open(home.path().join(".cc-switch/cc-switch.db")).unwrap()
+        });
+        let arrived = Arc::new(tokio::sync::Notify::new());
+        let resume = Arc::new(tokio::sync::Notify::new());
+        let first = Upstream {
+            base_url: serve_upstream(axum::Router::new().fallback({
+                let arrived = arrived.clone();
+                let resume = resume.clone();
+                move || async move {
+                    arrived.notify_one();
+                    resume.notified().await;
+                    (
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        axum::Json(error(503, "busy").1),
+                    )
+                }
+            }))
+            .await,
+            requests: Arc::default(),
+        };
+        let removed = upstream(vec![ok()]).await;
+        let kept = upstream(vec![ok()]).await;
+        let app = &AppType::Claude;
+        for (id, upstream) in [("p1", &first), ("p2", &removed), ("p3", &kept)] {
+            let mut provider = provider(id, upstream);
+            provider.in_failover_queue = true;
+            db.save_provider(app, &provider).unwrap();
+        }
+        db.set_auto_failover_enabled_sync(app, true).unwrap();
+        let queue = db.failover_queue_snapshot(app).unwrap();
+        let mut fwd = forwarder(2, "p1").failover_queue(Some(queue));
+        fwd.router = Arc::new(ProviderRouter::new(db.clone()));
+        let providers = fwd.router.select_providers(app).await.unwrap();
+        let edit = async {
+            arrived.notified().await;
+            if let Some(external) = &external {
+                external.execute("UPDATE providers SET in_failover_queue = 0 WHERE app_type = 'claude' AND id = 'p2'", []).unwrap();
+            } else {
+                db.remove_from_failover_queue(app, "p2").unwrap();
+            }
+            resume.notify_one();
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(send(&fwd, providers, plain_body()), edit)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.ok().map(|r| r.provider.id).as_deref(), Some("p3"));
+        assert!(removed.requests.lock().await.is_empty());
+        assert_eq!(kept.requests.lock().await.len(), 1);
+        assert!(db
+            .get_provider_health("p1", app)
+            .await
+            .unwrap()
+            .last_failure_at
+            .is_none());
+        assert!(fwd.current_providers.read().await.get("claude").is_none());
+    }
+
+    #[tokio::test]
     async fn failover_to_the_second_provider_counts_a_switch() {
         let up1 = upstream(vec![error(500, "boom")]).await;
         let up2 = upstream(vec![ok()]).await;
@@ -6329,7 +6400,14 @@ mod bookkeeping {
             for _ in 0..20 {
                 let _ = fwd
                     .router
-                    .record_result(id, &AppType::Claude, false, false, Some("seed".into()))
+                    .record_result(
+                        id,
+                        &AppType::Claude,
+                        false,
+                        false,
+                        Some("seed".into()),
+                        false,
+                    )
                     .await;
             }
         }

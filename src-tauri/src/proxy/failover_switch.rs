@@ -99,8 +99,12 @@ impl FailoverSwitchManager {
         provider_id: &str,
         provider_name: &str,
         route_revision: u64,
+        queue: &crate::database::FailoverQueue,
     ) -> Result<bool, AppError> {
-        let switch_key = format!("{app_type}:{provider_id}:{route_revision}");
+        let switch_key = format!(
+            "{app_type}:{provider_id}:{route_revision}:{:p}",
+            queue.as_ptr()
+        );
 
         // 去重检查：如果相同切换已在进行中，跳过
         {
@@ -120,6 +124,7 @@ impl FailoverSwitchManager {
                 provider_id,
                 provider_name,
                 route_revision,
+                queue,
             )
             .await;
 
@@ -139,6 +144,7 @@ impl FailoverSwitchManager {
         provider_id: &str,
         provider_name: &str,
         route_revision: u64,
+        queue: &crate::database::FailoverQueue,
     ) -> Result<bool, AppError> {
         // 只有处于代理模式的应用才允许执行故障转移切换
         let Ok(app_enum) = app_type.parse::<crate::app_config::AppType>() else {
@@ -172,6 +178,7 @@ impl FailoverSwitchManager {
                 &app_enum,
                 provider_id,
                 route_revision,
+                queue,
             )
             .await;
             #[cfg(test)]

@@ -3,7 +3,7 @@
 //! 负责选择和管理代理目标供应商，实现智能故障转移
 
 use crate::app_config::AppType;
-use crate::database::Database;
+use crate::database::{same_failover_queue, Database, FailoverHealthGuard, FailoverQueue};
 use crate::error::AppError;
 use crate::provider::Provider;
 use crate::proxy::circuit_breaker::{CircuitBreaker, CircuitBreakerConfig, HalfOpenPermitGuard};
@@ -24,11 +24,12 @@ pub struct ProviderPermit {
 ///
 /// Antigravity 的官方卡、没填 Key 或用了自定义 CA 的卡只能直连（`agy_direct::can_route`），
 /// 当不了路由，也就进不了队列。
+/// Other official subscription cards cannot be selected for proxy routing either.
 pub(crate) fn provider_supports_failover(app_type: &AppType, provider: &Provider) -> bool {
     match app_type {
         AppType::Codex => !crate::proxy::providers::is_codex_official_provider(provider),
         AppType::Agy => crate::services::provider::agy_direct::can_route(provider),
-        _ => true,
+        _ => !provider.has_official_category(),
     }
 }
 
@@ -87,7 +88,7 @@ impl ProviderRouter {
                 crate::mode::current::routing_providers(db, &app, auto_failover_enabled)
             })
             .await?;
-        self.select_providers_from_snapshot(app_type, current, queue, auto_failover_enabled)
+        self.select_providers_from_snapshot(app_type, current, queue.as_deref())
             .await
     }
 
@@ -96,31 +97,34 @@ impl ProviderRouter {
         &self,
         app_type: &AppType,
         current_provider: Option<Provider>,
-        queue: Vec<Provider>,
-        auto_failover_enabled: bool,
+        queue: Option<&[Provider]>,
     ) -> Result<Vec<Provider>, AppError> {
         let mut result = Vec::new();
         let mut total_providers = 0usize;
         let mut circuit_open_count = 0usize;
 
-        if auto_failover_enabled
+        if queue.is_some()
             && current_provider
                 .as_ref()
-                .is_some_and(|provider| !provider_supports_failover(app_type, provider))
+                .is_some_and(|provider| match app_type {
+                    AppType::Codex => crate::proxy::providers::is_codex_official_provider(provider),
+                    AppType::Agy => !provider_supports_failover(app_type, provider),
+                    _ => false,
+                })
         {
             // A selected Codex Official account is an explicit account choice.
             // Keep it as a single route even if an old failover setting remains
             // enabled; retrying would reuse its inbound token for another card.
             total_providers = 1;
             result.push(current_provider.expect("checked above"));
-        } else if auto_failover_enabled {
+        } else if let Some(queue) = queue {
             // 故障转移开启：仅按队列顺序依次尝试（P1 → P2 → ...）
             // 使用 DAO 返回的排序结果，确保和前端展示一致
             for provider in queue {
-                if !provider_supports_failover(app_type, &provider)
+                if !provider_supports_failover(app_type, provider)
                     || current_provider
                         .as_ref()
-                        .is_some_and(|route| !same_wire_protocol(app_type, route, &provider))
+                        .is_some_and(|route| !same_wire_protocol(app_type, route, provider))
                 {
                     continue;
                 }
@@ -131,10 +135,15 @@ impl ProviderRouter {
                     .await;
 
                 if breaker.is_available().await {
-                    result.push(provider);
+                    result.push(provider.clone());
                 } else {
                     circuit_open_count += 1;
                 }
+            }
+            // A saved/externally edited queue may have no usable members. Do not
+            // confuse that with a nonempty eligible queue whose breakers are open.
+            if let Some(current) = current_provider.filter(|_| total_providers == 0) {
+                result.push(current);
             }
         } else {
             // 故障转移关闭：仅使用当前供应商，跳过熔断器检查
@@ -155,6 +164,26 @@ impl ProviderRouter {
         }
 
         Ok(result)
+    }
+
+    pub(super) async fn live_failover_queue(
+        &self,
+        app: &AppType,
+    ) -> Result<FailoverQueue, AppError> {
+        let app = app.clone();
+        self.db
+            .run_blocking(move |db| db.failover_queue_snapshot(&app))
+            .await
+    }
+
+    pub(super) async fn is_same_failover_queue(
+        &self,
+        app: &AppType,
+        expected: &FailoverQueue,
+    ) -> bool {
+        self.live_failover_queue(app)
+            .await
+            .is_ok_and(|live| same_failover_queue(app, expected, &live))
     }
 
     /// 请求执行前获取熔断器“放行许可”
@@ -186,14 +215,16 @@ impl ProviderRouter {
     }
 
     /// 记录供应商请求结果
-    pub async fn record_result(
+    pub(crate) async fn record_result(
         &self,
         provider_id: &str,
         app_type: &AppType,
         used_half_open_permit: bool,
         success: bool,
         error_msg: Option<String>,
+        queue_guard: impl Into<FailoverHealthGuard>,
     ) -> Result<(), AppError> {
+        let queue_guard = queue_guard.into();
         // 1. 按应用独立获取熔断器配置
         let failure_threshold = match self.db.get_proxy_config_for_app(app_type).await {
             Ok(app_config) => app_config.circuit_failure_threshold,
@@ -205,23 +236,27 @@ impl ProviderRouter {
             .get_or_create_circuit_breaker(app_type, provider_id)
             .await;
 
-        if success {
-            breaker.record_success(used_half_open_permit).await;
-        } else {
-            breaker.record_failure(used_half_open_permit).await;
-        }
-
-        // 3. 更新数据库健康状态（使用配置的阈值）
-        self.db
+        // Use the breaker handle acquired before the write: a concurrent removal
+        // may detach it, but a stale result must not create a new breaker state.
+        let from_snapshot = matches!(&queue_guard, FailoverHealthGuard::Snapshot(_));
+        let written = self
+            .db
             .update_provider_health_with_threshold(
                 provider_id,
                 app_type,
                 success,
-                error_msg.clone(),
+                error_msg,
                 failure_threshold,
+                queue_guard,
             )
             .await?;
-
+        if written || !from_snapshot {
+            if success {
+                breaker.record_success(used_half_open_permit).await;
+            } else {
+                breaker.record_failure(used_half_open_permit).await;
+            }
+        }
         Ok(())
     }
 
@@ -356,6 +391,26 @@ mod tests {
             .get_or_create_circuit_breaker(&AppType::Claude, "test")
             .await;
         assert!(breaker.allow_request().await.allowed);
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn legacy_empty_failover_queue_uses_the_current_route() {
+        let _home = temp_home();
+        let app = &AppType::Claude;
+        let db = Arc::new(Database::memory().unwrap());
+        let current = Provider::with_id("current".into(), "Current".into(), json!({}), None);
+        db.save_provider(app, &current).unwrap();
+        db.set_current_provider(app, &current.id).unwrap();
+        let mut config = db.get_proxy_config_for_app(app).await.unwrap();
+        config.auto_failover_enabled = true;
+        db.update_proxy_config_for_app(config).await.unwrap();
+
+        let providers = ProviderRouter::new(db).select_providers(app).await.unwrap();
+        assert_eq!(
+            providers.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["current"]
+        );
     }
 
     #[tokio::test]
@@ -735,6 +790,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -782,6 +838,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -833,6 +890,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -893,6 +951,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
@@ -907,6 +966,7 @@ mod tests {
                 false,
                 false,
                 Some("fail".to_string()),
+                true,
             )
             .await
             .unwrap();
