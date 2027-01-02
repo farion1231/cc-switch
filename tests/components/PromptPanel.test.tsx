@@ -423,13 +423,18 @@ describe("PromptPanel", () => {
   });
 
   it("preserves record IDs for filtered toggle, edit, and delete actions", async () => {
-    renderPanel();
+    const onInteractionBlockedChange = vi.fn();
+    renderPanel({ onInteractionBlockedChange });
     await waitForPanelReady();
     searchFor("deployment");
 
+    onInteractionBlockedChange.mockClear();
     fireEvent.click(enableButton("Harbor Prompt"));
     expect(mocks.toggleEnabled).toHaveBeenCalledWith("second-record", true);
-    await waitForPanelReady();
+    // 编辑按钮延迟变灰，启用写入结束前也可能看起来可用。
+    await waitFor(() =>
+      expect(onInteractionBlockedChange).toHaveBeenLastCalledWith(false),
+    );
 
     fireEvent.click(editButton("Harbor Prompt"));
     expect(screen.getByTestId("prompt-form")).toHaveTextContent(
