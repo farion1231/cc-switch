@@ -16,7 +16,87 @@ describe("ProviderForm Codex catalog helpers", () => {
       ]),
     ).toEqual([
       { model: "deepseek-v4-flash", displayName: "DeepSeek" },
-      { model: "kimi-k2", contextWindow: 128000 },
+      // 非法 token 整字段丢弃，与后端 parse_codex_positive_u64 的弃值语义一致
+      { model: "kimi-k2" },
+    ]);
+  });
+
+  it("normalizes decimal and K/M context-window tokens and drops invalid values", () => {
+    expect(
+      normalizeCodexCatalogModelsForSave([
+        { model: "a", contextWindow: "1M" },
+        { model: "b", contextWindow: "256k" },
+        { model: "c", contextWindow: "500000" },
+        { model: "d", contextWindow: 1000000 },
+        { model: "e", contextWindow: " 128K " },
+        { model: "f", contextWindow: "0.5M" },
+        { model: "g", contextWindow: "0" },
+        { model: "h", contextWindow: "" },
+        { model: "i" },
+        // 小写 m / k 同样接受
+        { model: "j", contextWindow: "2m" },
+        // 超出 JS 安全整数范围，整字段丢弃
+        // （数组/对象等非法形态编译期即被 CodexCatalogModel 类型拦下；
+        //   运行时守卫兜底未经类型校验的数据）
+        { model: "k", contextWindow: "99999999999999999999" },
+        // 后端 parse_codex_positive_u64 用 u64::from_str，接受纯十进制的
+        // 单个前导 +（旧版剥字实现同样得到 128000）；这里必须保留，
+        // 否则手编的 "+128000" 只改供应商名称保存一次就会消失
+        { model: "l", contextWindow: "+128000" },
+        // 正号只兼容"整串十进制"：重复符号、符号后有空格、带 K/M 后缀
+        // 都不属于后端 u64 的字符串契约，继续丢弃
+        { model: "m", contextWindow: "++128" },
+        { model: "n", contextWindow: "+ 128000" },
+        { model: "o", contextWindow: "+1M" },
+        { model: "p", contextWindow: "+" },
+        // 负号与前导零：前者后端 unsigned 拒绝，后者按数值归一
+        { model: "q", contextWindow: "-128000" },
+        { model: "r", contextWindow: "+000128" },
+        // 正数约束与安全整数边界
+        { model: "s", contextWindow: "+0" },
+        { model: "t", contextWindow: "+9007199254740992" },
+      ]),
+    ).toEqual([
+      { model: "a", contextWindow: 1000000 },
+      { model: "b", contextWindow: 256000 },
+      { model: "c", contextWindow: 500000 },
+      { model: "d", contextWindow: 1000000 },
+      { model: "e", contextWindow: 128000 },
+      { model: "f" },
+      { model: "g" },
+      { model: "h" },
+      { model: "i" },
+      { model: "j", contextWindow: 2000000 },
+      { model: "k" },
+      { model: "l", contextWindow: 128000 },
+      { model: "m" },
+      { model: "n" },
+      { model: "o" },
+      { model: "p" },
+      { model: "q" },
+      { model: "r", contextWindow: 128 },
+      { model: "s" },
+      { model: "t" },
+    ]);
+  });
+
+  it("round-trips a hand-written string context window into a number instead of stripping it", () => {
+    // 手编 JSON 的字符串窗口经加载映射保留原样，保存侧归一化为数值——
+    // 旧的 [^\d] 剥字实现会把 "1M" 静默剥成 1。
+    // +64000 额外避开 128000 恰等于后端默认值的盲区：若该字段被丢弃，
+    // 运行时窗口会从 64000 变成默认值，这就不是"看起来没变"了。
+    const roundTripped = normalizeCodexCatalogModelsForSave(
+      [
+        { model: "glm-5.2", context_window: "1M" },
+        { model: "custom-a", context_window: "+128000" },
+        { model: "custom-b", contextWindow: "+64000" },
+      ].map(mapCodexCatalogModelForForm),
+    );
+
+    expect(roundTripped).toEqual([
+      { model: "glm-5.2", contextWindow: 1000000 },
+      { model: "custom-a", contextWindow: 128000 },
+      { model: "custom-b", contextWindow: 64000 },
     ]);
   });
 
