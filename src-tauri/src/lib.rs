@@ -41,6 +41,8 @@ mod lightweight;
 #[cfg(target_os = "linux")]
 mod linux_fix;
 #[cfg(target_os = "linux")]
+mod linux_input_method;
+#[cfg(target_os = "linux")]
 mod linux_rendering;
 #[cfg(target_os = "linux")]
 mod linux_rpm_update;
@@ -495,6 +497,8 @@ pub fn run() {
     // WebKit caches its process-wide renderer settings before creating the first view.
     #[cfg(target_os = "linux")]
     let rendering = linux_rendering::configure_environment();
+    #[cfg(target_os = "linux")]
+    linux_input_method::use_host_module_cache();
 
     // 设置 panic hook，在应用崩溃时记录日志到 <app_config_dir>/crash.log（默认 ~/.cc-switch/crash.log）
     panic_hook::setup_panic_hook();
@@ -616,6 +620,9 @@ pub fn run() {
         .plugin(window_state.build())
         .setup(|app| {
             let _ = rustls::crypto::ring::default_provider().install_default();
+
+            #[cfg(target_os = "linux")]
+            linux_input_method::avoid_xim_locale_default();
 
             #[cfg(unix)]
             crate::config::ensure_private_default_app_config_dir(
