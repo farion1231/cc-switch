@@ -23,6 +23,8 @@ pub(crate) struct PiCurrentState {
     pub enabled_provider_ids: Vec<String>,
     pub default_provider_id: Option<String>,
     pub login_providers: Vec<PiLoginProvider>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
 }
 
 pub(crate) struct PiStateService;
@@ -60,6 +62,7 @@ impl PiStateService {
             enabled_provider_ids,
             default_provider_id,
             login_providers,
+            default_model: None,
         })
     }
 }

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ProviderCard } from "@/components/providers/ProviderCard";
 import type { TemplateType } from "@/config/constants";
-import { usageKeys } from "@/lib/query/usage";
+import { providerUsageKeys } from "@/lib/query/usage";
 import type { Provider } from "@/types";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -18,6 +18,9 @@ vi.mock("@/components/UsageFooter", () => ({
 }));
 vi.mock("@/components/SubscriptionQuotaFooter", () => ({
   default: () => <div>official-subscription-quota</div>,
+}));
+vi.mock("@/components/CopilotQuotaFooter", () => ({
+  default: () => <div>copilot-account-quota</div>,
 }));
 vi.mock("@/lib/query/failover", () => ({
   useProviderHealth: () => ({ data: undefined }),
@@ -45,7 +48,7 @@ function renderCard({
   };
   const queryClient = createTestQueryClient();
   // A disabled React Query observer still receives existing cache entries.
-  queryClient.setQueryData(usageKeys.script(provider.id, "claude"), {
+  queryClient.setQueryData(providerUsageKeys.script(provider.id, "claude"), {
     success: true,
     data: [
       { planName: "five_hour", total: 100, used: 0, remaining: 100, unit: "%" },
@@ -53,7 +56,7 @@ function renderCard({
     ],
   });
 
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <ProviderCard
         provider={provider}
@@ -68,9 +71,21 @@ function renderCard({
       />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 describe("ProviderCard cached usage expansion", () => {
+  it("uses the Copilot quota footer without enabling the script query", () => {
+    const queryClient = renderCard({ templateType: "github_copilot" });
+
+    expect(screen.getByText("copilot-account-quota")).toBeInTheDocument();
+    expect(screen.queryByText("expanded-plan-details")).not.toBeInTheDocument();
+    const scriptQuery = queryClient.getQueryCache().find({
+      queryKey: providerUsageKeys.script("cached-usage-provider", "claude"),
+    });
+    expect(scriptQuery?.isDisabled()).toBe(true);
+  });
+
   it("keeps official subscription quota inline despite cached script tiers", () => {
     renderCard({ official: true, templateType: "official_subscription" });
 

@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { HelpTip } from "@/components/ui/help-tip";
 import { SettingsSwitchRow } from "@/components/settings/SettingsLayout";
 
 // Radix Select 不收空值：这两个哨兵代表「不写这个键」。
@@ -55,11 +56,13 @@ export function sameStackSubagent(
 }
 
 interface StackSubagentFieldsProps {
-  /** 能选的模型：已去掉默认那家（它不发布 `ccs-*` 模型） */
+  /** 已发布的子代理模型，含官方默认供应商的原生模型。 */
   models: ProxyStackSubagentModel[];
   value: StackSubagentValue;
   onChange: (next: StackSubagentValue) => void;
   disabled?: boolean;
+  /** 接在「子代理模型」说明卡正文后面的一句（确认框用来说明之后在哪里改）。 */
+  modelHelpNote?: string;
 }
 
 /**
@@ -71,6 +74,7 @@ export function StackSubagentFields({
   value,
   onChange,
   disabled,
+  modelHelpNote,
 }: StackSubagentFieldsProps) {
   const { t } = useTranslation();
   const [forcesMultiAgentV2, setForcesMultiAgentV2] = useState(false);
@@ -125,9 +129,17 @@ export function StackSubagentFields({
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <label className="text-caption font-semibold text-fg-2">
-          {modelLabel}
-        </label>
+        <div className="flex items-center gap-1">
+          <label className="text-caption font-semibold text-fg-2">
+            {modelLabel}
+          </label>
+          <HelpTip title={modelLabel}>
+            {t("mode.stackSettings.subagentModelHelp")}
+            {modelHelpNote && (
+              <span className="mt-1 block">{modelHelpNote}</span>
+            )}
+          </HelpTip>
+        </div>
         <Select
           value={model ?? FOLLOW_MAIN}
           onValueChange={handleModelChange}

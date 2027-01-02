@@ -241,7 +241,7 @@ fn json_changes(base: &Value, edited: &Value) -> Vec<JsonChange> {
 }
 
 /// 两边都是对象就往下比；否则整个值算一处改动。先按原有顺序，新加的键排在后面。
-fn diff_objects(
+pub(crate) fn diff_objects(
     parent: &KeyPath,
     before: &Map<String, Value>,
     after: &Map<String, Value>,

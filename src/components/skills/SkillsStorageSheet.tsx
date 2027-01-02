@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { toast } from "@/lib/toast";
 import { useSettings } from "@/hooks/useSettings";
@@ -13,8 +14,9 @@ import {
 } from "@/components/mcp/formBits";
 import { shortenHomePath } from "@/components/sessions/utils";
 import { skillsApi } from "@/lib/api/skills";
-import type { SkillStorageLocation, SkillSyncMethod } from "@/types";
+import type { Settings, SkillStorageLocation, SkillSyncMethod } from "@/types";
 import { extractErrorMessage } from "@/utils/errorUtils";
+import { isWindows } from "@/lib/platform";
 import { useSkillsResync } from "./useSkillsResync";
 
 interface SkillsStorageSheetProps {
@@ -30,12 +32,15 @@ const SYNC_METHODS: {
   id: SkillSyncMethod;
   labelKey: string;
   descKey?: string;
+  /** 说明只跟 Windows 有关，别的系统不显示 */
+  windowsOnly?: boolean;
 }[] = [
   { id: "auto", labelKey: "skills.storageSheet.syncAuto" },
   {
     id: "symlink",
     labelKey: "skills.storageSheet.syncSymlink",
     descKey: "skills.storageSheet.syncSymlinkDesc",
+    windowsOnly: true,
   },
   {
     id: "copy",
@@ -54,7 +59,11 @@ export function SkillsStorageSheet({
   onOpenChange,
 }: SkillsStorageSheetProps) {
   const { t } = useTranslation();
-  const { settings, updateSettings, autoSaveSettings } = useSettings();
+  const queryClient = useQueryClient();
+  const { settings, updateSettings, autoSaveSettings } = useSettings({
+    loadDirectories: false,
+    loadMetadata: false,
+  });
   const { data: installedSkills } = useInstalledSkills();
   const { data: ccSwitchDirRaw } = useCcSwitchSkillsDir(open);
   const { resync, isPending: resyncPending } = useSkillsResync();
@@ -104,12 +113,20 @@ export function SkillsStorageSheet({
           { closeButton: true },
         );
       }
+      // migrateStorage has already persisted this setting. Refresh the cached
+      // baseline before a later full autosave can merge another field.
+      queryClient.setQueryData<Settings>(["settings"], (current) =>
+        current ? { ...current, skillStorageLocation: target } : current,
+      );
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
       updateSettings({ skillStorageLocation: target });
     } catch (error) {
       toast.error(t("common.error"), {
         description: extractErrorMessage(error) || String(error),
       });
     } finally {
+      // 换了目录（或只搬了一部分），「文件已不在」的判断要重查
+      void queryClient.invalidateQueries({ queryKey: ["skills", "installed"] });
       setIsMigrating(false);
     }
   };
@@ -216,20 +233,13 @@ export function SkillsStorageSheet({
                   {t("skills.storageSheet.unifiedWarning")}
                 </p>
               </div>
-              <div className="flex items-center justify-between gap-3 pt-0.5">
-                <p
-                  id="skills-storage-move-hint"
-                  className="m-0 min-w-0 text-caption text-fg-2"
-                >
-                  {t("skills.storageSheet.moveHint", { count: installedCount })}
-                </p>
+              <div className="flex justify-end pt-0.5">
                 <Button
                   type="button"
                   variant="neutral"
                   size="regular"
                   className="shrink-0"
                   disabled={isMigrating || locationUnchanged}
-                  aria-describedby="skills-storage-move-hint"
                   onClick={handleMove}
                 >
                   {isMigrating && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -258,7 +268,7 @@ export function SkillsStorageSheet({
                   />
                   <span>
                     {t(option.labelKey)}
-                    {option.descKey && (
+                    {option.descKey && (!option.windowsOnly || isWindows()) && (
                       <span className="ml-2 text-caption text-fg-2">
                         {t(option.descKey)}
                       </span>

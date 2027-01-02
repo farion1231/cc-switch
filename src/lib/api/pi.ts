@@ -12,6 +12,10 @@ export interface PiCurrentState {
   defaultProviderId: string | null;
   /** Runtime-only Pi `/login` projection; always empty for Oh My Pi. */
   loginProviders: PiLoginProvider[];
+  defaultModel?: string | null;
+  /** Step Code only. No credential values are returned. */
+  nativeAuthProviderIds?: string[];
+  reservedDefaultModelIds?: string[];
 }
 
 export type PiSessionDiscovery =
@@ -48,5 +52,15 @@ export const piApi = {
 
   async getSessionDiscovery(): Promise<PiSessionDiscovery> {
     return await invoke("get_pi_session_discovery");
+  },
+
+  async setStepcodeDefaultModel(
+    providerId: string,
+    modelId?: string | null,
+  ): Promise<boolean> {
+    return await invoke("set_stepcode_default_model", {
+      providerId,
+      modelId: modelId ?? null,
+    });
   },
 };

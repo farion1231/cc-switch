@@ -133,6 +133,7 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
     gemini: useProvidersQuery("gemini").data,
     grokbuild: useProvidersQuery("grokbuild").data,
     "claude-desktop": useProvidersQuery("claude-desktop").data,
+    agy: useProvidersQuery("agy").data,
   };
 
   const usingApps = ROUTE_MODE_APP_IDS.flatMap((app, index) => {
@@ -351,14 +352,11 @@ export function RoutingSection({ onOpenApp }: RoutingSectionProps) {
                     aria-invalid={clientHostError ? true : undefined}
                     className="w-[262px]"
                   />
-                  <span
-                    className={cn(
-                      "block text-caption",
-                      clientHostError ? "text-danger-text" : "text-fg-3",
-                    )}
-                  >
-                    {clientHostError ?? t("routingSettings.clientHostHint")}
-                  </span>
+                  {clientHostError && (
+                    <span className="block text-caption text-danger-text">
+                      {clientHostError}
+                    </span>
+                  )}
                 </label>
                 <Button
                   variant="neutral"

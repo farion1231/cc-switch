@@ -1,7 +1,21 @@
 import type { TFunction } from "i18next";
+import { appHas } from "@/config/appSpecs";
 import type { AppId } from "@/lib/api/types";
 import type { RouteSwitchResult } from "@/types/proxy";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
+
+export function routeSwitchNeedsRestart(
+  result: RouteSwitchResult,
+  app: AppId,
+): boolean {
+  if (result.kind === "remembered") {
+    return false;
+  }
+  if (result.clientConfigChanged && appHas(app, "restartToApply")) {
+    return true;
+  }
+  return result.kind === "route" && app === "agy";
+}
 
 /** Routing takes effect independently of client config loaded at startup. */
 export function routeSwitchNotification(
@@ -41,14 +55,16 @@ export function routeSwitchNotification(
   if (
     result.kind !== "remembered" &&
     result.clientConfigChanged &&
-    (app === "codex" ||
-      app === "gemini" ||
-      app === "grokbuild" ||
-      app === "claude-desktop")
+    appHas(app, "restartToApply")
   ) {
     message += t("mode.toast.clientConfigChanged", {
       app: APP_DISPLAY_NAME[app],
       defaultValue: "客户端配置也已更新；重启 {{app}} 以加载更新后的配置。",
+    });
+  } else if (result.kind === "route" && app === "agy") {
+    // genai 的模型表由路由现场给出，CLI 每次启动都会重取；桌面版只在启动时取一次
+    message += t("mode.toast.agyDesktopModelList", {
+      defaultValue: "Antigravity 桌面版要重启才能看到新的模型列表。",
     });
   }
   return message;

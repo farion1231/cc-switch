@@ -394,6 +394,173 @@ fn import_still_accepts_a_genuine_export() -> Result<(), AppError> {
     Ok(())
 }
 
+#[cfg(unix)]
+#[test]
+#[serial]
+fn export_sql_sets_private_0600_permissions() -> Result<(), AppError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let test_home = TestHomeGuard::new();
+    let db = Database::memory()?;
+    let out_path = test_home.path().join("exported.sql");
+    db.export_sql(&out_path)?;
+
+    let mode = std::fs::metadata(&out_path)
+        .map_err(|e| AppError::io(&out_path, e))?
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(
+        mode, 0o600,
+        "exported SQL contains credentials and must be 0600 on Unix, got {mode:o}"
+    );
+    Ok(())
+}
+
+#[test]
+#[serial]
+fn backup_filename_validation_rejects_traversal_nul_and_colon_targets() -> Result<(), AppError> {
+    let _test_home = TestHomeGuard::new();
+    let db = Database::memory()?;
+
+    for bad in ["foo\0bar.db", ".db", "../evil.db", "a/b.db", "a\\b.db"] {
+        let restore_err = db
+            .restore_from_backup(bad)
+            .expect_err(&format!("restore_from_backup must reject '{bad}'"));
+        assert!(
+            restore_err.to_string().contains("Invalid backup filename"),
+            "restore_from_backup('{bad}') should fail validation, got: {restore_err}"
+        );
+        let delete_err =
+            Database::delete_backup(bad).expect_err(&format!("delete_backup must reject '{bad}'"));
+        assert!(
+            delete_err.to_string().contains("Invalid backup filename"),
+            "delete_backup('{bad}') should fail validation, got: {delete_err}"
+        );
+        let rename_old_err = Database::rename_backup(bad, "safe")
+            .expect_err(&format!("rename_backup must reject old filename '{bad}'"));
+        assert!(
+            rename_old_err
+                .to_string()
+                .contains("Invalid backup filename"),
+            "rename_backup('{bad}', 'safe') should fail validation, got: {rename_old_err}"
+        );
+        let rename_new_err = Database::rename_backup("valid.db", bad)
+            .expect_err(&format!("rename_backup must reject new name '{bad}'"));
+        assert!(
+            !rename_new_err.to_string().contains("not found"),
+            "rename_backup('valid.db', '{bad}') should fail validation before filesystem access, got: {rename_new_err}"
+        );
+    }
+
+    // Colons are always rejected in newly created rename target names (cross-platform),
+    // and rejected for existing filenames on Windows (drive-relative paths / NTFS ADS).
+    for colon_name in ["C:foo.db", "c:evil.db", "foo.db:stream.db"] {
+        let rename_new_err = Database::rename_backup("valid.db", colon_name).expect_err(&format!(
+            "rename_backup must reject colon in new name '{colon_name}'"
+        ));
+        assert!(
+            !rename_new_err.to_string().contains("not found"),
+            "rename_backup('valid.db', '{colon_name}') should fail validation before filesystem access, got: {rename_new_err}"
+        );
+
+        #[cfg(windows)]
+        {
+            let restore_err = db
+                .restore_from_backup(colon_name)
+                .expect_err(&format!("restore_from_backup must reject '{colon_name}'"));
+            assert!(
+                restore_err.to_string().contains("Invalid backup filename"),
+                "restore_from_backup('{colon_name}') should fail validation, got: {restore_err}"
+            );
+            let delete_err = Database::delete_backup(colon_name)
+                .expect_err(&format!("delete_backup must reject '{colon_name}'"));
+            assert!(
+                delete_err.to_string().contains("Invalid backup filename"),
+                "delete_backup('{colon_name}') should fail validation, got: {delete_err}"
+            );
+            let rename_old_err = Database::rename_backup(colon_name, "safe").expect_err(&format!(
+                "rename_backup must reject old filename '{colon_name}'"
+            ));
+            assert!(
+                rename_old_err
+                    .to_string()
+                    .contains("Invalid backup filename"),
+                "rename_backup('{colon_name}', 'safe') should fail validation, got: {rename_old_err}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+#[serial]
+fn unix_colon_named_backup_supports_list_restore_rename_and_delete() -> Result<(), AppError> {
+    let _test_home = TestHomeGuard::new();
+    let backup_dir = crate::config::get_app_config_dir().join("backups");
+    std::fs::create_dir_all(&backup_dir).map_err(|e| AppError::io(&backup_dir, e))?;
+
+    // Seed a valid backup snapshot containing a sentinel provider and save it under
+    // legacy colon-containing Unix filenames (e.g. timestamped manual renames).
+    let source = Database::memory()?;
+    {
+        let conn = crate::database::lock_conn!(source.conn);
+        conn.execute(
+            "INSERT INTO providers (id, app_type, name, settings_config, meta)
+             VALUES ('colon-sentinel', 'claude', 'Colon Backup Provider', '{}', '{}')",
+            [],
+        )?;
+    }
+    let seeded_path = source
+        .backup_database_file()?
+        .expect("seeded backup should be created");
+
+    let colon_backup = "上线前-14:30.db";
+    let colon_backup_path = backup_dir.join(colon_backup);
+    std::fs::copy(&seeded_path, &colon_backup_path)
+        .map_err(|e| AppError::io(&colon_backup_path, e))?;
+
+    let colon_delete_target = "上线前-15:45.db";
+    let colon_delete_path = backup_dir.join(colon_delete_target);
+    std::fs::copy(&seeded_path, &colon_delete_path)
+        .map_err(|e| AppError::io(&colon_delete_path, e))?;
+
+    // 1. list_backups includes colon-named Unix backups.
+    let listed = Database::list_backups()?;
+    assert!(
+        listed.iter().any(|entry| entry.filename == colon_backup),
+        "list_backups must include legacy colon-named backup '{colon_backup}'"
+    );
+
+    // 2. restore_from_backup succeeds on colon-named Unix backup.
+    let target = Database::memory()?;
+    target.restore_from_backup(colon_backup)?;
+    {
+        let conn = crate::database::lock_conn!(target.conn);
+        let name: String = conn.query_row(
+            "SELECT name FROM providers WHERE id = 'colon-sentinel' AND app_type = 'claude'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(name, "Colon Backup Provider");
+    }
+
+    // 3. rename_backup can rename a colon-named Unix backup to a clean name,
+    //    while still refusing colons in the new target name.
+    assert!(Database::rename_backup(colon_backup, "still:colon").is_err());
+    let renamed = Database::rename_backup(colon_backup, "before-release-1430")?;
+    assert_eq!(renamed, "before-release-1430.db");
+    assert!(!colon_backup_path.exists());
+    assert!(backup_dir.join(&renamed).exists());
+
+    // 4. delete_backup can delete a colon-named Unix backup.
+    Database::delete_backup(colon_delete_target)?;
+    assert!(!colon_delete_path.exists());
+
+    Ok(())
+}
+
 #[test]
 #[serial]
 fn import_clears_custom_icons_that_fail_validation() -> Result<(), AppError> {
@@ -1307,6 +1474,8 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
                      input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                      total_cost_usd, avg_latency_ms
                  ) VALUES ('2099-01-01', 'claude', 'remote-provider', 'remote-model', 1, 1, 1, 1, 0, 0, '1', 1);
+                 INSERT INTO usage_hourly_rollups (date, hour, app_type, provider_id, request_count, total_tokens)
+                 VALUES ('2099-01-01', 23, 'claude', 'remote-provider', 1, 2);
                  INSERT INTO stream_check_logs (
                      provider_id, provider_name, app_type, status, success, message,
                      response_time_ms, http_status, model_used, retry_count, tested_at
@@ -1345,6 +1514,11 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
         },
     )?;
     assert_eq!(skipped_counts, (0, 0, 0, 0, 0, 0));
+    let exported_hourly: i64 =
+        exported.query_row("SELECT COUNT(*) FROM usage_hourly_rollups", [], |row| {
+            row.get(0)
+        })?;
+    assert_eq!(exported_hourly, 0, "小时用量不能进入同步 payload");
 
     let local_db = Database::memory()?;
     {
@@ -1362,6 +1536,8 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
                      input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
                      total_cost_usd, avg_latency_ms
                  ) VALUES ('2026-03-01', 'claude', 'local-provider', 'claude-3', 7, 7, 700, 350, 0, 0, '0.07', 120);
+                 INSERT INTO usage_hourly_rollups (date, hour, app_type, provider_id, request_count, total_tokens)
+                 VALUES ('2026-03-01', 14, 'claude', 'local-provider', 7, 1050);
                  INSERT INTO stream_check_logs (
                      provider_id, provider_name, app_type, status, success, message,
                      response_time_ms, http_status, model_used, retry_count, tested_at
@@ -1443,6 +1619,26 @@ fn sync_import_preserves_local_only_tables() -> Result<(), AppError> {
             "local-ok".into(),
             42,
         )
+    );
+
+    let hourly = conn
+        .prepare(
+            "SELECT date, hour, app_type, request_count, total_tokens FROM usage_hourly_rollups",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(
+        hourly,
+        vec![("2026-03-01".into(), 14, "claude".into(), 7, 1050)],
+        "同步导入必须保留本机的小时用量"
     );
 
     let live_backup: (String, String) = conn.query_row(
@@ -2454,5 +2650,143 @@ fn maintenance_prunes_logs_even_when_backup_destination_is_invalid() -> Result<(
     let rollups: i64 =
         conn.query_row("SELECT COUNT(*) FROM usage_daily_rollups", [], |r| r.get(0))?;
     assert_eq!((logs, rollups), (0, 1));
+    Ok(())
+}
+
+/// 建一个有内容的主库和一份备份，再把主库的表结构页写坏。返回主库路径和备份文件名。
+fn damaged_db_with_backup(home: &TestHomeGuard) -> (std::path::PathBuf, String) {
+    let db_path = home.path().join(".cc-switch/cc-switch.db");
+    let db = Database::init().unwrap();
+    // The empty sentinel file counts as an old database, so init backed it up.
+    std::fs::remove_dir_all(backups_dir().unwrap()).unwrap();
+    db.set_setting("kept", "from-backup").unwrap();
+    let backup = db.backup_database_file().unwrap().unwrap();
+    db.set_setting("kept", "after-backup").unwrap();
+    db.checkpoint_wal().unwrap();
+    drop(db);
+
+    let mut bytes = std::fs::read(&db_path).unwrap();
+    bytes[100..4096].fill(0xff);
+    std::fs::write(&db_path, bytes).unwrap();
+    let name = backup.file_name().unwrap().to_str().unwrap().to_string();
+    (db_path, name)
+}
+
+#[test]
+#[serial]
+fn damaged_database_is_replaced_by_the_latest_usable_backup() -> Result<(), AppError> {
+    let home = TestHomeGuard::new();
+    let (db_path, good) = damaged_db_with_backup(&home);
+
+    // Newer backups that must be skipped: a damaged one and one from a newer app.
+    let dir = backups_dir()?;
+    std::fs::copy(&db_path, dir.join("newer_damaged.db")).unwrap();
+    std::fs::copy(dir.join(&good), dir.join("newer_schema.db")).unwrap();
+    Connection::open(dir.join("newer_schema.db"))
+        .unwrap()
+        .pragma_update(None, "user_version", crate::database::SCHEMA_VERSION + 1)
+        .unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(dir.join(&good))
+        .and_then(|file| file.set_modified(old))
+        .unwrap();
+
+    let error = Database::init()
+        .err()
+        .expect("damaged database")
+        .to_string();
+    assert!(Database::is_damaged_file_error(&error), "{error}");
+    let backup = Database::latest_usable_backup().expect("usable backup");
+    assert_eq!(backup.filename, good);
+
+    let damaged_bytes = std::fs::read(&db_path).unwrap();
+    let wal_path = db_path.with_extension("db-wal");
+    std::fs::write(&wal_path, b"stale wal").unwrap();
+    let damaged_path = Database::replace_damaged_db_with_backup(&good)?;
+
+    assert_eq!(std::fs::read(&damaged_path).unwrap(), damaged_bytes);
+    assert_eq!(
+        std::fs::read(damaged_path.with_extension("db-wal")).unwrap(),
+        b"stale wal"
+    );
+    assert!(!wal_path.exists());
+    let db = Database::init()?;
+    assert_eq!(db.get_setting("kept")?.as_deref(), Some("from-backup"));
+    Ok(())
+}
+
+#[test]
+#[serial]
+fn damaged_database_stays_in_place_when_the_backup_is_unusable() -> Result<(), AppError> {
+    let home = TestHomeGuard::new();
+    let (db_path, good) = damaged_db_with_backup(&home);
+    let dir = backups_dir()?;
+    std::fs::copy(&db_path, dir.join(&good)).unwrap();
+    let damaged_bytes = std::fs::read(&db_path).unwrap();
+
+    assert!(Database::latest_usable_backup().is_none());
+    assert!(Database::replace_damaged_db_with_backup(&good).is_err());
+    assert_eq!(std::fs::read(&db_path).unwrap(), damaged_bytes);
+    let leftovers = std::fs::read_dir(home.path().join(".cc-switch"))
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.contains("damaged") || name.contains("restore"))
+        .collect::<Vec<_>>();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    Ok(())
+}
+
+#[test]
+fn only_file_damage_counts_as_a_damaged_database() {
+    for error in [
+        "数据库错误: database disk image is malformed",
+        "malformed database schema (providers)",
+        "file is not a database",
+    ] {
+        assert!(Database::is_damaged_file_error(error), "{error}");
+    }
+    for error in [
+        "database is locked",
+        "malformed JSON",
+        "disk I/O error",
+        "数据库版本过新（99）",
+    ] {
+        assert!(!Database::is_damaged_file_error(error), "{error}");
+    }
+}
+
+#[test]
+#[serial]
+fn failed_replacement_puts_the_damaged_database_and_its_wal_back() -> Result<(), AppError> {
+    let home = TestHomeGuard::new();
+    let (db_path, good) = damaged_db_with_backup(&home);
+    let damaged_bytes = std::fs::read(&db_path).unwrap();
+    let wal_path = db_path.with_extension("db-wal");
+    std::fs::write(&wal_path, b"stale wal").unwrap();
+    // A file cannot be renamed onto a non-empty directory on any platform, so the last
+    // sidecar fails. (Windows does allow renaming a directory onto a file.)
+    std::fs::write(db_path.with_extension("db-shm"), b"stale shm").unwrap();
+    let config_dir = db_path.parent().unwrap();
+    let blocked = (0..5)
+        .map(|s| chrono::Local::now() + chrono::Duration::seconds(s))
+        .map(|t| format!("cc-switch.damaged-{}.db-shm", t.format("%Y%m%d_%H%M%S")))
+        .collect::<Vec<_>>();
+    for name in &blocked {
+        std::fs::create_dir(config_dir.join(name)).unwrap();
+        std::fs::write(config_dir.join(name).join("x"), b"in the way").unwrap();
+    }
+
+    assert!(Database::replace_damaged_db_with_backup(&good).is_err());
+
+    assert_eq!(std::fs::read(&db_path).unwrap(), damaged_bytes);
+    assert_eq!(std::fs::read(&wal_path).unwrap(), b"stale wal");
+    let kept = std::fs::read_dir(config_dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.contains("damaged") && !blocked.contains(name))
+        .collect::<Vec<_>>();
+    assert!(kept.is_empty(), "{kept:?}");
     Ok(())
 }

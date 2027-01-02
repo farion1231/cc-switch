@@ -2,7 +2,7 @@
 //!
 //! 提供 Tauri 命令，供前端在供应商表单中获取可用模型列表。
 
-use crate::services::model_fetch::{self, FetchedModel};
+use crate::services::model_fetch::{self, CodexRemoteCatalogProbe, FetchedModel};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,11 +31,14 @@ pub async fn get_agy_models(
     if api_key.is_none() && crate::agy_config::settings_path().exists() {
         crate::agy_config::read_live_settings()?;
     }
-    let path = tokio::task::spawn_blocking(crate::agy_config::real_agy_bin)
+    let path = tokio::task::spawn_blocking(crate::agy_config::agy_bin_for_cc_switch)
         .await
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "Antigravity CLI not found; install agy first".to_string())?;
+        .map_err(|e| e.to_string())??
+        .ok_or_else(|| {
+            "Antigravity CLI is unavailable or disabled; check Apps settings".to_string()
+        })?;
     let mut command = crate::agy_config::background_command(&path);
+    crate::agy_config::isolate_windows_background_exe(&mut command, &path);
     command
         .kill_on_drop(true)
         .env_remove("GEMINI_API_KEY")
@@ -58,7 +61,13 @@ pub async fn get_agy_models(
             }
             Some(dir)
         }
-        None => None,
+        None => {
+            if let Some(dir) = crate::agy_config::override_root_dir() {
+                command.arg(format!("--gemini_dir={}", dir.display()));
+            }
+            crate::agy_config::apply_neutral_current_dir(&mut command);
+            None
+        }
     };
     command.arg("models");
     let output = tokio::time::timeout(std::time::Duration::from_secs(20), command.output())
@@ -178,6 +187,7 @@ fn parse_opencode_models(output: &str) -> Vec<OpenCodeModelRef> {
 ///
 /// 使用 OpenAI 兼容的 GET /v1/models 端点。优先使用 `models_url` 精确覆写；
 /// 否则对 baseURL 生成候选列表（含「剥离 Anthropic 兼容子路径」兜底），按序尝试。
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(rename_all = "camelCase")]
 pub async fn fetch_models_for_config(
     base_url: String,
@@ -187,6 +197,8 @@ pub async fn fetch_models_for_config(
     custom_user_agent: Option<String>,
     api_format: Option<String>,
     request_headers: Option<BTreeMap<String, String>>,
+    include_non_chat_models: Option<bool>,
+    proxy_url: Option<String>,
 ) -> Result<Vec<FetchedModel>, String> {
     // 与转发 / 检测路径共用 parse_custom_user_agent：非法 UA 静默忽略（不阻断取模型）。
     let user_agent = crate::provider::parse_custom_user_agent(custom_user_agent.as_deref())
@@ -200,8 +212,37 @@ pub async fn fetch_models_for_config(
         user_agent,
         api_format.as_deref(),
         request_headers.as_ref(),
+        include_non_chat_models.unwrap_or(false),
+        proxy_url.as_deref(),
     )
     .await
+}
+
+/// 打开 Codex 供应商表单时，按本机 Codex 拉 `{base}/models` 的方式探测。
+#[tauri::command(rename_all = "camelCase")]
+pub async fn probe_codex_remote_model_catalog(
+    base_url: String,
+    api_key: String,
+) -> Result<CodexRemoteCatalogProbe, String> {
+    let client_version = codex_probe_client_version().await;
+    let url = crate::codex_config::codex_models_probe_url_for_base(&base_url, &client_version)
+        .map_err(|error| error.to_string())?;
+    Ok(model_fetch::probe_codex_remote_model_catalog(&url, &api_key, &client_version).await)
+}
+
+/// 本机 Codex CLI 的版本。探测请求的 `client_version` 用它，和 Codex 自己发的一致。
+async fn codex_probe_client_version() -> String {
+    tokio::task::spawn_blocking(|| {
+        crate::commands::local_tool_version("codex").filter(|version| {
+            crate::services::provider::codex_official_models::usable_version(version)
+        })
+    })
+    .await
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| {
+        crate::proxy::providers::codex_oauth_auth::CODEX_OAUTH_CLIENT_VERSION.to_string()
+    })
 }
 
 #[cfg(test)]

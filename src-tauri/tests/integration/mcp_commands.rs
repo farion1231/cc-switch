@@ -55,6 +55,44 @@ fn deleting_enabled_agy_mcp_removes_its_native_entry() {
 }
 
 #[test]
+fn toggling_agy_on_codex_dynamic_auth_mcp_drops_unsupported_fields_only_from_the_native_entry() {
+    let _guard = test_mutex().lock().unwrap_or_else(|e| e.into_inner());
+    reset_test_fs();
+    let state = create_test_state().unwrap();
+    let server: McpServer = serde_json::from_value(json!({
+        "id": "codex-helper",
+        "name": "Codex Helper",
+        "server": {
+            "url": "https://example.test/mcp",
+            "http_headers_helper": "/usr/local/bin/python3 /path/to/helper.py",
+            "enabled_tools": ["read"]
+        },
+        "apps": { "codex": true, "agy": false }
+    }))
+    .unwrap();
+    state.db.save_mcp_server(&server).unwrap();
+
+    McpService::toggle_app(&state, "codex-helper", AppType::Agy, true).unwrap();
+
+    let stored = state.db.get_all_mcp_servers().unwrap();
+    assert!(stored["codex-helper"].apps.agy);
+    // 库里的共享规范不动，Codex 照常使用
+    assert_eq!(stored["codex-helper"].server, server.server);
+    let native: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(ensure_test_home().join(".gemini/config/mcp_config.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        native["mcpServers"]["codex-helper"],
+        json!({
+            "url": "https://example.test/mcp",
+            "enabledTools": ["read"],
+            "disabled": false
+        })
+    );
+}
+
+#[test]
 fn mcode_import_ignores_native_metadata_and_continues_after_conflicts() {
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
@@ -878,6 +916,9 @@ command = "echo"
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1033,6 +1074,9 @@ fn set_mcp_enabled_for_codex_writes_live_config() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1108,6 +1152,9 @@ fn enabling_codex_mcp_skips_when_codex_dir_missing() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1163,6 +1210,9 @@ fn upsert_mcp_server_disabling_app_removes_from_claude_live_config() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1207,6 +1257,9 @@ fn upsert_mcp_server_disabling_app_removes_from_claude_live_config() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1398,6 +1451,9 @@ fn enabling_gemini_mcp_skips_when_gemini_dir_missing() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1463,6 +1519,9 @@ fn enabling_claude_mcp_skips_when_claude_config_absent() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1528,6 +1587,9 @@ fn explicit_default_claude_dir_keeps_default_split_mcp_path() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1594,6 +1656,9 @@ fn custom_claude_dir_writes_mcp_inside_config_dir() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1683,6 +1748,9 @@ fn custom_claude_dir_sync_does_not_copy_default_profile() {
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1777,6 +1845,9 @@ fn sync_all_enabled_removes_known_disabled_but_preserves_unknown_live_entries() 
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1809,6 +1880,9 @@ fn sync_all_enabled_removes_known_disabled_but_preserves_unknown_live_entries() 
                 kimi: false,
                 copilot: false,
                 codebuddy: false,
+                zcode: false,
+                qoder: false,
+                stepcode: false,
                 dsh: false,
                 workbuddy: false,
                 pi: false,
@@ -1864,7 +1938,10 @@ fn resync_targets_default_to_managed_apps_and_reject_unsupported() {
             "omp",
             "copilot",
             "workbuddy",
-            "codebuddy"
+            "codebuddy",
+            "zcode",
+            "qoder",
+            "stepcode"
         ]
     );
     assert_eq!(McpService::resync_targets(Some(&[])).unwrap(), all);
@@ -2076,4 +2153,103 @@ fn concurrent_toggles_keep_every_server_in_live_config() {
     let written = live["mcpServers"].as_object().expect("mcpServers object");
     let missing: Vec<&String> = ids.iter().filter(|id| !written.contains_key(*id)).collect();
     assert!(missing.is_empty(), "lost concurrent toggles: {missing:?}");
+}
+
+/// ZCode 和 Kimi Code 等应用一样先写 `cli/config.json`、成功才入库：文件坏了时
+/// 开关和删除都报错，库里保持原样，界面才能按原值重试。
+#[test]
+fn zcode_mcp_writes_file_before_db_and_write_failure_keeps_db() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let path = ensure_test_home().join(".zcode/cli/config.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, json!({"hooks": {"keep": true}}).to_string()).unwrap();
+    let state = create_test_state().unwrap();
+
+    let server: McpServer = serde_json::from_value(
+        json!({"id":"demo","name":"Demo","server":{"type":"stdio","command":"node"},"apps":{"zcode":true}}),
+    )
+    .unwrap();
+    McpService::upsert_server(&state, server.clone()).unwrap();
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(written["mcp"]["servers"]["demo"]["command"], "node");
+    assert_eq!(written["mcp"]["servers"]["demo"]["enabled"], true);
+    assert_eq!(written["hooks"]["keep"], true);
+
+    fs::write(&path, "invalid json").unwrap();
+    assert!(McpService::toggle_app(&state, &server.id, AppType::ZCode, false).is_err());
+    assert!(
+        state.db.get_all_mcp_servers().unwrap()[&server.id]
+            .apps
+            .zcode
+    );
+    assert!(McpService::delete_server(&state, &server.id).is_err());
+    assert!(state
+        .db
+        .get_all_mcp_servers()
+        .unwrap()
+        .contains_key(&server.id));
+
+    fs::write(
+        &path,
+        json!({"hooks": {"keep": true}, "mcp": {"servers": {"demo": {"type": "stdio", "command": "node", "enabled": true}}}})
+            .to_string(),
+    )
+    .unwrap();
+    assert!(McpService::delete_server(&state, &server.id).unwrap());
+    let written: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(written["mcp"]["servers"].get("demo").is_none());
+    assert_eq!(written["hooks"]["keep"], true);
+}
+
+/// 用户在 ZCode 里给条目设的选项（共用进程、超时）不归 CC Switch 管：切换供应商时顺带
+/// 重写 MCP、在 CC Switch 里改连接，都不能把它们清掉。
+#[test]
+fn zcode_mcp_rewrites_keep_options_set_in_zcode() {
+    let _guard = test_mutex().lock().unwrap();
+    reset_test_fs();
+    let path = ensure_test_home().join(".zcode/cli/config.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let read = || -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap()
+    };
+    let state = create_test_state().unwrap();
+    let server = |spec: serde_json::Value| -> McpServer {
+        serde_json::from_value(
+            json!({"id":"demo","name":"Demo","server":spec,"apps":{"zcode":true}}),
+        )
+        .unwrap()
+    };
+    McpService::upsert_server(
+        &state,
+        server(json!({"type":"stdio","command":"node","args":["a.js"],"timeout":30})),
+    )
+    .unwrap();
+
+    let mut live = read();
+    live["mcp"]["servers"]["demo"]["isolation"] = json!("shared");
+    live["mcp"]["servers"]["demo"]["timeout"] = json!(90);
+    fs::write(&path, live.to_string()).unwrap();
+
+    McpService::sync_enabled_for_app(&state, &AppType::ZCode).unwrap();
+    assert_eq!(read(), live, "re-projection changes nothing");
+
+    // 在 CC Switch 里保存：写明了的 timeout 以这里为准，连接整组替换，没写的保留。
+    McpService::upsert_server(
+        &state,
+        server(json!({"type":"http","url":"https://mcp.example/mcp","timeout":60})),
+    )
+    .unwrap();
+    assert_eq!(
+        read()["mcp"]["servers"]["demo"],
+        json!({
+            "type": "http",
+            "url": "https://mcp.example/mcp",
+            "timeout": 60,
+            "enabled": true,
+            "isolation": "shared"
+        })
+    );
 }

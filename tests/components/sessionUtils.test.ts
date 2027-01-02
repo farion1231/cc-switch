@@ -30,7 +30,8 @@ describe("session utils", () => {
     const keyCard = agy(
       `C:\\Users\\u\\.cc-switch\\agy\\p\\antigravity-cli\\brain\\aaa-1\\${log}`,
     );
-    const ide = agy(`/home/u/.gemini/antigravity/brain/aaa-1/${log}`);
+    const desktop = agy(`/home/u/.gemini/antigravity/brain/aaa-1/${log}`);
+    const ide = agy(`/home/u/.gemini/antigravity-ide/brain/aaa-1/${log}`);
     const acp = agy(`/home/u/.gemini/antigravity-acp/brain/aaa-1/${log}`);
     const t3Acp = agy(
       `/home/u/.t3/userdata/providers/antigravity/abc123/antigravity-acp/brain/aaa-1/${log}`,
@@ -38,12 +39,23 @@ describe("session utils", () => {
     const t3AcpWin = agy(
       `C:\\Users\\u\\.t3\\userdata\\providers\\antigravity\\abc123\\antigravity-acp\\brain\\aaa-1\\${log}`,
     );
+    const orcaWin = agy(
+      `C:\\Users\\u\\AppData\\Roaming\\orca\\agy-sessions\\0123456789abcdef0123456789abcdef\\brain\\aaa-1\\${log}`,
+    );
     const indexOnly = agy();
 
     expect(canDeleteSession(cli)).toBe(true);
     expect(canDeleteSession(keyCard)).toBe(true);
     expect(nativeDeleteHintKey(cli)).toBeUndefined();
-    for (const session of [ide, acp, t3Acp, t3AcpWin, indexOnly]) {
+    for (const session of [
+      desktop,
+      ide,
+      acp,
+      t3Acp,
+      t3AcpWin,
+      orcaWin,
+      indexOnly,
+    ]) {
       expect(canDeleteSession(session)).toBe(false);
       expect(nativeDeleteHintKey(session)).toBe("sessionManager.agyDeleteHint");
     }
@@ -54,6 +66,76 @@ describe("session utils", () => {
         sourcePath: "/x",
       }),
     ).toBe(false);
+    // 后端拒绝删除 ZCode 会话（历史和用量记录在它自己的 db.sqlite 里）
+    const zcode = {
+      providerId: "zcode",
+      sessionId: "s",
+      sourcePath: "zcode:s",
+    };
+    expect(canDeleteSession(zcode)).toBe(false);
+    expect(nativeDeleteHintKey(zcode)).toBe("sessionManager.zcodeDeleteHint");
+    // OpenClaw：数据库里的会话只能在 OpenClaw 删，旧版 JSONL 会话仍可在这里删
+    const openclaw = (sourcePath: string) => ({
+      providerId: "openclaw",
+      sessionId: "s",
+      sourcePath,
+    });
+    const stored = openclaw(
+      "openclaw-sqlite:/home/u/.openclaw/agents/main/agent/openclaw-agent.sqlite:s",
+    );
+    expect(canDeleteSession(stored)).toBe(false);
+    expect(nativeDeleteHintKey(stored)).toBe(
+      "sessionManager.openclawDeleteHint",
+    );
+    expect(
+      canDeleteSession(
+        openclaw("/home/u/.openclaw/agents/main/sessions/s.jsonl"),
+      ),
+    ).toBe(true);
+    // Grok Build 2.x：CLI（agent-host）可删，桌面版（agent-host-daemon）只能在 Grok Build 删；
+    // 1.x 的 summary.json 会话仍可删；未知 2.x 路径按桌面版口径保守禁用
+    const grokbuild = (sourcePath: string) => ({
+      providerId: "grokbuild",
+      sessionId: "s",
+      sourcePath,
+    });
+    const grokDesktopHost = grokbuild(
+      "grokbuild-sqlite:/home/u/.grok/agent-host-daemon/sessions/s/session.sqlite#s",
+    );
+    expect(canDeleteSession(grokDesktopHost)).toBe(false);
+    expect(nativeDeleteHintKey(grokDesktopHost)).toBe(
+      "sessionManager.grokBuildHostDeleteHint",
+    );
+    const grokCliHost = grokbuild(
+      "grokbuild-sqlite:/home/u/.grok/agent-host/sessions/s/session.sqlite#s",
+    );
+    expect(canDeleteSession(grokCliHost)).toBe(true);
+    expect(nativeDeleteHintKey(grokCliHost)).toBeUndefined();
+    // Windows 盘符路径同样区分 CLI 与桌面版
+    expect(
+      canDeleteSession(
+        grokbuild(
+          "grokbuild-sqlite:C:\\Users\\u\\.grok\\agent-host\\sessions\\s\\session.sqlite#s",
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      canDeleteSession(
+        grokbuild(
+          "grokbuild-sqlite:C:\\Users\\u\\.grok\\agent-host-daemon\\sessions\\s\\session.sqlite#s",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      canDeleteSession(
+        grokbuild("grokbuild-sqlite:/unknown/path/sessions/s/session.sqlite#s"),
+      ),
+    ).toBe(false);
+    expect(
+      canDeleteSession(
+        grokbuild("/home/u/.grok/sessions/encoded/s/summary.json"),
+      ),
+    ).toBe(true);
   });
 
   it("groups sessions by project directory, newest group first and unknown last", () => {

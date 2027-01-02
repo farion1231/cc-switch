@@ -148,8 +148,12 @@ const SYNC_SKIP_TABLES: &[&str] = &[
     "provider_health",
     "proxy_live_backup",
     "usage_daily_rollups",
+    "usage_hourly_rollups",
     "session_log_sync",
     "session_usage_dedup",
+    "agent_activity_daily",
+    "agent_activity_seen",
+    "agent_activity_sync",
 ];
 
 /// Tables whose local data is preserved from the live database during WebDAV import.
@@ -159,8 +163,12 @@ const SYNC_PRESERVE_TABLES: &[&str] = &[
     "stream_check_logs",
     "proxy_live_backup",
     "usage_daily_rollups",
+    "usage_hourly_rollups",
     "session_log_sync",
     "session_usage_dedup",
+    "agent_activity_daily",
+    "agent_activity_seen",
+    "agent_activity_sync",
 ];
 
 /// A database backup entry for the UI
@@ -217,7 +225,7 @@ impl Database {
             fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
         }
 
-        crate::config::atomic_write(target_path, dump.as_bytes())
+        crate::config::atomic_write_private(target_path, dump.as_bytes())
     }
 
     /// 从 SQL 文件导入，返回生成的备份 ID（若无备份则为空字符串）
@@ -593,12 +601,13 @@ impl Database {
             log::warn!("Periodic rollup_and_prune failed: {e}");
         }
         // Also reclaim pages left by deletions before the last shutdown.
-        {
-            let conn = lock_conn!(self.conn);
-            if let Err(e) = Self::incremental_vacuum_on_conn(&conn) {
-                log::warn!("Periodic incremental vacuum failed: {e}");
-            }
+        if let Err(e) = Self::incremental_vacuum_in_batches(&self.conn, || {
+            // Give queued foreground work a chance to acquire the connection.
+            std::thread::sleep(Duration::from_millis(1));
+        }) {
+            log::warn!("Periodic incremental vacuum failed: {e}");
         }
+        self.shrink_memory();
 
         backup_result
     }
@@ -1240,6 +1249,30 @@ impl Database {
         self.restore_from_backup_with_hook(filename, |_| Ok(()))
     }
 
+    /// Validate that a backup filename is a single normal `.db` filename with no path
+    /// separators, traversal segments, NULs, or (on Windows) drive prefixes / NTFS stream colons.
+    fn validate_backup_filename(filename: &str) -> Result<(), AppError> {
+        let mut components = Path::new(filename).components();
+        let is_single_normal = matches!(
+            (components.next(), components.next()),
+            (Some(std::path::Component::Normal(part)), None) if part == filename
+        );
+        if !is_single_normal
+            || filename.contains("..")
+            || filename.contains('/')
+            || filename.contains('\\')
+            || (cfg!(windows) && filename.contains(':'))
+            || filename.contains('\0')
+            || !filename.ends_with(".db")
+            || filename == ".db"
+        {
+            return Err(AppError::InvalidInput(
+                "Invalid backup filename".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
     fn restore_from_backup_with_hook<F>(
         &self,
         filename: &str,
@@ -1248,16 +1281,8 @@ impl Database {
     where
         F: FnOnce(Option<&Path>) -> Result<(), AppError>,
     {
-        // Security: validate filename to prevent path traversal
-        if filename.contains("..")
-            || filename.contains('/')
-            || filename.contains('\\')
-            || !filename.ends_with(".db")
-        {
-            return Err(AppError::InvalidInput(
-                "Invalid backup filename".to_string(),
-            ));
-        }
+        // Security: validate filename to prevent path traversal and drive-relative paths
+        Self::validate_backup_filename(filename)?;
 
         let backup_file_guard = lock_backup_file_operations();
         let backup_dir = get_app_config_dir().join("backups");
@@ -1322,18 +1347,126 @@ impl Database {
         Ok(safety_id)
     }
 
+    /// 初始化报的错是不是「库文件本身损坏」。比对的是 SQLite 的固定英文错误文本：
+    /// `AppError::Database` 只留下了文本，没有错误码。
+    pub(crate) fn is_damaged_file_error(error: &str) -> bool {
+        [
+            "database disk image is malformed",
+            "malformed database schema",
+            "file is not a database",
+        ]
+        .iter()
+        .any(|text| error.contains(text))
+    }
+
+    /// 最新的一份能用的备份：文件完整、有必需的表、版本不高于本应用。
+    pub(crate) fn latest_usable_backup() -> Option<BackupEntry> {
+        let backups = Self::list_backups()
+            .map_err(|e| log::warn!("读取数据库备份列表失败: {e}"))
+            .ok()?;
+        let _backup_file_guard = lock_backup_file_operations();
+        let backup_dir = get_app_config_dir().join("backups");
+        backups.into_iter().find(|entry| {
+            Self::validate_backup_filename(&entry.filename)
+                .and_then(|()| Self::open_usable_backup(&backup_dir.join(&entry.filename)))
+                .map_err(|e| log::warn!("跳过不能用的数据库备份 {}: {e}", entry.filename))
+                .is_ok()
+        })
+    }
+
+    fn open_usable_backup(path: &Path) -> Result<Connection, AppError> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| AppError::Database(e.to_string()))?;
+        Self::validate_sqlite_integrity(&conn)?;
+        Self::validate_imported_schema(&conn)?;
+        let version = Self::get_user_version(&conn)?;
+        if version > super::SCHEMA_VERSION {
+            return Err(AppError::Database(format!("数据库版本过新（{version}）")));
+        }
+        Ok(conn)
+    }
+
+    /// 启动时主库损坏、打不开，用一份备份换掉它。[`Self::restore_from_backup`] 要先有
+    /// 打开的主库，这时用不了。损坏的库连同 `-wal` 等旁路文件换个名字留在原目录，返回
+    /// 它的新路径；中途失败则恢复原样。调用时不能有打开着主库的连接。
+    pub(crate) fn replace_damaged_db_with_backup(filename: &str) -> Result<PathBuf, AppError> {
+        Self::validate_backup_filename(filename)?;
+        let _backup_file_guard = lock_backup_file_operations();
+        let config_dir = get_app_config_dir();
+        let db_path = config_dir.join("cc-switch.db");
+
+        let source_conn = Self::open_usable_backup(&config_dir.join("backups").join(filename))?;
+        let staged = Builder::new()
+            .prefix(".cc-switch-restore-")
+            .suffix(".tmp")
+            .tempfile_in(&config_dir)
+            .map_err(|e| AppError::io(&config_dir, e))?
+            .into_temp_path();
+        let mut staged_conn =
+            Connection::open(&staged).map_err(|e| AppError::Database(e.to_string()))?;
+        {
+            let backup = Backup::new(&source_conn, &mut staged_conn)
+                .map_err(|e| AppError::Database(e.to_string()))?;
+            Self::complete_backup(&backup, "读取数据库备份")?;
+        }
+        Self::validate_sqlite_integrity(&staged_conn)?;
+        staged_conn
+            .close()
+            .map_err(|(_, e)| AppError::Database(format!("关闭数据库恢复暂存文件失败: {e}")))?;
+
+        let base_id = format!("cc-switch.damaged-{}", Local::now().format("%Y%m%d_%H%M%S"));
+        let damaged_path = Self::next_available_backup_path(&config_dir, &base_id, &mut 0);
+        // 主库留到最后一步才被原子替换，中途退出也不会缺主库、被下次启动当成新安装。
+        fs::hard_link(&db_path, &damaged_path)
+            .or_else(|_| fs::copy(&db_path, &damaged_path).map(|_| ()))
+            .map_err(|e| {
+                let _ = fs::remove_file(&damaged_path);
+                AppError::io(&damaged_path, e)
+            })?;
+        let with_suffix = |path: &Path, suffix: &str| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(suffix);
+            PathBuf::from(name)
+        };
+        // 旧的 -wal 必须先移走，留下来会被 SQLite 当成新库的日志。
+        let mut moved = Vec::new();
+        let replace = || -> Result<(), AppError> {
+            for suffix in SQLITE_SIDECAR_SUFFIXES {
+                let from = with_suffix(&db_path, suffix);
+                let to = with_suffix(&damaged_path, suffix);
+                match fs::rename(&from, &to) {
+                    Ok(()) => moved.push((from, to)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(AppError::io(&from, e)),
+                }
+            }
+            staged
+                .persist(&db_path)
+                .map_err(|e| AppError::io(&db_path, e.error))
+        };
+        if let Err(e) = replace() {
+            for (from, to) in &moved {
+                if let Err(undo) = fs::rename(to, from) {
+                    log::error!("把 {} 改回原名失败: {undo}", to.display());
+                }
+            }
+            let _ = fs::remove_file(&damaged_path);
+            return Err(e);
+        }
+        log::info!(
+            "已用备份 {filename} 换掉损坏的数据库，原文件保留为 {}",
+            damaged_path.display()
+        );
+        Ok(damaged_path)
+    }
+
     /// Rename a backup file. Returns the new filename.
     pub fn rename_backup(old_filename: &str, new_name: &str) -> Result<String, AppError> {
-        // Validate old filename (path traversal + .db suffix)
-        if old_filename.contains("..")
-            || old_filename.contains('/')
-            || old_filename.contains('\\')
-            || !old_filename.ends_with(".db")
-        {
-            return Err(AppError::InvalidInput(
-                "Invalid backup filename".to_string(),
-            ));
-        }
+        // Validate old filename (path traversal, drive prefix, + .db suffix)
+        Self::validate_backup_filename(old_filename)?;
 
         // Clean new name
         let trimmed = new_name.trim();
@@ -1345,16 +1478,22 @@ impl Database {
 
         // Length limit (without .db suffix)
         let name_part = trimmed.strip_suffix(".db").unwrap_or(trimmed);
+        if name_part.is_empty() {
+            return Err(AppError::InvalidInput(
+                "New name cannot be empty".to_string(),
+            ));
+        }
         if name_part.len() > 100 {
             return Err(AppError::InvalidInput(
                 "Name too long (max 100 characters)".to_string(),
             ));
         }
 
-        // Prevent path traversal in new name
+        // Prevent path traversal, drive-relative colons, and NUL bytes in new name
         if name_part.contains("..")
             || name_part.contains('/')
             || name_part.contains('\\')
+            || name_part.contains(':')
             || name_part.contains('\0')
         {
             return Err(AppError::InvalidInput(
@@ -1363,6 +1502,7 @@ impl Database {
         }
 
         let new_filename = format!("{name_part}.db");
+        Self::validate_backup_filename(&new_filename)?;
 
         let _backup_file_guard = lock_backup_file_operations();
         let backup_dir = get_app_config_dir().join("backups");
@@ -1388,16 +1528,8 @@ impl Database {
 
     /// Delete a backup file permanently.
     pub fn delete_backup(filename: &str) -> Result<(), AppError> {
-        // Validate filename (path traversal + .db suffix)
-        if filename.contains("..")
-            || filename.contains('/')
-            || filename.contains('\\')
-            || !filename.ends_with(".db")
-        {
-            return Err(AppError::InvalidInput(
-                "Invalid backup filename".to_string(),
-            ));
-        }
+        // Validate filename (path traversal, drive prefix, + .db suffix)
+        Self::validate_backup_filename(filename)?;
 
         let backup_file_guard = lock_backup_file_operations();
         let backup_path = get_app_config_dir().join("backups").join(filename);

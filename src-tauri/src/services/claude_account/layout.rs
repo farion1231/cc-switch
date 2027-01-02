@@ -7,6 +7,10 @@
 //! - `.no-browser`（Windows，不存在的文件）是授权中心关了「登录时自动打开浏览器」时交给
 //!   Claude Code 的 `BROWSER`：让它打不开浏览器，只打印链接。
 //!
+//! 切卡时默认槽位里原来的登录不是 CC Switch 的账号时，收进暂存目录
+//! `<app_config_dir>/claude-login-stash/<key 的 sha256 前 16 位>/config/`（[`stash_dir`]）：
+//! 只为不丢掉这份登录、切换失败时能换回去，不进账号表，界面上也不显示。
+//!
 //! macOS 上 Claude Code 把登录存在钥匙串 `Claude Code-credentials-<后缀>`，后缀是
 //! `CLAUDE_CONFIG_DIR` 原字符串（NFC）的 sha256 前 8 位。删账号时按同样的算法找到它。
 
@@ -17,6 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::error::AppError;
 
 const ROOT_DIRNAME: &str = "claude-accounts";
+const STASH_DIRNAME: &str = "claude-login-stash";
 const CONFIG_DIRNAME: &str = "config";
 #[cfg(unix)]
 pub const OPENER_FILENAME: &str = ".open-url";
@@ -37,6 +42,41 @@ pub fn account_home(data_dir: &Path, local_id: &str) -> PathBuf {
 /// 一个账号的 `CLAUDE_CONFIG_DIR`。
 pub fn config_dir(data_dir: &Path, local_id: &str) -> PathBuf {
     account_home(data_dir, local_id).join(CONFIG_DIRNAME)
+}
+
+/// 暂存登录的根目录。
+pub fn stash_root(data_dir: &Path) -> PathBuf {
+    data_dir.join(STASH_DIRNAME)
+}
+
+/// 没收录的登录（账号 key 是 `account_key`）的暂存槽位：`<暂存根>/<key 的 sha256 前 16 位>/config`。
+/// 位置由 key 算出，不另记索引；同一个号再被换下来时用同一个目录。
+pub fn stash_dir(data_dir: &Path, account_key: &str) -> PathBuf {
+    let digest = Sha256::digest(account_key.as_bytes());
+    let name: String = digest
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    stash_root(data_dir).join(name).join(CONFIG_DIRNAME)
+}
+
+/// `dir` 是不是某个暂存槽位（[`stash_dir`] 的样子）。
+pub fn is_stash_dir(data_dir: &Path, dir: &Path) -> bool {
+    let Ok(rest) = dir.strip_prefix(stash_root(data_dir)) else {
+        return false;
+    };
+    let mut parts = rest.components();
+    matches!(
+        (parts.next(), parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(name)), Some(config), None)
+            if name.len() == 16
+                && name
+                    .to_string_lossy()
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                && config.as_os_str() == CONFIG_DIRNAME
+    )
 }
 
 /// 新账号的本机 id：32 位小写 hex，只用作目录名。
@@ -203,6 +243,29 @@ mod tests {
                 .join("not-hex")
                 .join("config")
                 .to_string_lossy()
+        ));
+    }
+
+    #[test]
+    fn stash_dir_is_stable_per_account_and_recognized() {
+        let data = Path::new("/data/.cc-switch");
+        let dir = stash_dir(data, "acc:org");
+        assert_eq!(dir, stash_dir(data, "acc:org"));
+        assert_ne!(dir, stash_dir(data, "other:org"));
+        assert!(dir.starts_with(stash_root(data)));
+        assert!(is_stash_dir(data, &dir));
+        // 账号目录、暂存根本身、嵌套目录、别的数据目录都不算
+        assert!(!is_stash_dir(
+            data,
+            &config_dir(data, "0123456789abcdef0123456789abcdef")
+        ));
+        assert!(!is_stash_dir(data, &stash_root(data)));
+        assert!(!is_stash_dir(data, dir.parent().unwrap()));
+        assert!(!is_stash_dir(data, &dir.join("nested")));
+        assert!(!is_stash_dir(Path::new("/elsewhere"), &dir));
+        assert!(!is_stash_dir(
+            data,
+            &stash_root(data).join("..").join("config")
         ));
     }
 

@@ -78,6 +78,10 @@ const PROVIDER_KEYS: &[&str] = &[
     "hasBearerTokenProvider",
 ];
 
+/// Copilot 认的供应商类型。表单只能新建前三种；`google`、`winml`（1.0.112 起）是用户在
+/// Copilot 里自己加的，卡片要能照常编辑。
+const PROVIDER_TYPES: &[&str] = &["openai", "azure", "anthropic", "google", "winml"];
+
 /// Copilot 认的模型条目键（additionalProperties: false）。
 const MODEL_KEYS: &[&str] = &[
     "id",
@@ -98,9 +102,14 @@ const MAX_CARD_ID_CHARS: usize = 64;
 
 /// 进程内串行化 `providers.json` 的读改写。
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static VSCODE_SYNC_FAILURE: Mutex<Option<(crate::copilot_vscode::SyncSettings, String)>> =
+    Mutex::new(None);
 
-/// `~/.copilot`；设置了 `COPILOT_HOME` 时跟随它（CC Switch 进程需要继承这个环境变量）。
+/// Copilot 配置目录：优先使用设置里的 `copilot_config_dir`，其次 `COPILOT_HOME`，默认 `~/.copilot`。
 pub fn copilot_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Copilot) {
+        return dir;
+    }
     std::env::var_os("COPILOT_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -602,9 +611,9 @@ fn validate_system_message(message: &Map<String, Value>, model: &str) -> Result<
 /// token 上限是 0..=u32::MAX 的整数（Copilot 1.0.107 实测：`128000.5` 整个起不来，`0` 和
 /// `128000.0` 都认）。这些违反了 Copilot 会整个起不来，所以对整份文档都查。
 ///
-/// 未知字段 Copilot 运行时并不拒绝（实测），别人（Copilot 自己、用户、更新版本的 Copilot）
-/// 写的条目里有我们不认识的字段不能挡住写入；只对 `own`（CC Switch 这张卡）的条目查，
-/// 免得把拼错的字段写进去。
+/// 未知字段和 `type`、`wireApi`、`transport` 的未知取值 Copilot 启动时并不拒绝（1.0.129
+/// 实测），别人（Copilot 自己、用户、更新版本的 Copilot）写的条目里有我们不认识的不能挡住
+/// 写入；只对 `own`（CC Switch 这张卡）的条目查，免得把拼错的写进去。
 pub(crate) fn validate_document(document: &Value, own: Option<&str>) -> Result<(), AppError> {
     let obj = document.as_object().ok_or_else(|| {
         document_error(
@@ -655,6 +664,9 @@ pub(crate) fn validate_document(document: &Value, own: Option<&str>) -> Result<(
         let where_en = format!("provider \"{name}\"");
         if own == Some(name) {
             check_unknown_keys(entry, &where_, PROVIDER_KEYS)?;
+            check_enum(entry, &where_en, "type", PROVIDER_TYPES)?;
+            check_enum(entry, &where_en, "wireApi", &["completions", "responses"])?;
+            check_enum(entry, &where_en, "transport", &["http", "websockets"])?;
         }
         if name.contains('/') {
             return Err(document_error(
@@ -668,9 +680,6 @@ pub(crate) fn validate_document(document: &Value, own: Option<&str>) -> Result<(
                 format!("Duplicate {where_en}"),
             ));
         }
-        check_enum(entry, &where_en, "type", &["openai", "azure", "anthropic"])?;
-        check_enum(entry, &where_en, "wireApi", &["completions", "responses"])?;
-        check_enum(entry, &where_en, "transport", &["http", "websockets"])?;
         if entry.get("transport").and_then(Value::as_str) == Some("websockets")
             && entry.get("wireApi").and_then(Value::as_str) != Some("responses")
         {
@@ -1181,7 +1190,7 @@ pub(crate) fn save_and_commit<T>(
 ) -> Result<T, AppError> {
     let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = providers_path();
-    transact(
+    let result = transact(
         &path,
         |before| {
             // 只有这家在文件里时才可能是默认：不在时不读 settings.json（它坏了也不挡删除
@@ -1196,7 +1205,9 @@ pub(crate) fn save_and_commit<T>(
             Ok((after != *before).then_some(after))
         },
         commit,
-    )
+    )?;
+    sync_vscode_after_save();
+    Ok(result)
 }
 
 /// 「添加」：文件里还没有这家时写进去；已经有了就是 Copilot 或用户的，原样保留（同 Kimi）。
@@ -1207,7 +1218,7 @@ pub(crate) fn add_and_commit<T>(
 ) -> Result<T, AppError> {
     let _guard = crate::sync_utils::lock_file_operation(&WRITE_LOCK);
     let path = providers_path();
-    transact(
+    let result = transact(
         &path,
         |before| {
             if provider_names(before).contains(id) {
@@ -1216,7 +1227,112 @@ pub(crate) fn add_and_commit<T>(
             apply_provider(before, id, Some(settings), true).map(Some)
         },
         commit,
-    )
+    )?;
+    sync_vscode_after_save();
+    Ok(result)
+}
+
+/// CLI persistence has already committed. Projection failures are reported
+/// separately so a VS Code profile cannot roll back a successful CLI operation.
+fn sync_vscode_after_save() {
+    if let Err(error) = sync_vscode_locked() {
+        log::warn!("Copilot CLI saved; VS Code model synchronization pending: {error}");
+    }
+}
+
+fn sync_vscode_locked() -> Result<(), AppError> {
+    let options = crate::settings::get_settings().copilot_vscode;
+    if !options.enabled {
+        *VSCODE_SYNC_FAILURE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = None;
+        return Ok(());
+    }
+    let path = providers_path();
+    let result = read_providers(&path).and_then(|document| {
+        crate::copilot_vscode::apply(&options, &options, &document, || {
+            if read_providers(&path)? != document {
+                return Err(external_change(&path));
+            }
+            Ok(())
+        })
+    });
+    *VSCODE_SYNC_FAILURE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = result
+        .as_ref()
+        .err()
+        .map(|error| (options, error.to_string()));
+    result
+}
+
+pub(crate) fn vscode_sync_status() -> Result<crate::copilot_vscode::SyncStatus, AppError> {
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|e| AppError::Message(e.to_string()))?;
+    let options = crate::settings::get_settings().copilot_vscode;
+    if !options.enabled {
+        return Ok(Default::default());
+    }
+    let status = read_providers(&providers_path())
+        .and_then(|document| crate::copilot_vscode::inspect(&options, &document));
+    let mut status = match status {
+        Ok(status) => status,
+        Err(error) => crate::copilot_vscode::SyncStatus {
+            pending: true,
+            error: Some(error.to_string()),
+        },
+    };
+    let mut failure = VSCODE_SYNC_FAILURE
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if !status.pending {
+        *failure = None;
+    } else if status.error.is_none() {
+        if let Some((failed_options, message)) = failure.as_ref() {
+            if failed_options == &options {
+                status.error = Some(message.clone());
+            }
+        }
+    }
+    Ok(status)
+}
+
+pub(crate) fn save_vscode_settings<T>(
+    previous: &crate::copilot_vscode::SyncSettings,
+    next: &crate::copilot_vscode::SyncSettings,
+    commit: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    if previous == next {
+        return commit();
+    }
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|e| AppError::Message(e.to_string()))?;
+    let document = if next.enabled {
+        read_providers(&providers_path())?
+    } else {
+        json!({})
+    };
+    let result = crate::copilot_vscode::apply(previous, next, &document, || {
+        if next.enabled && read_providers(&providers_path())? != document {
+            return Err(external_change(&providers_path()));
+        }
+        commit()
+    });
+    if result.is_ok() {
+        *VSCODE_SYNC_FAILURE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = None;
+    }
+    result
+}
+
+pub(crate) fn sync_vscode() -> Result<(), AppError> {
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|e| AppError::Message(e.to_string()))?;
+    sync_vscode_locked()
 }
 
 /// 旧版（PR 期间）自带模型卡的 `{env: {COPILOT_PROVIDER_*, COPILOT_MODEL}}` 转成新形状；
@@ -1324,6 +1440,9 @@ pub(crate) fn prepare_launch(id: &str, settings: &Value) -> Result<CopilotLaunch
     validate_provider(id, settings)?;
     let mut env: Vec<(&'static str, Option<String>)> =
         BYOK_ENV_KEYS.iter().map(|key| (*key, None)).collect();
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Copilot) {
+        env.push(("COPILOT_HOME", Some(dir.to_string_lossy().into_owned())));
+    }
     if !is_byok_settings(settings) {
         let projection = CopilotProjection::of(settings);
         return Ok(CopilotLaunch {
@@ -1354,6 +1473,18 @@ pub(crate) fn prepare_launch(id: &str, settings: &Value) -> Result<CopilotLaunch
 
 /// 会话页的恢复命令。
 pub fn resume_command(session_id: &str) -> String {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Copilot) {
+        #[cfg(windows)]
+        return format!(
+            "$env:COPILOT_HOME = '{}'; copilot --resume={session_id}",
+            dir.to_string_lossy().replace('\'', "''")
+        );
+        #[cfg(not(windows))]
+        return format!(
+            "env COPILOT_HOME={} copilot --resume={session_id}",
+            crate::session_manager::terminal::shell_escape(&dir.to_string_lossy())
+        );
+    }
     format!("copilot --resume={session_id}")
 }
 
@@ -1436,6 +1567,9 @@ mod tests {
         let path = dir.path().join("providers.json");
         let mut doc = foreign_document();
         doc["providers"][0]["futureField"] = json!({"x": 1});
+        doc["providers"][1]["type"] = json!("google");
+        doc["providers"][1]["wireApi"] = json!("future-wire");
+        doc["providers"][1]["transport"] = json!("future-transport");
         doc["models"][0]["futureModelField"] = json!(true);
         doc["models"][0]["maxContextWindowTokens"] = json!(0);
         doc["models"][1]["maxOutputTokens"] = json!(128000.0);
@@ -1443,6 +1577,8 @@ mod tests {
         update_at(&path, None, "deepseek", Some(&card()), true).unwrap();
         let after = read_providers(&path).unwrap();
         assert_eq!(after["providers"][0]["futureField"], json!({"x": 1}));
+        assert_eq!(after["providers"][1], doc["providers"][1]);
+        update_at(&path, None, "deepseek", None, false).unwrap();
 
         doc["models"][1]["maxOutputTokens"] = json!(128000.5);
         write(&path, &doc);
@@ -1770,6 +1906,16 @@ mod tests {
         let mut unknown_model = card();
         unknown_model["models"][0]["temperature"] = json!(1);
         assert!(validate_provider("x", &unknown_model).is_err());
+        for (key, value, accepted) in [
+            ("type", "google", true),
+            ("type", "opnai", false),
+            ("wireApi", "chat", false),
+            ("transport", "sse", false),
+        ] {
+            let mut config = card();
+            config["provider"][key] = json!(value);
+            assert_eq!(validate_provider("x", &config).is_ok(), accepted, "{value}");
+        }
         let mut ws = card();
         ws["provider"]["transport"] = json!("websockets");
         assert!(validate_provider("x", &ws).is_err());
@@ -1946,5 +2092,30 @@ mod tests {
             json!({"env":{"COPILOT_MODEL":"gpt-5-mini"}})
         );
         assert!(save_and_commit("deepseek", None, false, || Ok(())).is_ok());
+    }
+
+    #[test]
+    #[serial]
+    fn settings_override_takes_precedence_over_copilot_home_and_updates_resume_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("COPILOT_HOME", &env_dir);
+
+        assert_eq!(resume_command("abc-123"), "copilot --resume=abc-123");
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.copilot_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(copilot_dir(), override_dir);
+        let cmd = resume_command("abc-123");
+        assert!(cmd.contains("COPILOT_HOME"), "{cmd}");
+        assert!(cmd.contains("copilot --resume=abc-123"), "{cmd}");
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

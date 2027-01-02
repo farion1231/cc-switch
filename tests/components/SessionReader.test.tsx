@@ -18,7 +18,7 @@ import {
   clearSessionImageCache,
   type SessionTranscriptResult,
 } from "@/lib/query/sessions";
-import type { SessionMessage, SessionMeta } from "@/types";
+import type { SessionBlock, SessionMessage, SessionMeta } from "@/types";
 import { call, fixtures, msg, result, text } from "./sessions/reader/helpers";
 import { createTestQueryClient } from "../utils/testQueryClient";
 
@@ -66,12 +66,13 @@ const onCopy = vi.fn();
 const renderReader = (
   providerId: string,
   messages: SessionMessage[],
+  sessionOverrides: Partial<SessionMeta> = {},
 ): ReturnType<typeof render> => {
   const client = createTestQueryClient();
   const ui: ReactElement = (
     <QueryClientProvider client={client}>
       <SessionReader
-        session={meta(providerId)}
+        session={{ ...meta(providerId), ...sessionOverrides }}
         appName={providerId === "claude" ? "Claude Code" : providerId}
         transcript={transcriptOf(messages)}
         listQuery=""
@@ -599,6 +600,20 @@ describe("SessionReader", () => {
     const outline = screen.getByRole("navigation", { name: "对话目录" });
     fireEvent.click(within(outline).getByRole("button", { name: /梳理现状/ }));
 
+    // 只看章节：目录里只留章节，提问和回复收起来；再点一次恢复
+    const chaptersOnly = within(outline).getByRole("button", {
+      name: /只看章节/,
+    });
+    expect(within(outline).getByText("重构支付模块")).toBeInTheDocument();
+    fireEvent.click(chaptersOnly);
+    expect(chaptersOnly).toHaveAttribute("aria-pressed", "true");
+    expect(within(outline).queryByText("重构支付模块")).not.toBeInTheDocument();
+    expect(
+      within(outline).getByRole("button", { name: /梳理现状/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(chaptersOnly);
+    expect(within(outline).getByText("重构支付模块")).toBeInTheDocument();
+
     await userEvent.click(
       screen.getByRole("button", { name: "claude 会话 的更多操作" }),
     );
@@ -607,6 +622,69 @@ describe("SessionReader", () => {
     );
     const [markdown] = onCopy.mock.calls[0] as [string, string];
     expect(markdown).toContain("### 梳理现状\n\n> 先读代码");
+  });
+
+  it("keeps final reply image labels in all Markdown outputs", async () => {
+    const image = (file: string, alt?: string): SessionBlock => ({
+      type: "image",
+      image: {
+        alt,
+        mediaType: "image/png",
+        size: 8,
+        source: { kind: "local_file", path: `/fixture/images/${file}` },
+      },
+    });
+    const messages = [
+      msg(
+        "user",
+        [text("Review the output."), image("reference.png", "reference.png")],
+        { turnId: "t1" },
+      ),
+      msg(
+        "assistant",
+        [
+          call("read-source", "read"),
+          result("read-source"),
+          call("check"),
+          result("check"),
+          text("Here are the two results."),
+          image("diagram.png", "diagram.png"),
+          image("unnamed.png"),
+        ],
+        { turnId: "t1" },
+      ),
+    ];
+    const writeMarkdown = vi
+      .spyOn(sessionsApi, "exportMarkdown")
+      .mockResolvedValue("/tmp/result.md");
+    renderReader("opencode", messages);
+    await screen.findByRole("button", { name: "放大查看：diagram.png" });
+    await screen.findByRole("button", { name: "放大查看：图 2" });
+    fireEvent.click(screen.getByRole("button", { name: "复制这一轮" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "opencode 会话 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "复制整段为 Markdown" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "导出为 Markdown 文件" }),
+    );
+    await waitFor(() => expect(writeMarkdown).toHaveBeenCalledTimes(1));
+    const [turn, transcript] = onCopy.mock.calls.map(
+      ([markdown]) => markdown as string,
+    );
+    const exported = writeMarkdown.mock.calls[0][1];
+    expect(exported).toBe(transcript);
+    const outputs = [turn, transcript, exported];
+    for (const markdown of outputs) {
+      expect(markdown).toContain("[reference.png]");
+      expect(markdown).toContain(
+        "Here are the two results.\n\n[diagram.png] [图 2]",
+      );
+      expect(markdown).not.toContain("/fixture/images/");
+      expect(markdown).not.toContain("data:image/");
+    }
   });
 
   it("导出为 Markdown 文件：用会话标题做文件名，内容与复制为 Markdown 一致", async () => {
@@ -676,6 +754,96 @@ describe("SessionReader", () => {
     expect(markdown).toContain("- ⏺ Update(Cargo.toml) — +1 −0");
     expect(markdown).toContain("**Claude Code**");
     expect(markdown).not.toContain("先看 Cargo.toml 里的 [dependencies]");
+  });
+
+  it.each([
+    {
+      view: "全部",
+      has: ["- ⏺ Bash(cargo build", "**Claude Code**", "再解释一下原因"],
+      not: [],
+    },
+    {
+      view: "对话",
+      has: ["**Claude Code**", "再解释一下原因", "因为缺了依赖"],
+      not: ["- ⏺"],
+    },
+    {
+      // 没有改动的轮整轮不出，和界面一致
+      view: "改动",
+      has: ["- ⏺ Update(Cargo.toml) — +1 −0"],
+      not: ["Bash(", "**Claude Code**", "再解释一下原因"],
+    },
+  ])("复制和导出跟随当前视图：$view", async ({ view, has, not }) => {
+    const exportMarkdown = vi
+      .spyOn(sessionsApi, "exportMarkdown")
+      .mockResolvedValue(null);
+    renderReader("claude", [
+      ...fixtures.claude,
+      msg("user", [text("再解释一下原因")], { turnId: "t-extra" }),
+      msg("assistant", [text("因为缺了依赖")], { turnId: "t-extra" }),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: view }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "导出为 Markdown 文件" }),
+    );
+    await waitFor(() => expect(exportMarkdown).toHaveBeenCalledTimes(1));
+    await userEvent.click(
+      screen.getByRole("button", { name: "claude 会话 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "复制整段为 Markdown" }),
+    );
+
+    const content = exportMarkdown.mock.calls[0][1];
+    expect(onCopy.mock.calls[0][0]).toBe(content);
+    expect(content).toContain("cargo build 一直报 tokio_util 找不到");
+    has.forEach((part) => expect(content).toContain(part));
+    not.forEach((part) => expect(content).not.toContain(part));
+  });
+
+  it("对话视图导出保留章节小标题", async () => {
+    renderReader("claude", [
+      msg("user", [text("重构支付模块")], { turnId: "t1" }),
+      msg(
+        "assistant",
+        [
+          call("ch1", "mcp", {
+            rawName: "mcp__ccd_session__mark_chapter",
+            server: "ccd_session",
+            title: "梳理现状",
+          }),
+          call("c1"),
+        ],
+        { turnId: "t1" },
+      ),
+      msg("tool", [result("ch1"), result("c1")], { turnId: "t1" }),
+      msg("assistant", [text("改完了")], { turnId: "t1" }),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "对话" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "claude 会话 的更多操作" }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "复制整段为 Markdown" }),
+    );
+    const [markdown] = onCopy.mock.calls[0] as [string, string];
+    expect(markdown).toMatch(
+      /重构支付模块\n\n### 梳理现状\n\n\*\*Claude Code\*\*/,
+    );
+    expect(markdown).not.toContain("cmd c1");
+  });
+
+  it("当前视图没有内容时不能导出", () => {
+    renderReader("claude", [
+      msg("user", [text("你好")], { turnId: "t1" }),
+      msg("assistant", [text("你好，有什么可以帮你")], { turnId: "t1" }),
+    ]);
+    const exportButton = screen.getByRole("button", {
+      name: "导出为 Markdown 文件",
+    });
+    expect(exportButton).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "改动" }));
+    expect(exportButton).toBeDisabled();
   });
 
   it("复制这一轮", () => {
@@ -931,6 +1099,31 @@ describe("SessionReader", () => {
     fireEvent.click(paramsBtn);
     expect(
       within(taskRegion).getByText(/"TaskId": "conv-1\/task-8"/),
+    ).toBeInTheDocument();
+  });
+
+  it("Antigravity 桌面版会话禁用终端恢复并在更多菜单显示原生删除提示", async () => {
+    const user = userEvent.setup();
+    renderReader("agy", [msg("user", [text("桌面版测试")], { turnId: "t1" })], {
+      sourcePath:
+        "/Users/me/.gemini/antigravity/brain/desktop-1/.system_generated/logs/transcript_full.jsonl",
+      resumeCommand: undefined,
+    });
+
+    // 桌面版会话不提供有效的终端恢复命令，按钮标为不可用并挂载桌面继续提示
+    const resumeBtn = screen.getByRole("button", { name: /无法恢复|恢复/ });
+    expect(resumeBtn).toHaveAttribute("aria-disabled", "true");
+    expect(document.getElementById("session-resume-note")).toHaveTextContent(
+      "请在 Antigravity 桌面应用中继续此会话",
+    );
+
+    // 更多菜单里「删除…」禁用并展示 Antigravity 原生删除提示
+    await user.click(screen.getByRole("button", { name: /更多操作/ }));
+    expect(
+      await screen.findByRole("menuitem", { name: "删除…" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    expect(
+      await screen.findByText("sessionManager.agyDeleteHint"),
     ).toBeInTheDocument();
   });
 });

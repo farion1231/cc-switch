@@ -23,6 +23,11 @@ const modelFetchApiMock = vi.hoisted(() => ({
   showFetchModelsError: vi.fn(),
 }));
 
+vi.mock("@/hooks/useGlobalProxy", () => ({
+  useGlobalProxyUrl: () => ({ data: null }),
+  useTestProxy: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/lib/api/copilot", () => ({
   copilotGetModels: copilotApiMock.copilotGetModels,
   copilotGetModelsForAccount: copilotApiMock.copilotGetModelsForAccount,
@@ -109,6 +114,8 @@ const renderCopilotForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) => {
     onFullUrlChange: vi.fn(),
     customUserAgent: "",
     onCustomUserAgentChange: vi.fn(),
+    proxyUrl: "",
+    onProxyUrlChange: vi.fn(),
     localProxyHeadersOverride: "",
     onLocalProxyHeadersOverrideChange: vi.fn(),
     localProxyBodyOverride: "",
@@ -116,11 +123,13 @@ const renderCopilotForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) => {
     ...overrides,
   };
 
-  return render(
+  const view = render(
     <FormShell>
       <ClaudeFormFields {...props} />
     </FormShell>,
   );
+
+  return { ...view, props };
 };
 
 const renderCodexOauthForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) =>
@@ -136,8 +145,14 @@ const renderCodexOauthForm = (overrides: Partial<ClaudeFormFieldsProps> = {}) =>
 
 describe("ClaudeFormFields", () => {
   beforeEach(() => {
-    copilotApiMock.copilotGetModels.mockResolvedValue([]);
-    copilotApiMock.copilotGetModelsForAccount.mockResolvedValue([]);
+    copilotApiMock.copilotGetModels.mockResolvedValue({
+      models: [],
+      autoRoutingSupported: false,
+    });
+    copilotApiMock.copilotGetModelsForAccount.mockResolvedValue({
+      models: [],
+      autoRoutingSupported: false,
+    });
     modelFetchApiMock.fetchCodexOauthModels.mockResolvedValue([]);
     modelFetchApiMock.fetchModelsForConfig.mockResolvedValue([]);
   });
@@ -156,7 +171,6 @@ describe("ClaudeFormFields", () => {
       const control = screen.getByRole("combobox", { name: "上游格式" });
       expect(control).toBeDisabled();
       expect(control).toHaveTextContent("copilot.automaticFormat");
-      expect(screen.getByText(/copilot.automaticFormatHint/)).toBeVisible();
     },
   );
 
@@ -185,8 +199,8 @@ describe("ClaudeFormFields", () => {
     expect(screen.queryByRole("combobox", { name: "思考档位" })).toBeNull();
   });
 
-  it("点击获取模型列表后才请求当前 Copilot 账号的模型", async () => {
-    renderCopilotForm();
+  it("点击获取模型列表后才通过供应商代理请求当前 Copilot 账号的模型", async () => {
+    renderCopilotForm({ proxyUrl: " http://localhost:7890 " });
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -197,6 +211,7 @@ describe("ClaudeFormFields", () => {
     await waitFor(() => {
       expect(copilotApiMock.copilotGetModelsForAccount).toHaveBeenCalledWith(
         "gh-1",
+        "http://localhost:7890",
       );
     });
     expect(copilotApiMock.copilotGetModels).not.toHaveBeenCalled();
@@ -340,6 +355,40 @@ describe("ClaudeFormFields", () => {
     expect(onModelChange).toHaveBeenCalledWith(
       "ANTHROPIC_DEFAULT_HAIKU_MODEL",
       "glm-5.3-flash",
+    );
+  });
+
+  // #6308: the model display name is free-form text that CJK users type through
+  // an IME. #6333 fixed the equivalent Hermes / OpenClaw rows; this editor kept
+  // a raw controlled input, so a parent render mid-composition could replace the
+  // marked text the platform IME still owns.
+  it("keeps model display name composition local until the IME commits", () => {
+    const onModelChange = vi.fn();
+    const { props, rerender } = renderCopilotForm({ onModelChange });
+    const displayNameInput = screen.getByDisplayValue("Claude Sonnet");
+
+    fireEvent.compositionStart(displayNameInput);
+    fireEvent.change(displayNameInput, { target: { value: "深度求索 V4" } });
+
+    expect(displayNameInput).toHaveValue("深度求索 V4");
+    expect(onModelChange).not.toHaveBeenCalled();
+
+    rerender(
+      <FormShell>
+        <ClaudeFormFields {...props} />
+      </FormShell>,
+    );
+    expect(displayNameInput).toHaveValue("深度求索 V4");
+
+    fireEvent.compositionEnd(displayNameInput, {
+      data: "深度求索 V4",
+      target: { value: "深度求索 V4" },
+    });
+
+    expect(onModelChange).toHaveBeenCalledTimes(1);
+    expect(onModelChange).toHaveBeenCalledWith(
+      "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME",
+      "深度求索 V4",
     );
   });
 });

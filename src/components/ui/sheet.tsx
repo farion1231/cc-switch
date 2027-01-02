@@ -171,18 +171,20 @@ const SheetHeader = ({
   />
 );
 
-const SheetBody = ({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLDivElement>) => (
+const SheetBody = React.forwardRef<
+  HTMLDivElement,
+  React.HTMLAttributes<HTMLDivElement>
+>(({ className, ...props }, ref) => (
   <div
+    ref={ref}
     className={cn(
       "min-h-0 flex-1 overflow-y-auto scroll-stable overscroll-contain px-5 py-4",
       className,
     )}
     {...props}
   />
-);
+));
+SheetBody.displayName = "SheetBody";
 
 const SheetFooter = ({
   className,

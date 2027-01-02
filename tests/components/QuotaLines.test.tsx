@@ -225,18 +225,216 @@ describe("expanded quota bars", () => {
 });
 
 describe("reset countdown on the card", () => {
-  it("only widens the column when some tier has a reset time", () => {
+  it("only widens the column when some tier has a reset time or pace badge", () => {
     vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
     const { container, rerender } = render(<QuotaLines lines={lines} />);
-    expect(container.firstElementChild).toHaveClass("w-[136px]");
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--pace-slot:var(--w-quota-pace)]",
+    );
     expect(container.querySelector("svg")).toBeNull();
 
+    // 带重置时间但非周期档位（无 pace 徽标）：只加倒计时宽度
+    rerender(
+      <QuotaLines
+        lines={[
+          {
+            ...lines[0],
+            key: "credits",
+            resetsAt: "2026-10-04T12:30:00Z",
+          },
+        ]}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(screen.getByText("2h30m")).toBeInTheDocument();
+
+    // 周期档位带有效 pace 徽标：同时预留 --w-quota-pace 宽度
     rerender(
       <QuotaLines
         lines={[{ ...lines[0], resetsAt: "2026-10-04T12:30:00Z" }]}
       />,
     );
-    expect(container.firstElementChild).toHaveClass("w-[194px]");
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+      "[--pace-slot:var(--w-quota-pace)]",
+    );
+    expect(
+      container.querySelector('[data-pace-badge="behind"]'),
+    ).toBeInTheDocument();
+  });
+
+  it("adds chevron room and clears the -mx-1 hover pill when breakdown is set", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaLines
+        lines={[{ ...lines[0], resetsAt: "2026-10-04T12:30:00Z" }]}
+        onRefresh={vi.fn()}
+        breakdown={{
+          title: "Quota",
+          openLabel: "Show all",
+          items: [{ key: "a", label: "5h", value: "80%", tone: "normal" }],
+        }}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+      "[--pace-slot:var(--w-quota-pace)]",
+      "[--chevron-slot:14px]",
+    );
+    const refreshButton = screen.getByRole("button", {
+      name: "quota.clickToRefresh",
+    });
+    expect(refreshButton).toHaveClass("me-1", "pe-1");
+  });
+
+  it("omits pace badge and reserved pace width for exhausted tiers", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaLines
+        lines={[
+          {
+            key: "five_hour",
+            tierName: "five_hour",
+            text: "5 小时已用完",
+            tone: "danger",
+            left: 0,
+            resetsAt: "2026-10-04T12:30:00Z",
+          },
+        ]}
+      />,
+    );
+    expect(container.firstElementChild).toHaveClass(
+      "[--reset-slot:calc(var(--w-quota-reset)+6px)]",
+    );
+    expect(container.firstElementChild).not.toHaveClass(
+      "[--pace-slot:var(--w-quota-pace)]",
+    );
+    expect(container.querySelector("[data-pace-badge]")).toBeNull();
     expect(screen.getByText("2h30m")).toBeInTheDocument();
+  });
+
+  it("hides exhausted bar markers while keeping fast red overshoot on warning used-mode bars", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const { container } = render(
+      <QuotaBars
+        rows={[
+          {
+            label: "5 小时",
+            line: {
+              key: "five_hour",
+              tierName: "five_hour",
+              text: "5 小时已用完",
+              value: "已用完",
+              tone: "danger",
+              left: 0,
+              bar: 0,
+              display: "left",
+              resetsAt: "2026-10-04T12:30:00Z",
+            },
+          },
+          {
+            label: "每周",
+            line: {
+              key: "seven_day",
+              tierName: "seven_day",
+              text: "每周已用 90%",
+              value: "已用 90%",
+              tone: "warning",
+              left: 10,
+              bar: 90,
+              display: "used",
+              resetsAt: "2026-10-10T00:00:00Z",
+            },
+          },
+        ]}
+      />,
+    );
+
+    const meters = container.querySelectorAll<HTMLElement>('[role="meter"]');
+    expect(meters).toHaveLength(2);
+    // 已用完档不画闸刀也不铺缺口底纹
+    expect(meters[0].querySelector("[data-pace-marker]")).toBeNull();
+    expect(
+      meters[0].querySelector<HTMLElement>(".rounded-full")?.style
+        .backgroundImage,
+    ).toBe("");
+    // warning + used + fast 仍画红色闸刀与红色超速段
+    expect(meters[1].querySelector("[data-pace-marker]")).toHaveAttribute(
+      "data-pace-marker",
+      "fast",
+    );
+    expect(
+      meters[1].querySelector<HTMLElement>(".rounded-full > span")?.style
+        .backgroundImage,
+    ).toContain("var(--quota-pace-fast)");
+  });
+
+  it("hides the trailing countdown on a row merging multiple tier lines while keeping it for a single tier plus non-tier supplement", () => {
+    vi.setSystemTime(new Date("2026-10-04T10:00:00Z"));
+    const fiveHour: QuotaLine = {
+      key: "five_hour",
+      tierName: "five_hour",
+      text: "5 小时剩余 100%",
+      short: "5 小时 100%",
+      label: "5 小时",
+      tone: "normal",
+      left: 100,
+      window: 0,
+      resetsAt: "2026-10-04T14:36:00Z",
+    };
+    const weekly: QuotaLine = {
+      key: "weekly_limit",
+      tierName: "weekly_limit",
+      text: "每周剩余 100%",
+      short: "每周 100%",
+      label: "每周",
+      tone: "normal",
+      left: 100,
+      window: 2,
+      resetsAt: "2026-10-06T18:00:00Z",
+    };
+    const monthly: QuotaLine = {
+      key: "kimi_monthly_total",
+      tierName: "kimi_monthly_total",
+      text: "每月剩余 19%",
+      short: "每月 19%",
+      label: "每月",
+      tone: "warning",
+      left: 19,
+      window: 3,
+      resetsAt: "2026-10-09T18:00:00Z",
+    };
+    const creditsSupplement: QuotaLine = {
+      key: "credits_balance",
+      text: "Credits 约 $2500",
+      short: "$2500",
+      tone: "normal",
+      left: Infinity,
+      window: 11,
+    };
+
+    const { rerender, container } = render(
+      <QuotaLines lines={[fiveHour, weekly, monthly]} />,
+    );
+    const mergedRows = container.querySelectorAll("[data-quota-row]");
+    expect(mergedRows).toHaveLength(2);
+    expect(mergedRows[0]).toHaveTextContent("4h36m");
+    // 合并行含多个 tierName，不展示单一倒计时以免误导
+    expect(screen.queryByText("2d08h")).not.toBeInTheDocument();
+    expect(screen.queryByText("5d08h")).not.toBeInTheDocument();
+    // 悬停提示仍保留各档重置时间（此测试中 mock t() 返回 key 字面量）
+    const title = container.firstElementChild?.getAttribute("title") ?? "";
+    expect(title).toContain("5 小时 · subscription.resetsIn");
+    expect(title).toContain("每周 · subscription.resetsIn");
+    expect(title).toContain("每月 · subscription.resetsIn");
+
+    // 单档额度 + 非档位补充信息（如 Credits）仍展示该档自己的倒计时
+    rerender(<QuotaLines lines={[fiveHour, weekly, creditsSupplement]} />);
+    expect(screen.getByText("2d08h")).toBeInTheDocument();
   });
 });

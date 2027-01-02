@@ -2,45 +2,34 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { focusManager } from "@tanstack/react-query";
 
-const HEARTBEAT_INTERVAL_MS = 3000;
-const HEARTBEAT_DIM_MS = 300;
-
 let initialized = false;
-let heartbeatInterval: number | undefined;
-let heartbeatReset: number | undefined;
-
-function stopHeartbeat() {
-  if (heartbeatInterval !== undefined) {
-    window.clearInterval(heartbeatInterval);
-    heartbeatInterval = undefined;
-  }
-  if (heartbeatReset !== undefined) {
-    window.clearTimeout(heartbeatReset);
-    heartbeatReset = undefined;
-  }
-  delete document.documentElement.dataset.statusHeartbeat;
-}
-
-function startHeartbeat() {
-  stopHeartbeat();
-  heartbeatInterval = window.setInterval(() => {
-    document.documentElement.dataset.statusHeartbeat = "true";
-    heartbeatReset = window.setTimeout(() => {
-      delete document.documentElement.dataset.statusHeartbeat;
-      heartbeatReset = undefined;
-    }, HEARTBEAT_DIM_MS);
-  }, HEARTBEAT_INTERVAL_MS);
-}
+const windowFocusListeners = new Set<() => void>();
 
 function setWindowActive(active: boolean) {
-  if (document.documentElement.dataset.windowActive === String(active)) return;
+  const previous = document.documentElement.dataset.windowActive;
+  if (previous === String(active)) return;
   document.documentElement.dataset.windowActive = String(active);
 
-  if (active) {
-    startHeartbeat();
-  } else {
-    stopHeartbeat();
+  if (active && previous === "false") {
+    windowFocusListeners.forEach((listener) => listener());
   }
+}
+
+/**
+ * 窗口从失焦或隐藏回到激活状态时通知调用方。
+ * 运行时复用 initializeWindowActivity 合并后的 DOM focus 与 Tauri onFocusChanged，
+ * 避免同一轮回焦重复触发；未初始化时（如单元测试）回退到原生 window focus 事件。
+ */
+export function subscribeWindowFocus(listener: () => void): () => void {
+  windowFocusListeners.add(listener);
+  const onFallbackFocus = () => {
+    if (!initialized) listener();
+  };
+  window.addEventListener("focus", onFallbackFocus);
+  return () => {
+    windowFocusListeners.delete(listener);
+    window.removeEventListener("focus", onFallbackFocus);
+  };
 }
 
 export function initializeWindowActivity() {
@@ -48,8 +37,8 @@ export function initializeWindowActivity() {
   initialized = true;
 
   // Visible monitoring windows must keep refreshing while the user works in a
-  // terminal. Only hidden/minimized windows pause Query; focus controls the
-  // decorative heartbeat. Native visibility covers WebViews that remain
+  // terminal. Only hidden/minimized windows pause Query; focus only drives
+  // subscribeWindowFocus. Native visibility covers WebViews that remain
   // document-visible after being hidden.
   focusManager.setEventListener((handleFocus) => {
     const currentWindow = isTauri() ? getCurrentWindow() : undefined;
@@ -131,7 +120,7 @@ export function initializeWindowActivity() {
         ]);
         if (disposed) return;
         // Register before snapshots so transitions during setup cannot be lost.
-        // Visibility must not wait for the separate decorative focus snapshot.
+        // Visibility must not wait for the separate focus snapshot.
         void refreshVisibility();
         const revision = focusRevision;
         try {
@@ -151,7 +140,6 @@ export function initializeWindowActivity() {
       window.removeEventListener("blur", onBlur);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       unlisteners.forEach((off) => off());
-      stopHeartbeat();
       delete document.documentElement.dataset.windowActive;
     };
   });

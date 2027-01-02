@@ -7,7 +7,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   ChevronDown,
@@ -62,7 +62,8 @@ import {
   pluginCatalogQuery,
   pluginMarketplacesQuery,
   pluginPatches,
-  prefetchInstalledOnce,
+  projectPathOf,
+  samePluginEntry,
   usePluginWrites,
 } from "@/hooks/usePlugins";
 import {
@@ -74,6 +75,7 @@ import {
   PLUGIN_LOGIN_COMMAND,
   PLUGIN_NEEDS_TERMINAL_CONFIRM,
   PLUGIN_UPDATE_NEEDS_REINSTALL,
+  PLUGIN_UPDATE_UNSUPPORTED_SOURCE,
   pluginsApi,
   type PluginActionOutcome,
   type PluginApp,
@@ -92,7 +94,7 @@ export const DEFAULT_PLUGIN_PAGE_SIZE = 50;
 
 const NO_MARKETPLACES: PluginMarketplace[] = [];
 
-/** 名字、显示名、市场、描述、分类里任一包含关键词（不分大小写）。 */
+/** 名字、显示名、市场、描述、分类、项目路径里任一包含关键词（不分大小写）。 */
 export function filterPlugins(
   entries: PluginEntry[],
   query: string,
@@ -107,8 +109,29 @@ export function filterPlugins(
       entry.description,
       entry.category,
       entry.marketplace,
+      projectPathOf(entry),
     ].some((field) => field?.toLowerCase().includes(q)),
   );
+}
+
+/**
+ * 为插件列表生成唯一且稳定的 React key。
+ *
+ * 同一插件在不同项目装成 local / project 范围时 id 和 scope 相同，靠 projectPath 区分；
+ * 旧版缓存里还没有 projectPath（或 CLI 返回重复项）时再按出现次序去重，避免 React key 冲突残留幽灵行。
+ */
+export function pluginRowKeys(entries: readonly PluginEntry[]): string[] {
+  const seen = new Map<string, number>();
+  return entries.map((entry) => {
+    const base = JSON.stringify([
+      entry.id,
+      entry.scope || null,
+      projectPathOf(entry),
+    ]);
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return count === 0 ? base : `${base}#${count}`;
+  });
 }
 
 /** 已安装的条目缺描述、显示名（插件清单里没写）时，用目录里同一 id 的补上。 */
@@ -168,9 +191,7 @@ type WriteMessages = {
 
 export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const appChoices = apps && apps.length > 0 ? apps : APP_IDS_WITH.plugins;
-  const appChoicesKey = appChoices.join(",");
   const [app, setApp] = useState<PluginApp>(
     initialApp && appChoices.includes(initialApp) ? initialApp : appChoices[0],
   );
@@ -207,20 +228,18 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
     }
   };
 
-  // 已安装和目录同时起：已安装那条便宜，先回来先显示
+  // 先确认当前应用的 CLI 已安装且已安装列表返回，再拉取更大的市场目录（避免 CLI 缺失时双双报错）
   const installedQuery = useQuery(installedPluginsQuery(app));
-  const catalogQuery = useQuery(pluginCatalogQuery(app));
+  const installedVerified =
+    installedQuery.dataUpdatedAt > 0 && !installedQuery.isError;
+  const catalogQuery = useQuery({
+    ...pluginCatalogQuery(app),
+    enabled: installedVerified,
+  });
   const marketplaces = useQuery({
     ...pluginMarketplacesQuery(app),
     enabled: features.marketplaces && (view === "marketplaces" || addOpen),
   });
-
-  // 其它应用的已安装列表先在后台读好，切过去不用等
-  useEffect(() => {
-    for (const other of appChoicesKey.split(",") as PluginApp[]) {
-      if (other !== app) prefetchInstalledOnce(queryClient, other);
-    }
-  }, [app, appChoicesKey, queryClient]);
 
   const installedAll = useMemo(
     () => withCatalogDetails(installedQuery.data ?? [], catalogQuery.data),
@@ -384,13 +403,15 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
         describeError: (error) =>
           error === PLUGIN_UPDATE_NEEDS_REINSTALL
             ? t("pluginsPage.toast.updateNeedsReinstall")
-            : undefined,
+            : error === PLUGIN_UPDATE_UNSUPPORTED_SOURCE
+              ? t("pluginsPage.toast.updateUnsupportedSource")
+              : undefined,
       },
     );
 
   const uninstall = (entry: PluginEntry) => {
-    const index = (installedQuery.data ?? []).findIndex(
-      (e) => e.id === entry.id && (e.scope ?? null) === (entry.scope ?? null),
+    const index = (installedQuery.data ?? []).findIndex((e) =>
+      samePluginEntry(e, entry),
     );
     return run(
       {
@@ -705,6 +726,7 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
     }
 
     const shown = view === "discover" ? discoverPager.pageRows : rows;
+    const rowKeys = pluginRowKeys(shown);
     return (
       <>
         <div className="flex h-14 shrink-0 items-center gap-3">
@@ -736,9 +758,6 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
               </span>
             </HoverTip>
           )}
-          <span className="ms-auto min-w-0 truncate text-caption text-fg-2">
-            {restartNote}
-          </span>
         </div>
         {rows.length === 0 ? (
           <CenteredState
@@ -755,10 +774,14 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
             >
               {shown.map((entry, index) => (
                 <PluginRow
-                  key={`${entry.id}:${entry.scope ?? ""}`}
+                  key={rowKeys[index]}
                   entry={entry}
                   isLast={index === shown.length - 1}
-                  busyAction={busy[entry.id]}
+                  busyAction={
+                    entry.installed && !entry.manageable && !isRemovable(entry)
+                      ? undefined
+                      : busy[entry.id]
+                  }
                   canUpdate={features.update}
                   onInstall={() => requestInstall(entry)}
                   onToggle={(enabled) => void toggle(entry, enabled)}
@@ -972,24 +995,32 @@ export function PluginsPage({ apps, initialApp }: PluginsPageProps) {
             <DialogTitle className="text-section">
               {t("pluginsPage.addMarketplaceTitle", { app: appName })}
             </DialogTitle>
-            <DialogDescription className="text-body text-fg-2">
+            <DialogDescription className="sr-only">
               {t("pluginsPage.addMarketplaceBody")}
             </DialogDescription>
           </div>
-          <label className="flex flex-col gap-1.5">
-            <span className={LABEL_CLASS}>{t("pluginsPage.sourceLabel")}</span>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center gap-1">
+              <label htmlFor="plugins-market-source" className={LABEL_CLASS}>
+                {t("pluginsPage.sourceLabel")}
+              </label>
+              <HelpTip title={t("pluginsPage.sourceLabel")}>
+                {t("pluginsPage.sourceHelp")}
+              </HelpTip>
+            </div>
             <input
+              id="plugins-market-source"
               autoFocus
               className={cn(FIELD_CLASS, "font-mono text-caption")}
               value={source}
-              placeholder="owner/repo"
+              placeholder={t("pluginsPage.sourcePlaceholder")}
               spellCheck={false}
               autoCapitalize="off"
               autoCorrect="off"
               disabled={Boolean(busy["market:+"])}
               onChange={(event) => setSource(event.target.value)}
             />
-          </label>
+          </div>
           {busy["market:+"] && (
             <p role="status" className="text-caption text-fg-2">
               {t("pluginsPage.addMarketplaceWaiting")}
@@ -1145,10 +1176,12 @@ function PluginRow({
 }) {
   const { t } = useTranslation();
   const label = pluginLabel(entry);
+  const projectPath = projectPathOf(entry);
   const busy = Boolean(busyAction);
+  const canRemove = isRemovable(entry);
   const readOnlyScope = entry.installed && !entry.manageable;
   // 随应用自带、只能开关的插件（OpenClaw 的 bundled）
-  const builtIn = entry.installed && entry.manageable && !isRemovable(entry);
+  const builtIn = entry.installed && entry.manageable && !canRemove;
   const showMenu = entry.installed && !builtIn;
 
   return (
@@ -1204,6 +1237,14 @@ function PluginRow({
             {entry.description}
           </p>
         )}
+        {projectPath && (
+          <p
+            className="m-0 truncate font-mono text-caption text-fg-3"
+            title={projectPath}
+          >
+            {projectPath}
+          </p>
+        )}
       </div>
 
       {busy && (
@@ -1230,7 +1271,7 @@ function PluginRow({
                     type="button"
                     variant="quiet"
                     size="icon-compact"
-                    disabled={busy || readOnlyScope}
+                    disabled={busy || (!entry.manageable && !canRemove)}
                     aria-label={t("pluginsPage.moreActions", { name: label })}
                   >
                     <MoreHorizontal className="h-4 w-4" strokeWidth={1.5} />
@@ -1238,17 +1279,19 @@ function PluginRow({
                 </DropdownMenuTrigger>
               </HoverTip>
               <DropdownMenuContent align="end" className="min-w-[180px]">
-                {canUpdate && (
+                {canUpdate && entry.manageable && (
                   <DropdownMenuItem onSelect={onUpdate}>
                     {t("pluginsPage.update")}
                   </DropdownMenuItem>
                 )}
-                <DropdownMenuItem
-                  className="text-danger-text focus:text-danger-text"
-                  onSelect={onUninstall}
-                >
-                  {t("pluginsPage.uninstall")}
-                </DropdownMenuItem>
+                {canRemove && (
+                  <DropdownMenuItem
+                    className="text-danger-text focus:text-danger-text"
+                    onSelect={onUninstall}
+                  >
+                    {t("pluginsPage.uninstall")}
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (

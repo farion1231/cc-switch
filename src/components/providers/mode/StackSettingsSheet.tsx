@@ -28,6 +28,7 @@ import {
   stackSubagentSettings,
   stackSubagentValue,
 } from "./StackSubagentFields";
+import { HelpTip } from "@/components/ui/help-tip";
 import { CodexPauseOfficialLoginSection } from "./CodexPauseOfficialLogin";
 
 // Radix Select 不收空值：代表「不写覆盖、用 Codex 的默认审批模型」。
@@ -39,7 +40,7 @@ const warningClass =
 interface StackSettingsSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** 能选的模型（后端 `StackView.subagentModels` 去掉默认那家） */
+  /** 子代理可选模型，含默认官方供应商已发布的原生模型。 */
   models: ProxyStackSubagentModel[];
   /** 默认那家是官方：合并目录里有官方的 codex-auto-review，自动审批默认用它 */
   routeOfficial?: boolean;
@@ -83,8 +84,12 @@ export function StackSettingsSheet({
     }
   };
 
+  // 官方原生模型仅补入子代理选项，审批选项保持原来的范围。
+  const autoReviewModels = models.filter((model) =>
+    model.id.startsWith("ccs-"),
+  );
   const autoReviewModel = settings?.codexStackAutoReviewModel || undefined;
-  const autoReviewSelected = models.find(
+  const autoReviewSelected = autoReviewModels.find(
     (candidate) => candidate.id === autoReviewModel,
   );
   // 选过的模型不在名单里了：后端不写，用 Codex 的默认审批模型
@@ -101,23 +106,25 @@ export function StackSettingsSheet({
         </SheetHeader>
         <SheetBody className="space-y-3">
           <CodexPauseOfficialLoginSection />
-          <p className="text-caption text-fg-2">
-            {t("mode.stackSettings.subagentDescription")}
-          </p>
           <StackSubagentFields
             models={models}
             value={stackSubagentValue(settings)}
             onChange={(value) => void save(stackSubagentSettings(value))}
             disabled={saving}
           />
+          <p className="text-caption text-fg-2">
+            {t("mode.stackSettings.subagentDescription")}
+          </p>
 
           <div className="space-y-1.5 border-t border-border pt-3">
-            <label className="text-caption font-semibold text-fg-2">
-              {autoReviewLabel}
-            </label>
-            <p className="text-caption text-fg-2">
-              {t("mode.stackSettings.autoReviewDescription")}
-            </p>
+            <div className="flex items-center gap-1">
+              <label className="text-caption font-semibold text-fg-2">
+                {autoReviewLabel}
+              </label>
+              <HelpTip title={autoReviewLabel}>
+                {t("mode.stackSettings.autoReviewDescription")}
+              </HelpTip>
+            </div>
             <Select
               value={autoReviewModel ?? CODEX_DEFAULT_REVIEWER}
               onValueChange={(next) =>
@@ -137,7 +144,7 @@ export function StackSettingsSheet({
                     ? t("mode.stackSettings.autoReviewDefaultOfficial")
                     : t("mode.stackSettings.autoReviewDefaultMain")}
                 </SelectItem>
-                {models.map((candidate) => (
+                {autoReviewModels.map((candidate) => (
                   <SelectItem key={candidate.id} value={candidate.id}>
                     {candidate.displayName}
                   </SelectItem>
@@ -159,6 +166,9 @@ export function StackSettingsSheet({
                 {t("mode.stackSettings.autoReviewUnavailable")}
               </p>
             )}
+            <p className="text-caption text-fg-2">
+              {t("mode.stackSettings.autoReviewRestartNote")}
+            </p>
           </div>
         </SheetBody>
       </SheetContent>

@@ -161,7 +161,7 @@ export function useToggleHermesMemoryEnabled() {
  * Returns a handler that probes the local Hermes Web UI, opens it in the
  * system browser, and surfaces a localized toast on failure. When
  * `onOffline` is provided, it replaces the default offline toast —
- * callers can use this to open a launch-dashboard confirm dialog instead.
+ * callers can use this to offer starting it in a terminal instead.
  */
 export function useOpenHermesWebUI(onOffline?: () => void) {
   const { t } = useTranslation();

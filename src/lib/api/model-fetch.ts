@@ -8,27 +8,55 @@ import { parseHeaderOverrideJson } from "@/lib/requestOverrides";
 const GENESIS_ORIGIN = "https://token.moi.matrixorigin.cn";
 const GENESIS_CHAT_MODELS_URL = `${GENESIS_ORIGIN}/v1/models?type=chat`;
 
+// 腾讯云 Token Plan 个人版已下线 api.lkeap.cloud.tencent.com/plan/v3/models
+// （返回 410001），迁移至 tokenhub.tencentmaas.com/plan/v3/models；
+// tokenhub.tencentmaas.com/plan/anthropic 同样未提供 /v1/models（404），
+// 仅 /plan/v3 留给后端默认推导。除 Claude Code 外的表单不读预设的 modelsUrl，
+// 在此按地址统一映射。
+const TENCENT_TOKEN_PLAN_LEGACY_ORIGIN = "https://api.lkeap.cloud.tencent.com";
+const TENCENT_TOKEN_PLAN_MODELS_URL =
+  "https://tokenhub.tencentmaas.com/plan/v3/models";
+
 export interface FetchedModel {
   id: string;
   ownedBy: string | null;
+  billing?: { auto_discount?: number };
+  /** Marker for the Copilot virtual Auto entry; it is not an upstream model. */
+  isCopilotAuto?: boolean;
 }
 
 export interface ModelFetchOptions {
   apiFormat?: string;
   requestHeaders?: Record<string, string>;
+  /** 保留中转标成图片 / 视频 / 向量的模型（默认滤掉，见 #10026）。 */
+  includeNonChatModels?: boolean;
+  /** 供应商级代理；后端在启用全局代理时忽略它 */
+  proxyUrl?: string;
 }
 
 /**
  * Claude / Claude Desktop 卡片的 `meta.apiFormat` 换成取模型列表要用的格式名。
  *
- * 只有 Gemini Native 需要换：Google 原生接口只认 `x-goog-api-key` 头里的
- * AI Studio Key，按默认的 `Authorization: Bearer` 发会被回 401。其余格式
- * 沿用默认（Bearer + `/v1/models`），不改变既有行为。
+ * - Gemini Native：Google 原生接口只认 `x-goog-api-key` 头里的 AI Studio Key，
+ *   按默认的 `Authorization: Bearer` 发会被回 401。
+ * - Anthropic 格式且 Key 字段是 `ANTHROPIC_API_KEY`：和 Claude Code 自己一样走
+ *   `x-api-key`（后端同时带上 `anthropic-version`）。原生 Anthropic 端点只认
+ *   x-api-key（#3738）；`ANTHROPIC_AUTH_TOKEN` 仍走 Bearer。
+ *
+ * 其余格式沿用默认（Bearer + `/v1/models`），不改变既有行为。
  */
 export function claudeModelFetchApiFormat(
   apiFormat: string | undefined,
+  apiKeyField?: string,
 ): string | undefined {
-  return apiFormat === "gemini_native" ? "google-generative-ai" : undefined;
+  if (apiFormat === "gemini_native") return "google-generative-ai";
+  if (
+    (apiFormat === undefined || apiFormat === "anthropic") &&
+    apiKeyField === "ANTHROPIC_API_KEY"
+  ) {
+    return "anthropic-messages";
+  }
+  return undefined;
 }
 
 /**
@@ -78,6 +106,19 @@ export async function fetchModelsForConfig(
           endpoint.pathname === "/v1/")
       ) {
         modelsUrl = GENESIS_CHAT_MODELS_URL;
+      } else if (endpoint.origin === TENCENT_TOKEN_PLAN_LEGACY_ORIGIN) {
+        const normalizedPath = endpoint.pathname.replace(/\/+$/, "");
+        if (
+          normalizedPath === "/plan/anthropic" ||
+          normalizedPath === "/plan/v3"
+        ) {
+          modelsUrl = TENCENT_TOKEN_PLAN_MODELS_URL;
+        }
+      } else if (
+        endpoint.origin === "https://tokenhub.tencentmaas.com" &&
+        endpoint.pathname.replace(/\/+$/, "") === "/plan/anthropic"
+      ) {
+        modelsUrl = TENCENT_TOKEN_PLAN_MODELS_URL;
       }
     } catch {
       // Keep the native fetcher's normal validation for malformed URLs.
@@ -91,7 +132,24 @@ export async function fetchModelsForConfig(
     customUserAgent,
     apiFormat: options?.apiFormat,
     requestHeaders: options?.requestHeaders,
+    includeNonChatModels: options?.includeNonChatModels,
+    proxyUrl: options?.proxyUrl?.trim() || undefined,
   });
+}
+
+/** Codex 打开「直连时由 Codex 自动更新模型列表」时，上游目录是否可用。 */
+export type CodexRemoteCatalogProbe =
+  | "supported"
+  | "unsupported"
+  | "authFailed"
+  | "unreachable";
+
+/** 打开 Codex 供应商表单时，探测 `{base}/models` 是不是 Codex 模型目录。 */
+export async function probeCodexRemoteModelCatalog(
+  baseUrl: string,
+  apiKey: string,
+): Promise<CodexRemoteCatalogProbe> {
+  return invoke("probe_codex_remote_model_catalog", { baseUrl, apiKey });
 }
 
 /**
@@ -163,7 +221,18 @@ export function showFetchModelsError(
   }
 
   // 解析后端错误字符串
-  const msg = String(err);
+  const msg = err instanceof Error ? err.message : String(err);
+
+  // 网关拦截页也会返回 401/403，仅按状态码会误报密钥错误（#10494）。
+  const deniedPage = msg.match(
+    /^HTTP (401|403)\b[^:]*:\s*<(?:!doctype\s+html|html|head|body|title)\b/i,
+  );
+  if (deniedPage) {
+    toast.error(
+      t("providerForm.fetchModelsAccessDenied", { status: deniedPage[1] }),
+    );
+    return;
+  }
 
   // Google 对无效的 AI Studio Key 回 400 + reason API_KEY_INVALID，而不是 401
   if (

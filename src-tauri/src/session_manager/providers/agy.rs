@@ -18,13 +18,15 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-/// Antigravity CLI keeps sessions in `~/.gemini/antigravity-cli/brain`, while the IDE writes the
-/// same layout to `~/.gemini/antigravity/brain`, and standalone ACP runs write to
+/// Antigravity CLI keeps sessions in `~/.gemini/antigravity-cli/brain`, while the desktop app
+/// writes the same layout to `~/.gemini/antigravity/brain`, the standalone IDE writes to
+/// `~/.gemini/antigravity-ide/brain`, and standalone ACP runs write to
 /// `~/.gemini/antigravity-acp/brain`. API-key providers run agy with a private `--gemini_dir`
 /// (`~/.cc-switch/agy/<provider>/`), so their sessions live under that directory's
 /// `antigravity-cli/brain`. T3 Code runs `antigravity-acp` with an isolated `GEMINI_HOME` per
 /// instance (`~/.t3/userdata/providers/antigravity/<instance>/antigravity-acp/brain`, or under
-/// `$T3CODE_HOME`). All of them are scanned.
+/// `$T3CODE_HOME`). Orca gives every chat its own app data directory
+/// (`<Orca user data>/agy-sessions/<hash>/brain`). All of them are scanned.
 pub fn session_roots() -> Vec<PathBuf> {
     session_sources()
         .into_iter()
@@ -34,12 +36,15 @@ pub fn session_roots() -> Vec<PathBuf> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ResumeMode {
-    /// Default CLI/IDE conversation resumed with `agy --conversation=<id>`.
+    /// Default CLI conversation resumed with `agy --conversation=<id>`.
     Default,
+    /// Overridden CLI root resumed with `agy --gemini_dir=<root> --conversation=<id>`.
+    CustomRoot(PathBuf),
     /// CC Switch API-key private profile resumed with `agy --gemini_dir=<dir> --conversation=<id>`.
     PrivateProfile(PathBuf),
-    /// External ACP-managed conversation (standalone `antigravity-acp` or T3 Code) that cannot
-    /// be resumed via `agy --conversation`.
+    /// Desktop app (`antigravity`), standalone IDE (`antigravity-ide`), or external ACP-managed
+    /// conversation (standalone `antigravity-acp`, T3 Code or Orca) that cannot be resumed via
+    /// `agy --conversation`.
     Unsupported,
 }
 
@@ -47,10 +52,9 @@ impl ResumeMode {
     fn command(&self, conversation_id: &str) -> Option<String> {
         match self {
             Self::Default => Some(crate::agy_config::resume_command(None, conversation_id)),
-            Self::PrivateProfile(dir) => Some(crate::agy_config::resume_command(
-                Some(dir.as_path()),
-                conversation_id,
-            )),
+            Self::CustomRoot(dir) | Self::PrivateProfile(dir) => Some(
+                crate::agy_config::resume_command(Some(dir.as_path()), conversation_id),
+            ),
             Self::Unsupported => None,
         }
     }
@@ -104,6 +108,63 @@ fn collect_t3_code_homes(home_dir: &Path, env_home: Option<PathBuf>) -> Vec<Path
     homes
 }
 
+/// Where Orca keeps its per-chat slots: `agy-sessions` in its Electron user data directory,
+/// `~/.orca/agy-sessions` for Linux/WSL remote daemons, or `~/.gemini/sessions` when that is
+/// on another Windows drive than `~/.gemini`.
+fn orca_slot_roots() -> Vec<PathBuf> {
+    let home = crate::config::get_home_dir();
+    // `dirs` ignores CC_SWITCH_TEST_HOME, so tests use the platform default under their own home.
+    let app_data = match crate::config::test_home_override() {
+        Some(_) => None,
+        None => dirs::config_dir(),
+    }
+    .unwrap_or_else(|| match std::env::consts::OS {
+        "macos" => home.join("Library").join("Application Support"),
+        "windows" => home.join("AppData").join("Roaming"),
+        _ => home.join(".config"),
+    });
+    orca_slot_roots_for(
+        &home,
+        &app_data,
+        crate::agy_config::override_root_dir().as_deref(),
+    )
+}
+
+fn push_unique_root(roots: &mut Vec<PathBuf>, candidate: PathBuf) {
+    if !roots.contains(&candidate) {
+        roots.push(candidate);
+    }
+}
+
+fn orca_slot_roots_for(home: &Path, app_data: &Path, override_root: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    push_unique_root(&mut roots, app_data.join("orca").join("agy-sessions"));
+    push_unique_root(&mut roots, home.join(".gemini").join("sessions"));
+    #[cfg(target_os = "linux")]
+    push_unique_root(&mut roots, home.join(".orca").join("agy-sessions"));
+    #[cfg(windows)]
+    if let Some((root, wsl_home)) =
+        override_root.and_then(|r| crate::config::derive_wsl_home_dir(r).map(|h| (r, h)))
+    {
+        push_unique_root(&mut roots, wsl_home.join(".orca").join("agy-sessions"));
+        push_unique_root(
+            &mut roots,
+            wsl_home.join(".config").join("orca").join("agy-sessions"),
+        );
+        push_unique_root(&mut roots, root.join("sessions"));
+    }
+    #[cfg(not(windows))]
+    let _ = override_root;
+    roots
+}
+
+/// Orca names a slot after the first 32 hex digits of the chat id's SHA-256.
+fn is_orca_slot(dir: &Path) -> bool {
+    dir.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn sorted_subdirs(dir: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(dir)
         .into_iter()
@@ -120,32 +181,56 @@ fn sorted_subdirs(dir: &Path) -> Vec<PathBuf> {
 fn session_sources() -> Vec<SessionSource> {
     session_sources_for(
         crate::agy_config::agy_dir(),
+        crate::agy_config::override_root_dir(),
         &crate::agy_config::key_profiles_root(),
         &t3_code_homes(),
+        &orca_slot_roots(),
     )
 }
 
 fn session_sources_for(
     cli: PathBuf,
+    override_root: Option<PathBuf>,
     key_profiles_root: &Path,
     t3_homes: &[PathBuf],
+    orca_slot_roots: &[PathBuf],
 ) -> Vec<SessionSource> {
-    let ide = cli.with_file_name("antigravity");
+    let desktop = cli.with_file_name("antigravity");
+    let ide = cli.with_file_name("antigravity-ide");
     let acp = cli.with_file_name("antigravity-acp");
-    let mut sources = vec![
+    let cli_resume = match override_root {
+        Some(root) => ResumeMode::CustomRoot(root),
+        None => ResumeMode::Default,
+    };
+    // Orca moves an older conversation into its chat's slot when it is resumed and continues it
+    // there. The original can stay behind if it was in use, so the slot has to win.
+    let mut sources: Vec<SessionSource> = orca_slot_roots
+        .iter()
+        .flat_map(|root| sorted_subdirs(root))
+        .filter(|slot| is_orca_slot(slot))
+        .map(|slot| SessionSource {
+            root: slot.join("brain"),
+            resume: ResumeMode::Unsupported,
+        })
+        .collect();
+    sources.extend([
         SessionSource {
             root: cli.join("brain"),
-            resume: ResumeMode::Default,
+            resume: cli_resume,
+        },
+        SessionSource {
+            root: desktop.join("brain"),
+            resume: ResumeMode::Unsupported,
         },
         SessionSource {
             root: ide.join("brain"),
-            resume: ResumeMode::Default,
+            resume: ResumeMode::Unsupported,
         },
         SessionSource {
             root: acp.join("brain"),
             resume: ResumeMode::Unsupported,
         },
-    ];
+    ]);
     for dir in sorted_subdirs(key_profiles_root) {
         sources.push(SessionSource {
             root: dir.join("antigravity-cli").join("brain"),
@@ -197,11 +282,39 @@ pub fn scan_sessions() -> Vec<SessionMeta> {
     scan_roots(&session_sources())
 }
 
-/// Every readable `transcript_full.jsonl` across CLI, IDE, ACP, T3 Code, and API-key roots,
+/// Every readable `transcript_full.jsonl` across CLI, IDE, ACP, T3 Code, Orca, and API-key roots,
 /// including `/btw` side questions and `/boost` subagent runs that [`scan_sessions`] hides from
 /// the session list.
 pub(crate) fn transcript_files() -> Vec<(String, PathBuf)> {
     transcript_files_in_roots(&session_roots())
+}
+
+/// Session usage can survive in a conversation database after the transcript is absent.
+pub(crate) fn native_usage_files() -> Vec<(String, PathBuf)> {
+    let mut files = Vec::new();
+    for root in session_roots() {
+        let Some(base) = root.parent().and_then(|base| base.canonicalize().ok()) else {
+            continue;
+        };
+        let conversations = base.join("conversations");
+        for entry in fs::read_dir(&conversations).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|ext| ext != "db") {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|id| id.to_str())
+                .filter(|id| valid_session_id(id))
+            else {
+                continue;
+            };
+            if let Some(path) = db_file(&conversations, Some(&base), id) {
+                files.push((id.to_owned(), path));
+            }
+        }
+    }
+    files
 }
 
 pub(crate) fn transcript_files_in_roots(roots: &[PathBuf]) -> Vec<(String, PathBuf)> {
@@ -412,7 +525,7 @@ fn has_nonempty_wal(path: &Path) -> bool {
         .is_some_and(|canonical| wal_nonempty(&canonical))
 }
 
-fn open_db(path: &Path) -> Option<rusqlite::Connection> {
+pub(crate) fn open_db(path: &Path) -> Option<rusqlite::Connection> {
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
     match rusqlite::Connection::open_with_flags(path, flags) {
@@ -557,6 +670,12 @@ fn db_stamp(db_path: &Path) -> Option<DbStamp> {
 
 static TRAJECTORY_CACHE: LazyLock<Mutex<HashMap<PathBuf, (DbStamp, bool)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+pub(crate) fn clear_trajectory_cache() {
+    let mut guard = TRAJECTORY_CACHE.lock_recover();
+    guard.clear();
+    guard.shrink_to_fit();
+}
 
 /// Side questions (`/btw`) use `trajectory_meta.trajectory_type = 22` (`SIDE_QUESTION`) and are
 /// excluded. Results are cached by canonical path + `.db`/`-wal` stamp so list refreshes do not
@@ -727,22 +846,39 @@ fn user_request(content: &str) -> &str {
 /// agy 把模型切换写进会话正文：`changed setting \`Model Selection\` from X to Y`。
 /// 逐条响应本身通常没有模型字段，按 step 顺序继承最近一次切换即可还原当时的模型。
 pub(crate) fn model_from_settings_change(content: &str) -> Option<String> {
-    let start = content.find("Model Selection")?;
-    let rest = &content[start..];
-    let to = rest.find(" to ")? + 4;
-    let tail = &rest[to..];
-    // 模型名里本身有点（Gemini 3.8），只把「句号 + 空格」当成句子结束。
-    let end = tail
-        .find(". ")
-        .or_else(|| tail.find('\n'))
-        .or_else(|| tail.find('`'))
-        .unwrap_or(tail.len());
-    let model = tail[..end].trim().trim_matches('.').trim();
-    if model.is_empty() || model.eq_ignore_ascii_case("none") {
-        None
-    } else {
-        Some(model.to_string())
+    if !content.contains("Model Selection") {
+        return None;
     }
+    let mut rest = content.trim_start();
+    // 旧版导出没有标签，切换事件直接出现在行首。
+    if !rest.starts_with('<') {
+        return model_change_line(rest.lines().next()?);
+    }
+
+    // 只读顶层设置块，跳过提问和附加信息中引用的切换事件。
+    let mut model = None;
+    while let Some((tag, body)) = rest.strip_prefix('<').and_then(|s| s.split_once('>')) {
+        let Some((body, tail)) = body.split_once(&format!("</{tag}>")) else {
+            break;
+        };
+        if tag == "USER_SETTINGS_CHANGE" {
+            model = body.lines().rev().find_map(model_change_line).or(model);
+        }
+        rest = tail.trim_start();
+    }
+    model
+}
+
+fn model_change_line(line: &str) -> Option<String> {
+    let line = line.trim();
+    let change = line
+        .strip_prefix("The user ")
+        .unwrap_or(line)
+        .strip_prefix("changed setting `Model Selection` from ")?;
+    let (_, tail) = change.split_once(" to ")?;
+    // 模型名里本身有点（Gemini 3.8），只把「句号 + 空格」当成句子结束。
+    let model = tail.split(". ").next()?.trim().trim_end_matches('.').trim();
+    (!model.is_empty() && !model.eq_ignore_ascii_case("none")).then(|| model.to_owned())
 }
 
 pub(crate) fn timestamp(value: &Value) -> Option<i64> {
@@ -1908,8 +2044,10 @@ mod tests {
             .unwrap();
         };
         write("antigravity-cli", "cli-1");
-        write("antigravity", "ide-1");
+        write("antigravity", "desktop-1");
         write("antigravity", "cli-1");
+        write("antigravity-ide", "ide-1");
+        write("antigravity-ide", "desktop-1");
         let roots = vec![
             SessionSource {
                 root: home.path().join("antigravity-cli/brain"),
@@ -1917,19 +2055,33 @@ mod tests {
             },
             SessionSource {
                 root: home.path().join("antigravity/brain"),
-                resume: ResumeMode::Default,
+                resume: ResumeMode::Unsupported,
+            },
+            SessionSource {
+                root: home.path().join("antigravity-ide/brain"),
+                resume: ResumeMode::Unsupported,
             },
             SessionSource {
                 root: home.path().join("missing/brain"),
                 resume: ResumeMode::Default,
             },
         ];
-        let mut ids: Vec<_> = scan_roots(&roots)
+        let sessions = scan_roots(&roots);
+        let mut by_id: HashMap<String, SessionMeta> = sessions
             .into_iter()
-            .map(|s| s.session_id)
+            .map(|s| (s.session_id.clone(), s))
             .collect();
+        let mut ids: Vec<_> = by_id.keys().cloned().collect();
         ids.sort();
-        assert_eq!(ids, ["cli-1", "ide-1"]);
+        assert_eq!(ids, ["cli-1", "desktop-1", "ide-1"]);
+        // Only CLI sessions get an `agy --conversation=...` resume command; desktop and IDE
+        // conversations live in separate app_data_dirs and must not expose broken CLI commands.
+        assert_eq!(
+            by_id.remove("cli-1").unwrap().resume_command.as_deref(),
+            Some("agy --conversation=cli-1")
+        );
+        assert_eq!(by_id.remove("desktop-1").unwrap().resume_command, None);
+        assert_eq!(by_id.remove("ide-1").unwrap().resume_command, None);
     }
 
     #[test]
@@ -2743,6 +2895,43 @@ mod tests {
     }
 
     #[test]
+    fn model_selection_ignores_prompts_and_additional_metadata() {
+        let prompt = "<USER_REQUEST>How do I change Model Selection to Flash?</USER_REQUEST>";
+        let event = "The user changed setting `Model Selection` from None to Gemini 3.8 Flash.";
+        let settings = format!("<USER_SETTINGS_CHANGE>{event}</USER_SETTINGS_CHANGE>");
+        let context = format!("<ADDITIONAL_METADATA>{settings}</ADDITIONAL_METADATA>");
+        assert_eq!(model_from_settings_change(prompt), None);
+        assert_eq!(model_from_settings_change(&context), None);
+        assert_eq!(
+            model_from_settings_change(&format!("<USER_REQUEST>{settings}</USER_REQUEST>")),
+            None
+        );
+        let actual = settings.replace("Gemini 3.8 Flash", "Gemini 4 Argon");
+        assert_eq!(
+            model_from_settings_change(&format!("{prompt}\n{context}\n{actual}")).as_deref(),
+            Some("Gemini 4 Argon")
+        );
+        assert_eq!(
+            model_from_settings_change(&format!("{actual}\n{settings}")).as_deref(),
+            Some("Gemini 3.8 Flash")
+        );
+    }
+
+    #[test]
+    fn model_selection_accepts_legacy_events_but_not_plain_questions() {
+        let event =
+            "changed setting `Model Selection` from None to Gemini 4 Argon. No need to comment.";
+        assert_eq!(
+            model_from_settings_change(event).as_deref(),
+            Some("Gemini 4 Argon")
+        );
+        assert_eq!(
+            model_from_settings_change("Change Model Selection to Flash?"),
+            None
+        );
+    }
+
+    #[test]
     fn agy_preserves_structured_results_invalid_status_and_inherited_model() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("transcript_full.jsonl");
@@ -2957,7 +3146,11 @@ mod tests {
         assert_eq!(fixture.traces("aaa-1").len(), 4);
         assert_eq!(fixture.rows("conversation_summaries", "aaa-1"), 1);
 
-        let ide = AgyFixture::new("antigravity", &["aaa-1"]);
+        let desktop = AgyFixture::new("antigravity", &["aaa-1"]);
+        assert!(desktop.delete("aaa-1").is_err());
+        assert_eq!(desktop.traces("aaa-1").len(), 4);
+
+        let ide = AgyFixture::new("antigravity-ide", &["aaa-1"]);
         assert!(ide.delete("aaa-1").is_err());
         assert_eq!(ide.traces("aaa-1").len(), 4);
     }
@@ -3561,7 +3754,7 @@ mod tests {
         assert_eq!(t3_homes, vec![custom_t3.clone(), default_t3.clone()]);
 
         let cli = home.path().join(".gemini/antigravity-cli");
-        let sources = session_sources_for(cli.clone(), &key_profiles, &t3_homes);
+        let sources = session_sources_for(cli.clone(), None, &key_profiles, &t3_homes, &[]);
         assert_eq!(
             sources,
             vec![
@@ -3571,7 +3764,11 @@ mod tests {
                 },
                 SessionSource {
                     root: home.path().join(".gemini/antigravity/brain"),
-                    resume: ResumeMode::Default,
+                    resume: ResumeMode::Unsupported,
+                },
+                SessionSource {
+                    root: home.path().join(".gemini/antigravity-ide/brain"),
+                    resume: ResumeMode::Unsupported,
                 },
                 SessionSource {
                     root: home.path().join(".gemini/antigravity-acp/brain"),
@@ -3730,5 +3927,189 @@ mod tests {
         .unwrap_err();
         assert!(delete_err.contains("Delete this session in Antigravity"));
         assert!(titled_file.is_file());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn agy_lists_orca_slots_once_and_prefers_them_over_a_left_behind_original() {
+        let home = crate::test_support::TestHome::new();
+        let roots = orca_slot_roots();
+        let slots = roots[0].clone();
+        let fallback = roots[1].clone();
+        assert!(slots.starts_with(home.path()) && slots.ends_with("orca/agy-sessions"));
+        let log = ".system_generated/logs/transcript_full.jsonl";
+        let prompt = |text: &str| json!({"step_index": 0, "type": "USER_INPUT", "content": text});
+        let slot = slots.join("0123456789abcdef0123456789abcdef");
+        let moved = slot.join("brain/moved").join(log);
+        write_jsonl(&moved, &[prompt("continued in Orca")]);
+        let cli = home.path().join(".gemini/antigravity-cli/brain");
+        write_jsonl(&cli.join("moved").join(log), &[prompt("original")]);
+        write_jsonl(&cli.join("cli-only").join(log), &[prompt("cli")]);
+        write_jsonl(
+            &fallback
+                .join("fedcba9876543210fedcba9876543210/brain/other-drive")
+                .join(log),
+            &[prompt("other drive")],
+        );
+        // Not an Orca slot name.
+        write_jsonl(
+            &fallback.join("notes/brain/unrelated").join(log),
+            &[prompt("unrelated")],
+        );
+
+        let mut sessions = scan_sessions();
+        sessions.sort_by(|a, b| a.session_id.cmp(&b.session_id));
+        let listed: Vec<_> = sessions
+            .iter()
+            .map(|s| {
+                (
+                    s.session_id.as_str(),
+                    s.title.as_deref().unwrap(),
+                    s.resume_command.is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            [
+                ("cli-only", "cli", true),
+                ("moved", "continued in Orca", false),
+                ("other-drive", "other drive", false),
+            ]
+        );
+
+        let source = sessions[1].source_path.as_deref().unwrap();
+        assert_eq!(Path::new(source), moved);
+        assert!(crate::session_manager::content::validate_source("agy", source).is_ok());
+        assert!(crate::session_manager::delete_session("agy", "moved", source).is_err());
+        assert!(moved.is_file());
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn custom_agy_override_root_includes_gemini_dir_in_resume_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", dir.path());
+
+        let prev = crate::settings::get_settings();
+        for (label, suffix) in [("config-sub", "config"), ("root-dir", "")] {
+            let custom_root = dir.path().join(format!("custom-agy-{label}"));
+            let override_setting = if suffix.is_empty() {
+                custom_root.clone()
+            } else {
+                custom_root.join(suffix)
+            };
+
+            let mut next = prev.clone();
+            next.agy_config_dir = Some(override_setting.to_string_lossy().into_owned());
+            crate::settings::update_settings(next).unwrap();
+
+            let conv_id = format!("conv-{label}");
+            let transcript = custom_root
+                .join("antigravity-cli/brain")
+                .join(&conv_id)
+                .join(".system_generated/logs/transcript_full.jsonl");
+            fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+            fs::write(
+                &transcript,
+                "{\"step_index\":0,\"type\":\"USER_INPUT\",\"content\":\"resume check\"}\n",
+            )
+            .unwrap();
+
+            let sessions = scan_sessions();
+            let found = sessions
+                .iter()
+                .find(|session| session.session_id == conv_id)
+                .expect("custom root session scanned");
+            assert_eq!(
+                found.resume_command,
+                Some(crate::agy_config::resume_command(
+                    Some(&custom_root),
+                    &conv_id
+                ))
+            );
+        }
+
+        crate::settings::update_settings(prev).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[serial_test::serial]
+    fn agy_discovers_linux_dot_orca_agy_sessions_slots() {
+        let home = crate::test_support::TestHome::new();
+        let remote_slots = home.path().join(".orca/agy-sessions");
+        assert!(orca_slot_roots().contains(&remote_slots));
+
+        let log = ".system_generated/logs/transcript_full.jsonl";
+        let prompt = |text: &str| json!({"step_index": 0, "type": "USER_INPUT", "content": text});
+        let moved = remote_slots
+            .join("206cdec4d6da15e4bd18f3e4fe46476c/brain/wsl-orca")
+            .join(log);
+        write_jsonl(&moved, &[prompt("continued in remote Orca")]);
+        write_jsonl(
+            &home
+                .path()
+                .join(".gemini/antigravity-cli/brain/wsl-orca")
+                .join(log),
+            &[prompt("original")],
+        );
+
+        let sessions = scan_sessions();
+        let found = sessions
+            .iter()
+            .find(|s| s.session_id == "wsl-orca")
+            .expect("remote Orca slot session scanned");
+        assert_eq!(found.title.as_deref(), Some("continued in remote Orca"));
+        assert_eq!(found.resume_command, None);
+        assert_eq!(
+            found.source_path.as_deref().map(Path::new),
+            Some(moved.as_path())
+        );
+        assert!(crate::session_manager::content::validate_source(
+            "agy",
+            found.source_path.as_deref().unwrap()
+        )
+        .is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn orca_slot_roots_derives_wsl_home_slots_from_wsl_override_root() {
+        let home = Path::new(r"C:\Users\alice");
+        let app_data = Path::new(r"C:\Users\alice\AppData\Roaming");
+
+        let wsl_root = Path::new(r"\\wsl.localhost\Ubuntu\home\alice\.gemini");
+        let roots = orca_slot_roots_for(home, app_data, Some(wsl_root));
+        assert_eq!(
+            roots,
+            vec![
+                PathBuf::from(r"C:\Users\alice\AppData\Roaming\orca\agy-sessions"),
+                PathBuf::from(r"C:\Users\alice\.gemini\sessions"),
+                PathBuf::from(r"\\wsl.localhost\Ubuntu\home\alice\.orca\agy-sessions"),
+                PathBuf::from(r"\\wsl.localhost\Ubuntu\home\alice\.config\orca\agy-sessions"),
+                PathBuf::from(r"\\wsl.localhost\Ubuntu\home\alice\.gemini\sessions"),
+            ]
+        );
+
+        let wsl_dollar_root = Path::new(r"\\wsl$\Ubuntu\root\.gemini");
+        let root_user_roots = orca_slot_roots_for(home, app_data, Some(wsl_dollar_root));
+        assert!(root_user_roots.contains(&PathBuf::from(r"\\wsl$\Ubuntu\root\.orca\agy-sessions")));
+        assert!(root_user_roots.contains(&PathBuf::from(
+            r"\\wsl$\Ubuntu\root\.config\orca\agy-sessions"
+        )));
+        assert!(root_user_roots.contains(&PathBuf::from(r"\\wsl$\Ubuntu\root\.gemini\sessions")));
+
+        // Non-WSL overrides and non-home WSL paths do not add WSL Orca roots.
+        let win_override = Path::new(r"D:\custom\.gemini");
+        assert_eq!(
+            orca_slot_roots_for(home, app_data, Some(win_override)).len(),
+            2
+        );
+        let non_home_wsl = Path::new(r"\\wsl.localhost\Ubuntu\etc\.gemini");
+        assert_eq!(
+            orca_slot_roots_for(home, app_data, Some(non_home_wsl)).len(),
+            2
+        );
     }
 }

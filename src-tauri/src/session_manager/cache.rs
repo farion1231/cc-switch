@@ -707,6 +707,24 @@ mod tests {
     }
 
     #[test]
+    fn grokbuild_host_sqlite_fingerprint_follows_wal() {
+        let dir = tempdir().unwrap();
+        let db = dir.path().join("session.sqlite");
+        std::fs::write(&db, "x").unwrap();
+        let source = ValidatedSource {
+            provider_id: "grokbuild".to_string(),
+            raw: format!("grokbuild-sqlite:{}#s", db.display()),
+            location: SourceLocation::Sqlite {
+                db: db.clone(),
+                session_id: "s".into(),
+            },
+        };
+        let before = source_fingerprint(&source).unwrap();
+        std::fs::write(dir.path().join("session.sqlite-wal"), "wal").unwrap();
+        assert_ne!(source_fingerprint(&source).unwrap(), before);
+    }
+
+    #[test]
     fn cache_hits_until_file_mtime_changes() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("s.jsonl");

@@ -1,16 +1,23 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
+import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { TONE_TEXT } from "./QuotaLines";
-import type {
-  QuotaBreakdown,
-  QuotaBreakdownItem,
-  QuotaLine,
+import { TONE_TEXT, useNow } from "./QuotaLines";
+import { QuotaPaceBadge } from "./QuotaPaceBadge";
+import { formatQuotaPaceHint, quotaLinePace } from "./quotaPace";
+import { useShowQuotaPace } from "./useQuotaPaceDisplay";
+import {
+  hasPendingTimestamp,
+  parseTimestampMs,
+  resetText,
+  type QuotaBreakdown,
+  type QuotaBreakdownItem,
+  type QuotaLine,
 } from "./quotaRules";
 
 /**
@@ -23,17 +30,23 @@ import type {
 export function QuotaBreakdownRow({
   line,
   breakdown,
+  queriedAt,
+  liveNow,
   className,
   align = "start",
   children,
 }: {
   line?: QuotaLine;
   breakdown: QuotaBreakdown;
+  queriedAt?: number | null;
+  /** 外层已有活跃 useNow 定时器时透传，避免弹窗再开第二个不同步的定时器 */
+  liveNow?: number;
   className?: string;
   /** 弹窗和按钮哪边对齐：卡片额度列靠右，用 end */
   align?: "start" | "end";
   children: ReactNode;
 }) {
+  const effectiveQueriedAt = breakdown.queriedAt ?? queriedAt;
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -44,7 +57,7 @@ export function QuotaBreakdownRow({
           onClick={(event) => event.stopPropagation()}
           className={cn(
             className,
-            "group/breakdown -mx-1 rounded-control px-1 text-start transition-colors hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-subtle",
+            "group/breakdown -mx-1 rounded-control px-1 text-start transition-colors hover:bg-black/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-black/[0.05] dark:hover:bg-white/[0.08] dark:data-[state=open]:bg-white/[0.08]",
           )}
         >
           {children}
@@ -54,7 +67,7 @@ export function QuotaBreakdownRow({
         align={align}
         sideOffset={6}
         aria-label={breakdown.title}
-        className="w-[236px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
+        className="w-max min-w-[236px] max-w-[400px] rounded-panel border-border bg-surface p-3 shadow-v7-md"
       >
         <div className="mb-2 flex items-baseline justify-between gap-3 text-caption">
           <span className="font-medium text-fg-1">{breakdown.title}</span>
@@ -64,10 +77,16 @@ export function QuotaBreakdownRow({
             </span>
           )}
         </div>
-        <BreakdownItems items={breakdown.items} />
+        <BreakdownItems
+          items={breakdown.items}
+          queriedAt={effectiveQueriedAt}
+          liveNow={liveNow}
+        />
         {breakdown.footer && (
           <BreakdownItems
             items={breakdown.footer}
+            queriedAt={effectiveQueriedAt}
+            liveNow={liveNow}
             className="mt-2 border-t border-border pt-2"
           />
         )}
@@ -87,31 +106,94 @@ export function QuotaBreakdownChevron() {
   );
 }
 
+function itemResetsAt(item: QuotaBreakdownItem): string | null {
+  for (const candidate of [item.resetsAt, item.paceLine?.resetsAt]) {
+    if (parseTimestampMs(candidate) !== null) return candidate!.trim();
+  }
+  return null;
+}
+
 function BreakdownItems({
   items,
+  queriedAt,
+  liveNow,
   className,
 }: {
   items: QuotaBreakdownItem[];
+  queriedAt?: number | null;
+  liveNow?: number;
   className?: string;
 }) {
+  const { t } = useTranslation();
+  const showQuotaPace = useShowQuotaPace();
+  const [mountedAt] = useState(() => Date.now());
+  const hasPending = items.some((item) =>
+    hasPendingTimestamp(itemResetsAt(item)),
+  );
+  const ownNow = useNow(liveNow === undefined && hasPending);
+  const now = liveNow !== undefined ? Math.max(liveNow, mountedAt) : ownNow;
+  const activePace = (item: QuotaBreakdownItem) => {
+    if (!showQuotaPace) return null;
+    if (item.paceLine) {
+      return quotaLinePace(item.paceLine, { now, queriedAt });
+    }
+    if (!item.pace) return null;
+    const resetMs = parseTimestampMs(item.resetsAt);
+    if (resetMs !== null && resetMs <= now) return null;
+    return item.pace;
+  };
+  const itemHint = (item: QuotaBreakdownItem) => {
+    const resetsAt = itemResetsAt(item);
+    if (resetsAt) {
+      return resetText(t, { resetsAt }, now) ?? undefined;
+    }
+    return item.hint;
+  };
+  const hasPace = items.some((item) => Boolean(activePace(item)));
   return (
-    <ul className={cn("flex flex-col gap-1 text-caption", className)}>
-      {items.map((item) => (
-        <li key={item.key} className="flex items-center gap-2">
-          <span
+    <ul
+      className={cn(
+        "grid gap-x-3 gap-y-1 text-caption",
+        hasPace
+          ? "grid-cols-[auto_minmax(0,1fr)_auto_auto]"
+          : "grid-cols-[auto_minmax(0,1fr)_auto]",
+        className,
+      )}
+    >
+      {items.map((item) => {
+        const pace = activePace(item);
+        const hint = itemHint(item);
+        return (
+          <li
+            key={item.key}
+            title={formatQuotaPaceHint(t, pace) ?? undefined}
             className={cn(
-              "whitespace-nowrap",
-              item.tone === "normal" ? "text-fg-1" : TONE_TEXT[item.tone],
+              "grid grid-cols-subgrid items-center",
+              hasPace ? "col-span-4" : "col-span-3",
             )}
           >
-            {item.label}
-          </span>
-          <span className="min-w-0 flex-1 truncate text-fg-3">{item.hint}</span>
-          <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
-            {item.value}
-          </span>
-        </li>
-      ))}
+            <span
+              className={cn(
+                "whitespace-nowrap",
+                item.tone === "normal" ? "text-fg-1" : TONE_TEXT[item.tone],
+              )}
+            >
+              {item.label}
+            </span>
+            <span className="min-w-0 truncate whitespace-nowrap text-end font-mono tabular-nums text-fg-3">
+              {hint}
+            </span>
+            <span className="whitespace-nowrap text-end tabular-nums text-fg-2">
+              {item.value}
+            </span>
+            {hasPace && (
+              <span className="flex justify-end">
+                <QuotaPaceBadge pace={pace} showRunOut now={now} />
+              </span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

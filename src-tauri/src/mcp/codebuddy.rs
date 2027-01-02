@@ -1,4 +1,4 @@
-//! CodeBuddy Code user-scope MCP servers (`{"mcpServers": {...}}`).
+//! CodeBuddy user-scope MCP servers (`{"mcpServers": {...}}`).
 //!
 //! CodeBuddy reads exactly one user-scope file: the first that exists of
 //! `<config>/.mcp.json`, `<config>/mcp.json` (deprecated) and
@@ -41,6 +41,9 @@ fn candidate_paths(config_dir: &Path, base_dir: &Path) -> [PathBuf; 3] {
 }
 
 fn base_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Codebuddy) {
+        return dir;
+    }
     std::env::var("CODEBUDDY_CONFIG_DIR")
         .ok()
         .map(|value| value.trim().to_string())
@@ -80,7 +83,7 @@ fn check_servers(value: &Value, path: &Path) -> Result<(), AppError> {
             .is_some_and(|servers| !servers.is_null() && !servers.is_object())
     {
         return Err(AppError::Config(format!(
-            "Invalid CodeBuddy MCP configuration (mcpServers must be an object): {}",
+            "Invalid WorkBuddy Code MCP configuration (mcpServers must be an object): {}",
             path.display()
         )));
     }
@@ -93,8 +96,12 @@ fn read(path: &Path) -> Result<Value, AppError> {
     if text.trim().is_empty() {
         return Ok(json!({}));
     }
-    let document = JsoncDocument::parse(&text)
-        .map_err(|_| AppError::Config(format!("Invalid CodeBuddy MCP JSON: {}", path.display())))?;
+    let document = JsoncDocument::parse(&text).map_err(|_| {
+        AppError::Config(format!(
+            "Invalid WorkBuddy Code MCP JSON: {}",
+            path.display()
+        ))
+    })?;
     check_servers(document.value(), path)?;
     Ok(document.value().clone())
 }
@@ -107,12 +114,16 @@ fn read_for_write(path: &Path) -> Result<JsoncDocument, AppError> {
     }
     serde_json::from_str::<Value>(&text).map_err(|_| {
         AppError::Config(format!(
-            "CodeBuddy MCP file {} is not plain JSON (comments or trailing commas); CC Switch will not rewrite it",
+            "WorkBuddy Code MCP file {} is not plain JSON (comments or trailing commas); CC Switch will not rewrite it",
             path.display()
         ))
     })?;
-    let document = JsoncDocument::parse(&text)
-        .map_err(|_| AppError::Config(format!("Invalid CodeBuddy MCP JSON: {}", path.display())))?;
+    let document = JsoncDocument::parse(&text).map_err(|_| {
+        AppError::Config(format!(
+            "Invalid WorkBuddy Code MCP JSON: {}",
+            path.display()
+        ))
+    })?;
     check_servers(document.value(), path)?;
     Ok(document)
 }
@@ -158,7 +169,7 @@ fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError
             let mut merged = servers.get(id).cloned().unwrap_or_else(|| json!({}));
             let object = merged
                 .as_object_mut()
-                .ok_or_else(|| AppError::Config("Invalid CodeBuddy MCP entry".into()))?;
+                .ok_or_else(|| AppError::Config("Invalid WorkBuddy Code MCP entry".into()))?;
             for field in TRANSPORT_FIELDS {
                 object.remove(field);
             }
@@ -187,7 +198,22 @@ fn sync_file(path: &Path, id: &str, spec: Option<&Value>) -> Result<(), AppError
     atomic_write_private(path, source.as_bytes())
 }
 
-pub fn import(state: &AppState) -> Result<usize, AppError> {
+/// 只读列出导入会收的名字，不改原生文件和数据库。
+pub(crate) fn discover_ids() -> Result<Vec<String>, AppError> {
+    let document = read(&config_path())?;
+    Ok(document
+        .get("mcpServers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter(|(_, native)| {
+            super::validation::validate_server_spec(&unified_spec(native)).is_ok()
+        })
+        .map(|(id, _)| id.clone())
+        .collect())
+}
+
+pub fn import(state: &AppState, selection: super::ImportSelection<'_>) -> Result<usize, AppError> {
     let document = read(&config_path())?;
     let disabled: Vec<&str> = document
         .get("disabledMcpServers")
@@ -208,6 +234,9 @@ pub fn import(state: &AppState) -> Result<usize, AppError> {
         .into_iter()
         .flatten()
     {
+        if super::outside_selection(selection, id) {
+            continue;
+        }
         if unreadable.contains(id) {
             skipped.push(format!("'{id}': stored server is unreadable"));
             continue;
@@ -247,7 +276,7 @@ pub fn import(state: &AppState) -> Result<usize, AppError> {
         Ok(count)
     } else {
         Err(AppError::InvalidInput(format!(
-            "Imported {count} CodeBuddy Code MCP servers; skipped {}. Native configurations were preserved.",
+            "Imported {count} WorkBuddy Code MCP servers; skipped {}. Native configurations were preserved.",
             skipped.join("; ")
         )))
     }
@@ -470,7 +499,7 @@ mod tests {
             )
             .unwrap();
 
-        let error = import(&state).unwrap_err().to_string();
+        let error = import(&state, None).unwrap_err().to_string();
         assert!(
             error.contains("'shared': stored server is unreadable"),
             "{error}"
@@ -482,5 +511,28 @@ mod tests {
             .into_readable_and_unreadable_ids();
         assert_eq!(unreadable, vec!["shared".to_string()]);
         assert!(readable["fresh"].apps.codebuddy);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn config_path_honors_settings_override_dir_for_base_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let override_dir = dir.path().join("override-codebuddy");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&override_dir).unwrap();
+        // Put a legacy .codebuddy.json in home; override_dir must not pick it up.
+        std::fs::write(home.join(".codebuddy.json"), "{}").unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", &home);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.codebuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(base_dir(), override_dir);
+        assert_eq!(config_path(), override_dir.join(".mcp.json"));
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

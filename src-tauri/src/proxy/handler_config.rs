@@ -43,17 +43,24 @@ pub fn claude_stream_usage_event_filter(data: &str) -> bool {
 }
 
 fn openai_stream_usage_event_filter(data: &str) -> bool {
-    data.contains("\"usage\"")
+    data.contains("\"usage\"") || data.contains("\"service_tier\"")
 }
 
 pub fn codex_stream_usage_event_filter(data: &str) -> bool {
-    data.contains("\"response.completed\"") || data.contains("\"usage\"")
+    data.contains("\"response.completed\"")
+        || (data.contains("\"response.created\"") && data.contains("\"service_tier\""))
+        || data.contains("\"response.incomplete\"")
+        || data.contains("\"response.failed\"")
+        || data.contains("\"usage\"")
 }
 
 fn gemini_stream_usage_event_filter(data: &str) -> bool {
     // usageMetadata 只出现在尾 chunk，而回显模型名的 modelVersion 只出现在
     // 首 chunk——两者都要收集，否则流式记录的模型归因会退化为 fallback。
-    data.contains("\"usageMetadata\"") || data.contains("\"modelVersion\"")
+    // `error` 是响应头已经 200 之后，上游在流里报的错。
+    data.contains("\"usageMetadata\"")
+        || data.contains("\"modelVersion\"")
+        || data.contains("\"error\"")
 }
 
 // ============================================================================

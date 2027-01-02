@@ -95,13 +95,21 @@ fn revision(
 ) -> rusqlite::Result<StoredFingerprint> {
     // Tables are fixed identifiers, never input from a source path or session ID.
     let tables: &[&str] = match provider {
-        "opencode" => &["message", "part", "session_message", "session_v2"],
+        "opencode" => &[
+            "message",
+            "part",
+            "session_message",
+            "session_part",
+            "session_v2",
+        ],
         "hermes" => &["messages"],
         "mcode" => &[
             "local_runtime_message_row_migrations",
             "local_runtime_message_rows",
             "local_runtime_messages",
         ],
+        "zcode" => &["message", "part"],
+        "openclaw" => &["transcript_events", "session_transcript_active_events"],
         _ => return Err(rusqlite::Error::InvalidQuery),
     };
     let tx = conn.unchecked_transaction()?;
@@ -183,9 +191,14 @@ mod tests {
             ("hermes", "messages"),
             ("opencode", "part"),
             ("opencode", "session_message"),
+            ("opencode", "session_part"),
             ("mcode", "local_runtime_messages"),
             ("mcode", "local_runtime_message_rows"),
             ("mcode", "local_runtime_message_row_migrations"),
+            ("zcode", "message"),
+            ("zcode", "part"),
+            ("openclaw", "transcript_events"),
+            ("openclaw", "session_transcript_active_events"),
         ] {
             let conn = Connection::open_in_memory().unwrap();
             conn.execute_batch(&format!(

@@ -1,4 +1,4 @@
-//! CodeBuddy Code sessions: `<config>/projects/<sanitized cwd>/<sessionId>.jsonl`.
+//! CodeBuddy sessions: `<config>/projects/<sanitized cwd>/<sessionId>.jsonl`.
 //!
 //! Every line is one event carrying `id`, `parentId`, `timestamp` (ms), `sessionId`
 //! and `cwd`. Conversation events are `message` (`role` user | assistant, `content`
@@ -175,8 +175,8 @@ fn parse_session(path: &Path) -> Option<SessionMeta> {
     })
 }
 
-/// `codebuddy --resume <id>`; a custom `CODEBUDDY_CONFIG_DIR` must reach the
-/// resumed process too, otherwise it looks for the session in `~/.codebuddy`.
+/// `codebuddy --resume <id>`; a custom `codebuddy_config_dir` or `CODEBUDDY_CONFIG_DIR`
+/// must reach the resumed process too, otherwise it looks for the session in `~/.codebuddy`.
 fn resume_command(id: &str) -> Option<String> {
     let safe = !id.is_empty()
         && id
@@ -185,20 +185,26 @@ fn resume_command(id: &str) -> Option<String> {
     if !safe {
         return None;
     }
+    let config_dir = crate::settings::get_override_dir(&crate::app_config::AppType::Codebuddy)
+        .map(|dir| dir.to_string_lossy().into_owned())
+        .or_else(|| {
+            std::env::var("CODEBUDDY_CONFIG_DIR")
+                .ok()
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+        });
     let mut prefix = String::new();
-    if let Ok(value) = std::env::var("CODEBUDDY_CONFIG_DIR") {
-        if !value.trim().is_empty() {
-            #[cfg(windows)]
-            prefix.push_str(&format!(
-                "$env:CODEBUDDY_CONFIG_DIR = '{}'; ",
-                value.replace('\'', "''")
-            ));
-            #[cfg(not(windows))]
-            prefix.push_str(&format!(
-                "env CODEBUDDY_CONFIG_DIR={} ",
-                crate::session_manager::terminal::shell_escape(&value)
-            ));
-        }
+    if let Some(value) = config_dir {
+        #[cfg(windows)]
+        prefix.push_str(&format!(
+            "$env:CODEBUDDY_CONFIG_DIR = '{}'; ",
+            value.replace('\'', "''")
+        ));
+        #[cfg(not(windows))]
+        prefix.push_str(&format!(
+            "env CODEBUDDY_CONFIG_DIR={} ",
+            crate::session_manager::terminal::shell_escape(&value)
+        ));
     }
     Some(format!("{prefix}codebuddy --resume {id}"))
 }
@@ -329,7 +335,7 @@ pub fn load_messages(path: &Path) -> Result<Vec<SessionMessage>, String> {
 mod tests {
     use super::*;
 
-    // Synthetic transcript in CodeBuddy Code 2.164's event shape.
+    // Synthetic transcript in CodeBuddy CLI 2.164's event shape.
     const SESSION: &str = r#"{"type":"session-meta","id":"m0","sessionId":"0f3c-41aa","timestamp":1791900000000,"meta":{}}
 {"id":"u1","parentId":null,"timestamp":1791900000100,"sessionId":"0f3c-41aa","cwd":"/work/proj","type":"message","role":"user","content":[{"type":"input_text","text":"list the txt files"}],"providerData":{"agent":"cli"}}
 {"id":"r1","parentId":"u1","timestamp":1791900000200,"sessionId":"0f3c-41aa","cwd":"/work/proj","type":"reasoning","content":[],"rawContent":[{"type":"reasoning_text","text":"Use a glob."}],"providerData":{"messageId":"msg1","stepSeq":1,"model":"hy4-preview"}}
@@ -420,5 +426,27 @@ mod tests {
             .all(|m| !m.content.contains("system-reminder")
                 && m.blocks.iter().all(|b| !matches!(b, SessionBlock::Text { text, .. } if text.contains("system-reminder")))));
         assert_eq!(messages[4].meta.as_ref().unwrap().input_tokens, Some(100));
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn resume_command_prefers_settings_override_over_env_var() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("CODEBUDDY_CONFIG_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.codebuddy_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        let cmd = resume_command("0f3c-41aa").unwrap();
+        assert!(cmd.contains("from-settings"), "{cmd}");
+        assert!(!cmd.contains("from-env"), "{cmd}");
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

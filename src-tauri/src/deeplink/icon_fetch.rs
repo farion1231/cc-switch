@@ -4,7 +4,7 @@
 //! - 只允许 https、默认端口、域名主机，不收 IP 字面量和带账号密码的地址；
 //! - 解析出的地址必须全部是公网地址（拒绝私网、回环、链路本地、CGNAT、ULA 等），
 //!   再把连接钉在这些已核对的地址上，防止 DNS 重绑定在核对之后换成内网地址
-//!   （fake-ip 网段是例外，见 `is_public_ipv4`）；
+//!   （fake-ip 网段是例外，见 `is_public_ipv4` 和 `IPV6_FAKE_IP_PREFIXES`）；
 //! - 不跟随自动重定向，手动最多跟 3 跳，每一跳重新核对；
 //! - 不走系统代理（代理替我们解析域名，核对过的地址就不算数了），不带 Cookie / Referer；
 //! - 整个过程 5 秒超时，响应体流式读取，超过 256 KB 立即放弃；
@@ -114,8 +114,24 @@ fn is_public_ipv4(ip: Ipv4Addr) -> bool {
         || a >= 224) // 组播、保留、广播
 }
 
+/// 代理工具默认的 IPv6 fake-ip 网段（都是 /48），放行的理由和代价同 `is_public_ipv4` 里的
+/// 198.18.0.0/15。解析结果要全部通过才下载，只放行 IPv4 那一段，双栈 fake-ip 下仍然拿不到图标。
+/// 只列这两个确切的前缀，其余 ULA 和 2001::/23 照旧拒绝。
+const IPV6_FAKE_IP_PREFIXES: [[u16; 3]; 2] = [
+    // 2001:2::/48，IPv6 基准测试网段（RFC 5180）；Clash Verge Rev 开 TUN 时默认用它
+    [0x2001, 0x0002, 0x0000],
+    // fdfe:dcba:9876::/48，Mihomo 示例配置和 Clash Verge Rev 的 DNS 覆写默认用它
+    [0xfdfe, 0xdcba, 0x9876],
+];
+
 fn is_public_ipv6(ip: Ipv6Addr) -> bool {
     let segments = ip.segments();
+    if IPV6_FAKE_IP_PREFIXES
+        .iter()
+        .any(|prefix| segments.starts_with(prefix))
+    {
+        return true;
+    }
     // NAT64 众所周知前缀 64:ff9b::/96：纯 IPv6 网络下访问 IPv4 站点会解析成它，按内嵌地址判断
     if segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
         return is_public_ipv4(embedded_ipv4(segments[6], segments[7]));
@@ -468,6 +484,12 @@ mod tests {
             "2002:7f00:1::",
             "2002:c0a8:101::",
             "64:ff9b::a00:1",
+            // 紧挨着两个 IPv6 fake-ip 网段的地址
+            "2001:1:ffff:ffff:ffff:ffff:ffff:ffff",
+            "2001:2:1::",
+            "2001:3::1",
+            "fdfe:dcba:9875:ffff:ffff:ffff:ffff:ffff",
+            "fdfe:dcba:9877::",
         ] {
             let ip: IpAddr = ip.parse().unwrap();
             assert!(!is_public_ip(ip), "{ip} should be rejected");
@@ -485,6 +507,13 @@ mod tests {
             "2400:cb00::1",
             "2002:808:808::",
             "64:ff9b::808:808",
+            // IPv6 fake-ip 网段的首尾和用户日志里的地址
+            "2001:2::",
+            "2001:2::21",
+            "2001:2:0:ffff:ffff:ffff:ffff:ffff",
+            "fdfe:dcba:9876::",
+            "fdfe:dcba:9876::2a4",
+            "fdfe:dcba:9876:ffff:ffff:ffff:ffff:ffff",
         ] {
             let ip: IpAddr = ip.parse().unwrap();
             assert!(is_public_ip(ip), "{ip} should be accepted");

@@ -18,6 +18,7 @@ fn current_state(state: &AppState) -> Result<PiCurrentState, AppError> {
         enabled_provider_ids,
         default_provider_id,
         login_providers: Vec::new(),
+        default_model: None,
     })
 }
 

@@ -1,8 +1,9 @@
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 use serde_json::Value;
 
 use crate::hermes_config::get_hermes_dir;
@@ -621,8 +622,19 @@ fn timestamp_secs_to_ms(secs: f64) -> Option<i64> {
     (secs.is_finite() && secs > 0.0).then(|| (secs * 1000.0).round() as i64)
 }
 
+/// `hermes sessions delete` 要起 Python、打开数据库，偶尔还要等网关放锁。
+const DELETE_COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// Delete a session from the Hermes SQLite database.
 pub fn delete_session_sqlite(session_id: &str, source: &str) -> Result<bool, String> {
+    delete_session_sqlite_with(session_id, source, delete_session_with_cli)
+}
+
+fn delete_session_sqlite_with(
+    session_id: &str,
+    source: &str,
+    delete_with_cli: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<bool, String> {
     let (db_path, ref_session_id) = parse_sqlite_source(source)
         .ok_or_else(|| format!("Invalid SQLite source reference: {source}"))?;
     let db_path = db_path
@@ -641,24 +653,61 @@ pub fn delete_session_sqlite(session_id: &str, source: &str) -> Result<bool, Str
         return Err("SQLite path does not match expected Hermes database".to_string());
     }
 
-    let conn =
-        Connection::open(&db_path).map_err(|e| format!("Failed to open Hermes database: {e}"))?;
+    match delete_session_rows(&db_path, session_id) {
+        // 新版 Hermes 不许直接删跑过网关的会话（外键 RESTRICT + 触发器）：还有运行记录和
+        // 没跑完的任务要一起处理，只有 Hermes 自己知道怎么收尾，这里不去清它的内部表。
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::ConstraintViolation) => {
+            delete_with_cli(session_id).map(|()| true)
+        }
+        result => result.map_err(|e| format!("Failed to delete Hermes session: {e}")),
+    }
+}
 
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| format!("Failed to begin transaction: {e}"))?;
-
+/// 出错时整个事务回滚，连接随函数返回关闭。
+fn delete_session_rows(db_path: &Path, session_id: &str) -> rusqlite::Result<bool> {
+    let conn = Connection::open(db_path)?;
+    let tx = conn.unchecked_transaction()?;
     // Delete messages first (child records)
     let _ = tx.execute("DELETE FROM messages WHERE session_id = ?1", [session_id]);
-
-    let deleted = tx
-        .execute("DELETE FROM sessions WHERE id = ?1", [session_id])
-        .map_err(|e| format!("Failed to delete Hermes session: {e}"))?;
-
-    tx.commit()
-        .map_err(|e| format!("Failed to commit session deletion: {e}"))?;
-
+    let deleted = tx.execute("DELETE FROM sessions WHERE id = ?1", [session_id])?;
+    tx.commit()?;
     Ok(deleted > 0)
+}
+
+fn delete_session_with_cli(session_id: &str) -> Result<(), String> {
+    let failed = |reason: &str| {
+        format!(
+            "Hermes keeps gateway records for this session, so only Hermes can delete it. \
+             `hermes sessions delete {session_id}` failed: {reason}"
+        )
+    };
+    // 以 `-` 开头会被当成选项
+    if session_id.starts_with('-') {
+        return Err(failed("unsupported session ID"));
+    }
+    let hermes_dir = get_hermes_dir();
+    let output = crate::commands::run_detected_tool_command_with_timeout(
+        "hermes",
+        &["sessions", "delete", session_id, "--yes"],
+        Some(DELETE_COMMAND_TIMEOUT),
+        // 会话来自 CC Switch 设置的目录，命令行也必须用同一个
+        &[("HERMES_HOME", hermes_dir.to_string_lossy().into_owned())],
+        &hermes_dir,
+    )
+    .map_err(|error| failed(&error))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    // 拒绝的原因（还有任务在跑等）Hermes 打在 stdout
+    let text = [&output.stdout, &output.stderr]
+        .map(|bytes| crate::commands::decode_command_output(bytes))
+        .join("\n");
+    let reason = text.trim();
+    Err(failed(if reason.is_empty() {
+        "no output"
+    } else {
+        reason
+    }))
 }
 
 pub(crate) fn parse_sqlite_source(source: &str) -> Option<(PathBuf, String)> {
@@ -1059,6 +1108,54 @@ mod tests {
         )
         .expect("create schema");
         (path, conn)
+    }
+
+    /// 跑过网关的会话有外键 RESTRICT 挡着（Hermes v1.1.2 的 `session_admissions`）：直接删
+    /// 要整个回滚、一条消息也不能少，改由 Hermes 自己删；没有记录的照旧直接删。
+    #[test]
+    #[serial_test::serial]
+    fn sessions_with_gateway_records_are_deleted_by_hermes_itself() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let home = tempdir().unwrap();
+        let _env = crate::test_support::EnvVars::new().set("CC_SWITCH_TEST_HOME", home.path());
+        let hermes_dir = get_hermes_dir();
+        std::fs::create_dir_all(&hermes_dir).unwrap();
+        let (path, conn) = hermes_db(&hermes_dir);
+        conn.execute_batch(
+            "CREATE TABLE session_admissions (
+                 target_session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT);
+             INSERT INTO sessions (id, started_at) VALUES ('plain', 1), ('gateway', 1);
+             INSERT INTO messages (session_id, role, content, timestamp)
+                 VALUES ('plain', 'user', 'a', 1), ('gateway', 'user', 'b', 1);
+             INSERT INTO session_admissions VALUES ('gateway');",
+        )
+        .unwrap();
+        let source = |id: &str| format!("sqlite:{}#{id}", path.display());
+        let messages = |id: &str| -> i64 {
+            conn.query_row(
+                "SELECT COUNT(*) FROM messages WHERE session_id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+
+        let deleted = delete_session_sqlite_with("plain", &source("plain"), |_| {
+            panic!("no gateway records: no need for the CLI")
+        });
+        assert_eq!(deleted, Ok(true));
+        assert_eq!(messages("plain"), 0);
+
+        let refused = delete_session_sqlite_with("gateway", &source("gateway"), |id| {
+            Err(format!("{id} is busy"))
+        });
+        assert_eq!(refused, Err("gateway is busy".to_string()));
+        assert_eq!(messages("gateway"), 1, "a refused delete loses nothing");
+
+        let deleted = delete_session_sqlite_with("gateway", &source("gateway"), |_| Ok(()));
+        assert_eq!(deleted, Ok(true));
     }
 
     #[test]

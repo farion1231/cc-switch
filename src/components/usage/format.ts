@@ -38,6 +38,7 @@ export const DISPLAY_CURRENCIES = [
   "TWD",
   "TRY",
   "KRW",
+  "THB",
 ] as const;
 
 export type DisplayCurrency = (typeof DISPLAY_CURRENCIES)[number];
@@ -46,12 +47,22 @@ export type DisplayCurrency = (typeof DISPLAY_CURRENCIES)[number];
  * 用户没填汇率、也还没自动取到时用的起点，按 2026-07~09 的报价取整。
  * KRW 按 2026-10-23 的参考报价取整（1 USD ≈ 1325 KRW）。
  * https://wise.com/au/currency-converter/usd-to-krw-rate/history/23-10-2026
+ * THB 按 2026-11-06 的美联储 H.10 报价取整（1 USD ≈ 33.5 THB）。
+ * https://fred.stlouisfed.org/series/DEXTHUS
  * 改这里只影响手填和自动都没值的用户。
  */
 export const DEFAULT_EXCHANGE_RATES: Record<
   Exclude<DisplayCurrency, "USD">,
   number
-> = { CNY: 6.8, EUR: 0.87, JPY: 158, TWD: 32, TRY: 48, KRW: 1325 };
+> = {
+  CNY: 6.8,
+  EUR: 0.87,
+  JPY: 158,
+  TWD: 32,
+  TRY: 48,
+  KRW: 1325,
+  THB: 33.5,
+};
 
 /** 汇率来源：自动获取（每日更新）或手动填写 */
 export const RATE_SOURCES = ["auto", "manual"] as const;
@@ -162,6 +173,7 @@ const CURRENCY_SYMBOL: Record<DisplayCurrency, string> = {
   TWD: "NT$",
   TRY: "₺",
   KRW: "₩",
+  THB: "฿",
 };
 
 /** 日元和韩元面额大，同一处少显示两位小数：$0.0012 → ¥0.19 */
@@ -260,11 +272,21 @@ export function formatMoneyTick(value: unknown, display: MoneyDisplay): string {
 /** 输出少于这个数的请求（工具调用这类）不算速度：0.1 秒回 15 个 token 会算出离谱的数。 */
 export const SPEED_MIN_OUTPUT_TOKENS = 100;
 
+/** 速度上限（tok/s）：超过该值属于整包突发或异常计时，不计入速度。 */
+export const SPEED_MAX_TPS = 10_000;
+
 interface OutputTokensPerSecondInput {
   outputTokens: unknown;
   latencyMs: unknown;
   firstTokenMs?: unknown;
   dataSource?: unknown;
+  statusCode?: unknown;
+}
+
+function isSuccessStatusOrUnset(statusCode: unknown): boolean {
+  if (statusCode == null) return true;
+  const code = parseFiniteNumber(statusCode);
+  return code != null && code >= 200 && code < 300;
 }
 
 /**
@@ -278,7 +300,9 @@ export function getGenerationMs(
   if (isSessionLogRequest(log)) return null;
   const latencyMs = parseFiniteNumber(log.latencyMs);
   const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
-  if (latencyMs == null || firstTokenMs == null) return null;
+  if (latencyMs == null || firstTokenMs == null || firstTokenMs < 0) {
+    return null;
+  }
   const generationMs = latencyMs - firstTokenMs;
   return generationMs > 0 ? generationMs : null;
 }
@@ -287,15 +311,47 @@ export function getGenerationMs(
 // 同一个网络包里，窗口只剩几毫秒，算出来的是传输突发而不是生成速度。
 export const SPEED_MIN_GENERATION_MS = 100;
 
-/** 这条请求能不能算速度：输出不少于 100 token，且生成时间不短于 100 毫秒。 */
-export function isSpeedEligible(log: OutputTokensPerSecondInput): boolean {
+/**
+ * 判断一条已达输出门槛、且带首字计时的成功路由请求是否因为传输突发/中转缓冲而被排除。
+ */
+export function isSpeedBurstExcluded(log: OutputTokensPerSecondInput): boolean {
+  if (isSessionLogRequest(log) || !isSuccessStatusOrUnset(log.statusCode)) {
+    return false;
+  }
   const outputTokens = parseFiniteNumber(log.outputTokens);
+  const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
+  const generationMs = getGenerationMs(log);
+  if (
+    outputTokens == null ||
+    outputTokens < SPEED_MIN_OUTPUT_TOKENS ||
+    firstTokenMs == null ||
+    firstTokenMs < 0
+  ) {
+    return false;
+  }
+  if (generationMs == null || generationMs < SPEED_MIN_GENERATION_MS) {
+    return true;
+  }
+  return outputTokens * 1000 > SPEED_MAX_TPS * generationMs;
+}
+
+/**
+ * 这条请求能不能算速度（与后端 `speed_eligible_sql` 同口径）：
+ * 成功的路由请求、输出 ≥ 100 token、生成时间 ≥ 100ms、速度 ≤ 10,000 tok/s。
+ */
+export function isSpeedEligible(log: OutputTokensPerSecondInput): boolean {
+  if (!isSuccessStatusOrUnset(log.statusCode)) return false;
+  const outputTokens = parseFiniteNumber(log.outputTokens);
+  const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
   const generationMs = getGenerationMs(log);
   return (
     outputTokens != null &&
     outputTokens >= SPEED_MIN_OUTPUT_TOKENS &&
+    firstTokenMs != null &&
+    firstTokenMs >= 0 &&
     generationMs != null &&
-    generationMs >= SPEED_MIN_GENERATION_MS
+    generationMs >= SPEED_MIN_GENERATION_MS &&
+    outputTokens * 1000 <= SPEED_MAX_TPS * generationMs
   );
 }
 
@@ -311,8 +367,8 @@ export function getOutputTokensPerSecond(
 }
 
 /**
- * 估算速度的输出门槛。会话日志导入的请求没有首字计时，耗时是按日志时间戳估的、
- * 含首字等待；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
+ * 估算速度的输出门槛。会话日志导入的请求，耗时是按日志时间戳估的、含首字等待，
+ * 只有一部分减得掉；输出越少首字占比越大、算出来越偏低，所以门槛比精确口径高。
  */
 export const SPEED_ESTIMATE_MIN_OUTPUT_TOKENS = 200;
 
@@ -330,11 +386,12 @@ export function isSessionLogRequest(log: { dataSource?: unknown }): boolean {
 
 /**
  * 这条请求能不能估速度（和后端 `speed_estimate_eligible_sql` 同口径）：会话日志导入、
- * 输出不少于 200 token、估算耗时不短于 1 秒。推出了首字的也照样按整段耗时算。
+ * 成功请求、输出不少于 200 token、估算耗时不短于 1 秒、估算速度不超过 10,000 tok/s。
  */
 export function isSpeedEstimateEligible(
   log: OutputTokensPerSecondInput,
 ): boolean {
+  if (!isSuccessStatusOrUnset(log.statusCode)) return false;
   const outputTokens = parseFiniteNumber(log.outputTokens);
   const latencyMs = parseFiniteNumber(log.latencyMs);
   return (
@@ -342,24 +399,66 @@ export function isSpeedEstimateEligible(
     outputTokens != null &&
     outputTokens >= SPEED_ESTIMATE_MIN_OUTPUT_TOKENS &&
     latencyMs != null &&
-    latencyMs >= SPEED_ESTIMATE_MIN_DURATION_MS
+    latencyMs >= SPEED_ESTIMATE_MIN_DURATION_MS &&
+    outputTokens * 1000 <= SPEED_MAX_TPS * latencyMs
   );
 }
 
-/** 单条估算速度（tok/s）= 输出 token ÷ (估算耗时 / 1000)，含首字等待；不满足条件返回 null。 */
+/**
+ * 估算速度能减首字的来源：Claude Code 和 Codex 的首字从思考开始算，减掉的只是等待。
+ * 🔴 别的来源没核实过之前不要加：Antigravity 的首字含整段隐藏思考，而输出 token
+ * 也含思考，减了会虚高几十倍。
+ */
+const FIRST_TOKEN_DEDUCTIBLE_SOURCES: readonly unknown[] = [
+  "session_log",
+  "codex_session",
+];
+
+/**
+ * 估算的生成时间（毫秒）= 估算耗时 − 推出来的首字（和后端 `speed_estimate_generation_sql`
+ * 同口径）。推不出首字、来源不能减、或减完不合理时返回 null，由调用方改用整段耗时。
+ */
+function getEstimatedGenerationMs(
+  log: OutputTokensPerSecondInput,
+): number | null {
+  if (!FIRST_TOKEN_DEDUCTIBLE_SOURCES.includes(log.dataSource)) return null;
+  const outputTokens = parseFiniteNumber(log.outputTokens);
+  const latencyMs = parseFiniteNumber(log.latencyMs);
+  const firstTokenMs = parseFiniteNumber(log.firstTokenMs);
+  if (
+    outputTokens == null ||
+    latencyMs == null ||
+    firstTokenMs == null ||
+    firstTokenMs < 0
+  ) {
+    return null;
+  }
+  const generationMs = latencyMs - firstTokenMs;
+  return generationMs >= SPEED_MIN_GENERATION_MS &&
+    outputTokens * 1000 <= SPEED_MAX_TPS * generationMs
+    ? generationMs
+    : null;
+}
+
+/**
+ * 单条估算速度（tok/s）= 输出 token ÷ 估算的生成时间；减不掉首字的用整段耗时，
+ * 含首字等待、偏低。不满足条件返回 null。
+ */
 export function getEstimatedTokensPerSecond(
   log: OutputTokensPerSecondInput,
 ): number | null {
   if (!isSpeedEstimateEligible(log)) return null;
   const outputTokens = parseFiniteNumber(log.outputTokens) as number;
-  const latencyMs = parseFiniteNumber(log.latencyMs) as number;
-  const tps = outputTokens / (latencyMs / 1000);
+  const durationMs =
+    getEstimatedGenerationMs(log) ??
+    (parseFiniteNumber(log.latencyMs) as number);
+  const tps = outputTokens / (durationMs / 1000);
   return Number.isFinite(tps) && tps > 0 ? tps : null;
 }
 
 /**
  * 汇总速度 = Σ输出 ÷ Σ生成时间（只算满足条件的请求），不是逐条平均——
- * 逐条平均会被短请求带歪。分子分母都来自后端汇总（或 [sumSpeedTotals]）。
+ * 逐条平均会被短请求带歪。分子分母都来自后端汇总。
  */
 export function getAggregateTokensPerSecond(
   outputTokens: unknown,
@@ -370,21 +469,6 @@ export function getAggregateTokensPerSecond(
   if (output == null || ms == null || output <= 0 || ms <= 0) return null;
   const tps = output / (ms / 1000);
   return Number.isFinite(tps) && tps > 0 ? tps : null;
-}
-
-/** 前端已有明细时的汇总：只累加满足条件的请求。 */
-export function sumSpeedTotals(logs: readonly OutputTokensPerSecondInput[]): {
-  outputTokens: number;
-  generationMs: number;
-} {
-  let outputTokens = 0;
-  let generationMs = 0;
-  for (const log of logs) {
-    if (!isSpeedEligible(log)) continue;
-    outputTokens += parseFiniteNumber(log.outputTokens) as number;
-    generationMs += getGenerationMs(log) as number;
-  }
-  return { outputTokens, generationMs };
 }
 
 /** tok/s 的显示：≥ 1 取整，否则一位小数；null 原样返回（界面显示「—」）。 */
@@ -412,9 +496,33 @@ export function formatEstimatedTokensPerSecond(
   return formatTokensPerSecond(getEstimatedTokensPerSecond(log));
 }
 
+/** 按万进位的语言里 1 亿、1 万的单位；其余语言用 K/M/B。 */
+const TEN_THOUSAND_UNITS: Record<string, [string, string]> = {
+  zh: ["亿", "万"],
+  ja: ["億", "万"],
+  ko: ["억", "만"],
+};
+
+function getTokenUnits(locale: string): Array<[number, string]> {
+  const tag = normalizeLanguageTag(locale);
+  const units = isTraditionalChineseTag(tag)
+    ? ["億", "萬"]
+    : TEN_THOUSAND_UNITS[tag.split("-")[0]];
+  return units
+    ? [
+        [1e8, units[0]],
+        [1e4, units[1]],
+      ]
+    : [
+        [1e9, "B"],
+        [1e6, "M"],
+        [1e3, "K"],
+      ];
+}
+
 /**
  * 表格和指标卡里的 Token 数：1 万以下写全（带千分位），以上压成最多 3 位有效数字
- * （48.2K、189K、18.2M），精确值放进 title。四种语言都用 K/M/B，和画板一致。
+ * （中日韩用万/亿，其他语言用 K/M/B），精确值放进 title。
  */
 export function formatTokensCompact(value: unknown, locale?: string): string {
   const num = parseFiniteNumber(value);
@@ -423,17 +531,13 @@ export function formatTokensCompact(value: unknown, locale?: string): string {
   if (abs < 10_000) {
     return new Intl.NumberFormat(locale).format(Math.round(num));
   }
-  const units: Array<[number, string]> = [
-    [1e9, "B"],
-    [1e6, "M"],
-    [1e3, "K"],
-  ];
+  const units = getTokenUnits(locale ?? "");
   for (let i = 0; i < units.length; i++) {
     const [size, suffix] = units[i];
     if (abs >= size) {
       const scaled = Number((num / size).toPrecision(3));
-      // 999.95K 进位成 1000K 时改用上一级单位
-      if (Math.abs(scaled) >= 1000 && i > 0) {
+      // 四舍五入达到上一级单位时进位（如 1000K → 1M、10000万 → 1亿）。
+      if (i > 0 && Math.abs(scaled) >= units[i - 1][0] / size) {
         const [biggerSize, biggerSuffix] = units[i - 1];
         return `${Number((num / biggerSize).toPrecision(3))}${biggerSuffix}`;
       }
@@ -505,7 +609,8 @@ export function formatTokensShort(
     normalizedLang === "ja" ||
     normalizedLang.startsWith("ja-")
   ) {
-    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} 亿`;
+    const hundredMillion = normalizedLang.startsWith("ja") ? "億" : "亿";
+    if (value >= 1e8) return `${(value / 1e8).toFixed(2)} ${hundredMillion}`;
     if (value >= 1e4) return `${(value / 1e4).toFixed(decimals)} 万`;
     return value.toLocaleString();
   }

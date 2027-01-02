@@ -218,7 +218,7 @@ export const OMO_SLIM_BUILTIN_AGENTS: OmoAgentDef[] = [
     display: "Explorer",
     descKey: "omo.slimAgentDesc.explorer",
     tooltipKey: "omo.slimAgentTooltip.explorer",
-    recommended: "grok-build-0.1",
+    recommended: "gpt-6-luna",
     group: "sub",
   },
   {
@@ -246,16 +246,6 @@ export const OMO_SLIM_BUILTIN_AGENTS: OmoAgentDef[] = [
     group: "sub",
   },
 ];
-
-export const OMO_SLIM_DISABLEABLE_AGENTS = [
-  { value: "orchestrator", label: "Orchestrator" },
-  { value: "oracle", label: "Oracle" },
-  { value: "librarian", label: "Librarian" },
-  { value: "explorer", label: "Explorer" },
-  { value: "designer", label: "Designer" },
-  { value: "fixer", label: "Fixer" },
-  { value: "council", label: "Council" },
-] as const;
 
 export function buildOmoProfilePreview(
   agents: Record<string, Record<string, unknown>>,

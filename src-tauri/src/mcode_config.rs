@@ -11,6 +11,9 @@ use std::{
 };
 
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Mcode) {
+        return dir;
+    }
     explicit_data_dir(
         std::env::var("MINIMAX_DATA_DIR").ok().as_deref(),
         std::env::var("MAVIS_DATA_DIR").ok().as_deref(),
@@ -152,6 +155,29 @@ pub(crate) fn provider_key_exists(id: &str) -> Result<bool, AppError> {
         .is_some_and(|providers| providers.contains_key(serde_yaml::Value::from(id))))
 }
 
+/// The key MCode sends first. `options.apiKeys` (several keys, each can be disabled) wins over
+/// `options.apiKey` as soon as it holds one key; MCode only mirrors the active key there.
+/// Keep in sync with `src/utils/mcodeApiKeys.ts`.
+pub(crate) fn effective_api_key(config: &Value) -> Option<&str> {
+    let key = |value: &'_ Value| value.as_str().is_some_and(|key| !key.trim().is_empty());
+    let keys = config
+        .pointer("/options/apiKeys")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry.get("key").is_some_and(key))
+        .collect::<Vec<_>>();
+    match keys.first() {
+        Some(first) => keys
+            .iter()
+            .find(|entry| entry.get("enabled") != Some(&Value::Bool(false)))
+            .unwrap_or(first)
+            .get("key"),
+        None => config.pointer("/options/apiKey").filter(|value| key(value)),
+    }
+    .and_then(Value::as_str)
+}
+
 pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError> {
     if id.is_empty()
         || id
@@ -166,7 +192,12 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
         config
             .get("api")
             .map_or(Some("anthropic-messages"), Value::as_str),
-        Some("anthropic-messages" | "openai-completions" | "openai-responses")
+        Some(
+            "anthropic-messages"
+                | "openai-completions"
+                | "openai-responses"
+                | "google-generative-ai"
+        )
     ) {
         return Err(AppError::InvalidInput(
             "Select a supported MCode API format".into(),
@@ -183,11 +214,7 @@ pub(crate) fn validate_provider(id: &str, config: &Value) -> Result<(), AppError
             "Enter a valid MCode endpoint URL".into(),
         ));
     }
-    if config
-        .pointer("/options/apiKey")
-        .and_then(Value::as_str)
-        .is_none_or(|key| key.trim().is_empty())
-    {
+    if effective_api_key(config).is_none() {
         return Err(AppError::InvalidInput("Enter an API key".into()));
     }
     if config
@@ -329,6 +356,42 @@ pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn api_key_list_takes_precedence_over_the_single_key() {
+        for (options, expected) in [
+            (json!({"apiKey": "single"}), Some("single")),
+            (json!({"apiKey": " ", "apiKeys": []}), None),
+            (
+                json!({"apiKey": "single", "apiKeys": [{"key": ""}, "text"]}),
+                Some("single"),
+            ),
+            (
+                json!({"apiKey": "stale", "apiKeys": [{"key": "a"}, {"key": "b"}]}),
+                Some("a"),
+            ),
+            (
+                json!({"apiKeys": [{"key": "a", "enabled": false}, {"key": "b"}]}),
+                Some("b"),
+            ),
+            (
+                json!({"apiKeys": [{"key": "a", "enabled": false}]}),
+                Some("a"),
+            ),
+        ] {
+            let config = json!({
+                "options": options,
+                "models": {"m": {}}
+            });
+            assert_eq!(effective_api_key(&config), expected, "{config}");
+            let mut config = config.clone();
+            config["options"]["baseURL"] = json!("https://api.example.com/v1");
+            assert_eq!(
+                validate_provider("relay", &config).is_ok(),
+                expected.is_some()
+            );
+        }
+    }
 
     #[test]
     fn panic_after_file_write_rolls_back_file_and_sql_transaction_and_allows_retry() {
@@ -716,7 +779,7 @@ mod capability_tests {
             original
         );
         McpService::upsert_server(&state, server).unwrap();
-        crate::mcp::mcode::import(&state).unwrap();
+        crate::mcp::mcode::import(&state, None).unwrap();
         assert!(!db.get_all_mcp_servers().unwrap()["keep"].apps.mcode);
         let path = crate::prompt_files::prompt_file_path(&AppType::Mcode).unwrap();
         fs::write(
@@ -781,5 +844,25 @@ mod capability_tests {
         SkillService::remove_from_app("cc-switch-validation", &AppType::Mcode).unwrap();
         assert!(!data_dir().join("skills/cc-switch-validation").exists());
         SkillService::sync_to_app_dir("cc-switch-validation", &AppType::Mcode).unwrap();
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn settings_override_takes_precedence_over_env_vars() {
+        let dir = tempfile::tempdir().unwrap();
+        let env_dir = dir.path().join("from-env");
+        let override_dir = dir.path().join("from-settings");
+        let _env = crate::test_support::EnvVars::new()
+            .set("CC_SWITCH_TEST_HOME", dir.path())
+            .set("MINIMAX_DATA_DIR", &env_dir);
+
+        let prev = crate::settings::get_settings();
+        let mut next = prev.clone();
+        next.mcode_config_dir = Some(override_dir.to_string_lossy().into_owned());
+        crate::settings::update_settings(next).unwrap();
+
+        assert_eq!(data_dir(), override_dir);
+
+        crate::settings::update_settings(prev).unwrap();
     }
 }

@@ -56,6 +56,10 @@ pub const PLUGIN_IN_USE: &str = "PLUGIN_IN_USE";
 /// 前端提示用户卸载后从「发现」重新安装。
 pub const UPDATE_NEEDS_REINSTALL: &str = "PLUGIN_UPDATE_NEEDS_REINSTALL";
 
+/// 插件不是从市场装的（例如 Antigravity 里从 GitHub 地址、本地目录装的，或从其它工具导入的），
+/// CC Switch 不知道它的上游在哪、查不了新版本时返回的错误码，前端提示用户从原安装来源更新。
+pub const UPDATE_UNSUPPORTED_SOURCE: &str = "PLUGIN_UPDATE_UNSUPPORTED_SOURCE";
+
 const LIST_TIMEOUT: Duration = Duration::from_secs(90);
 const TOGGLE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 安装、更新、加市场都可能要 git clone。
@@ -122,6 +126,8 @@ pub struct PluginEntry {
     pub enabled: bool,
     /// Claude Code 的安装范围（user / project / local / managed）；其它应用没有。
     pub scope: Option<String>,
+    /// Claude Code 项目 / 本地范围安装所属的项目目录；其它范围和应用没有。
+    pub project_path: Option<String>,
     /// CC Switch 能不能启停它：Claude Code 只管 user 范围（项目范围的跟着项目目录走）。
     pub manageable: bool,
     /// 能不能卸载、更新：OpenClaw 随程序自带的插件只能开关。
@@ -205,7 +211,7 @@ fn validate_app_plugin_id(app: PluginApp, id: &str) -> Result<(), String> {
         PluginApp::Claude | PluginApp::Codex | PluginApp::Mcode => {
             return validate_plugin_id(id);
         }
-        PluginApp::Grok => is_name_segment(id),
+        PluginApp::Grok => return grok::validate_installed_id(id),
         PluginApp::Openclaw => is_package_name(id),
         PluginApp::Pi => return pi::validate_source(id),
         PluginApp::Agy => return agy::validate_installed_id(id),
@@ -221,6 +227,13 @@ fn validate_app_plugin_id(app: PluginApp, id: &str) -> Result<(), String> {
 fn validate_install_plugin_id(app: PluginApp, id: &str) -> Result<(), String> {
     match app {
         PluginApp::Agy => agy::validate_install_id(id),
+        PluginApp::Grok => {
+            if is_name_segment(id) {
+                Ok(())
+            } else {
+                Err(format!("Invalid plugin id: {id}"))
+            }
+        }
         _ => validate_app_plugin_id(app, id),
     }
 }
@@ -322,7 +335,15 @@ fn cli_context(app: PluginApp) -> (Vec<(&'static str, String)>, PathBuf) {
             let env = vec![("PI_CODING_AGENT_DIR", dir.to_string_lossy().into_owned())];
             (dir, env)
         }
-        PluginApp::Agy => (crate::agy_config::agy_dir(), Vec::new()),
+        PluginApp::Agy => {
+            // 目录单独交给启动器转换为 --gemini_dir，不经过插件参数的安全字面量校验。
+            let root = crate::agy_config::agy_root_dir();
+            let env = vec![(
+                crate::commands::AGY_CONFIG_DIR_ENV,
+                root.to_string_lossy().into_owned(),
+            )];
+            (crate::agy_config::agy_dir(), env)
+        }
     };
     // CC Switch 启动时给自己设了 RUST_BACKTRACE=1（panic_hook），子进程会继承：Codex 这类
     // Rust 写的 CLI 一报错就把整段堆栈打进 stderr，进而塞满失败提示。这里显式关掉。
@@ -695,6 +716,9 @@ fn parse_claude_listing(value: &Value, wsl_root: Option<&Path>) -> PluginListing
             let id = str_field(item, "id").or_else(|| str_field(item, "pluginId"))?;
             let (name, market) = split_id(&id);
             let scope = str_field(item, "scope");
+            let project_path = (scope.as_deref() != Some("user"))
+                .then(|| str_field(item, "projectPath"))
+                .flatten();
             let install_path = str_field(item, "installPath");
             let manifest = install_path
                 .as_deref()
@@ -723,6 +747,7 @@ fn parse_claude_listing(value: &Value, wsl_root: Option<&Path>) -> PluginListing
                 installed_id: None,
                 catalog_id: None,
                 scope,
+                project_path,
                 install_path,
                 updated_at: str_field(item, "lastUpdated")
                     .or_else(|| str_field(item, "installedAt")),
@@ -799,6 +824,7 @@ fn parse_codex_entry(item: &Value, wsl_root: Option<&Path>) -> Option<PluginEntr
         install_path: None,
         updated_at: None,
         scope: None,
+        project_path: None,
         id,
     })
 }
@@ -898,6 +924,16 @@ fn run_json(app: PluginApp, args: &[&str], timeout: Duration) -> Result<Value, S
         .ok_or_else(|| format!("Unexpected output from `{} {}`", app.tool(), args.join(" ")))
 }
 
+/// `plugin list` 的时限。登录 ChatGPT 的 Codex 列插件前要先拉远程插件目录（磁盘缓存 3 小时），
+/// 缓存过期后冷拉实测 108–121 秒；超时会杀掉子进程，缓存写不进去，重试又是冷拉，永远读不出来
+/// （#10412）。所以 Codex 用联网操作的时限。
+fn list_timeout(app: PluginApp) -> Duration {
+    match app {
+        PluginApp::Codex => NETWORK_TIMEOUT,
+        _ => LIST_TIMEOUT,
+    }
+}
+
 /// `plugin list [--available] --json`（Claude Code、Codex、MiniMax Code、Grok Build 都是这条）。
 fn run_list(app: PluginApp, with_catalog: bool) -> Result<PluginListing, String> {
     let args: &[&str] = if with_catalog {
@@ -905,7 +941,7 @@ fn run_list(app: PluginApp, with_catalog: bool) -> Result<PluginListing, String>
     } else {
         &["plugin", "list", "--json"]
     };
-    let value = run_json(app, args, LIST_TIMEOUT)?;
+    let value = run_json(app, args, list_timeout(app))?;
     let wsl_root = wsl_root_for_app(app);
     Ok(match app {
         PluginApp::Claude => parse_claude_listing(&value, wsl_root.as_deref()),
@@ -928,6 +964,7 @@ pub fn list_installed(app: PluginApp) -> Result<Vec<PluginEntry>, String> {
         PluginApp::Openclaw => openclaw::list_installed(),
         PluginApp::Pi => pi::list_installed(),
         PluginApp::Agy => agy::list_installed(),
+        PluginApp::Grok => grok::list_installed(),
         _ => run_list(app, false).map(|listing| listing.installed),
     }
 }
@@ -939,6 +976,7 @@ pub fn list_catalog(app: PluginApp) -> Result<Vec<PluginEntry>, String> {
         PluginApp::Openclaw => openclaw::list_catalog(),
         PluginApp::Pi => pi::list_catalog(),
         PluginApp::Agy => agy::list_catalog(),
+        PluginApp::Grok => grok::list_catalog(),
         _ => run_list(app, true).map(catalog_from_listing),
     }
 }
@@ -957,6 +995,7 @@ fn catalog_from_listing(listing: PluginListing) -> Vec<PluginEntry> {
                 installed: false,
                 enabled: false,
                 scope: None,
+                project_path: None,
                 manageable: true,
                 removable: true,
                 catalog_id: None,
@@ -977,23 +1016,25 @@ pub fn list_marketplaces(app: PluginApp) -> Result<Vec<PluginMarketplace>, Strin
     ) {
         return Err(unsupported(app, "marketplace management"));
     }
-    let out = run_cli(
+    if app == PluginApp::Grok {
+        return grok::list_marketplaces();
+    }
+    let value = run_json(
         app,
         &["plugin", "marketplace", "list", "--json"],
         LIST_TIMEOUT,
     )?;
-    if !out.success {
-        return Err(failure_detail(&out));
-    }
-    let value = parse_json_payload(&out.stdout).unwrap_or(Value::Null);
     Ok(match app {
         PluginApp::Claude => parse_claude_marketplaces(&value),
         PluginApp::Codex => {
             let config = crate::codex_config::read_codex_config_text().unwrap_or_default();
             parse_codex_marketplaces(&value, &config)
         }
-        PluginApp::Grok => grok::parse_marketplaces(&value),
-        PluginApp::Mcode | PluginApp::Openclaw | PluginApp::Pi | PluginApp::Agy => Vec::new(),
+        PluginApp::Grok
+        | PluginApp::Mcode
+        | PluginApp::Openclaw
+        | PluginApp::Pi
+        | PluginApp::Agy => Vec::new(),
     })
 }
 
@@ -1041,7 +1082,7 @@ pub fn install_plugin(app: PluginApp, id: &str) -> Result<PluginActionOutcome, S
                 .and_then(|out| codex_action_result(&out))
                 .map(|v| ok_outcome(&v))
         }
-        PluginApp::Grok => run_action(app, &["plugin", "install", id, "--trust"], NETWORK_TIMEOUT),
+        PluginApp::Grok => grok::install_plugin(id),
         PluginApp::Openclaw => {
             let spec = openclaw::install_spec(id);
             run_action(
@@ -1088,12 +1129,7 @@ pub fn uninstall_plugin(
                 .and_then(|out| codex_action_result(&out))
                 .map(|v| ok_outcome(&v))
         }
-        // 不加 `--confirm` / `--force` 时 CLI 会在终端里等确认；前端已经弹过确认框
-        PluginApp::Grok => run_action(
-            app,
-            &["plugin", "uninstall", id, "--confirm"],
-            TOGGLE_TIMEOUT,
-        ),
+        PluginApp::Grok => grok::uninstall_plugin(id),
         PluginApp::Openclaw => run_action(
             app,
             &["plugins", "uninstall", id, "--force"],
@@ -1139,7 +1175,7 @@ pub fn set_plugin_enabled(
         PluginApp::Mcode => run_cli(app, &["plugin", verb, id, "--json"], TOGGLE_TIMEOUT)
             .and_then(|out| codex_action_result(&out))
             .map(|v| ok_outcome(&v)),
-        PluginApp::Grok => run_action(app, &["plugin", verb, id], TOGGLE_TIMEOUT),
+        PluginApp::Grok => grok::set_plugin_enabled(id, enabled),
         // 不代传 `--accept-capabilities`：要权限确认的插件，CLI 会报错让用户去终端里确认
         PluginApp::Openclaw => run_action(app, &["plugins", verb, id], TOGGLE_TIMEOUT),
         // Pi 没有包级开关命令，改 settings.json 里的资源过滤
@@ -1283,16 +1319,7 @@ pub fn update_plugin(
             restore_codex_plugin_disabled_if_needed(db, id, was_disabled, epoch_before)?;
             Ok(outcome)
         }
-        PluginApp::Grok => {
-            let out = run_cli(app, &["plugin", "update", id], NETWORK_TIMEOUT)?;
-            if !out.success {
-                return Err(failure_detail(&out));
-            }
-            Ok(PluginActionOutcome {
-                changed: grok::update_changed(&out.stdout),
-                ..Default::default()
-            })
-        }
+        PluginApp::Grok => grok::update_plugin(id),
         PluginApp::Openclaw => {
             let out = run_cli(app, &["plugins", "update", id], NETWORK_TIMEOUT)?;
             if !out.success {
@@ -1369,11 +1396,7 @@ pub fn remove_marketplace(app: PluginApp, name: &str) -> Result<PluginActionOutc
             }
         }
         // 连带卸掉从这个市场装的插件（CLI 自己的行为，前端确认框里写明了）
-        PluginApp::Grok => run_action(
-            app,
-            &["plugin", "marketplace", "remove", name],
-            TOGGLE_TIMEOUT,
-        ),
+        PluginApp::Grok => grok::remove_marketplace(name),
         PluginApp::Mcode | PluginApp::Openclaw | PluginApp::Pi | PluginApp::Agy => {
             Err(unsupported(app, "marketplace management"))
         }
@@ -1418,14 +1441,7 @@ pub fn refresh_marketplaces(app: PluginApp) -> Result<PluginActionOutcome, Strin
             .map(|_| ())
         }),
         // 不点名时 Grok Build 只看 config.toml 里声明的来源，命令行加的不刷
-        PluginApp::Grok => refresh_each(app, |name| {
-            run_action(
-                app,
-                &["plugin", "marketplace", "update", name],
-                NETWORK_TIMEOUT,
-            )
-            .map(|_| ())
-        }),
+        PluginApp::Grok => grok::refresh_marketplaces(),
         PluginApp::Codex => run_cli(
             app,
             &["plugin", "marketplace", "upgrade", "--json"],
@@ -1453,6 +1469,13 @@ pub fn refresh_marketplaces(app: PluginApp) -> Result<PluginActionOutcome, Strin
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Codex 冷拉远程插件目录实测要 108–121 秒，列表时限得盖住它（#10412）。
+    #[test]
+    fn codex_list_outlasts_a_cold_remote_catalog_fetch() {
+        assert!(list_timeout(PluginApp::Codex) >= Duration::from_secs(180));
+        assert_eq!(list_timeout(PluginApp::Claude), LIST_TIMEOUT);
+    }
 
     #[test]
     fn plugin_id_requires_name_and_marketplace() {
@@ -1608,19 +1631,113 @@ mod tests {
     }
 
     #[test]
+    fn claude_listing_preserves_project_path_for_multi_project_installs() {
+        let value = json!({
+            "installed": [
+                {
+                    "id": "context7@official",
+                    "version": "1.0.0",
+                    "scope": "user",
+                    "projectPath": "/ignored-user-path",
+                    "enabled": true
+                },
+                {
+                    "id": "context7@official",
+                    "version": "1.0.0",
+                    "scope": "local",
+                    "projectPath": "/work/proj-a",
+                    "enabled": true
+                },
+                {
+                    "id": "context7@official",
+                    "version": "1.0.0",
+                    "scope": "local",
+                    "projectPath": "/work/proj-b",
+                    "enabled": false
+                },
+                {
+                    "id": "context7@official",
+                    "version": "1.0.0",
+                    "scope": "project",
+                    "projectPath": "/work/proj-a",
+                    "enabled": true
+                },
+                {
+                    "id": "lint@official",
+                    "scope": "project",
+                    "projectPath": "   ",
+                    "enabled": true
+                }
+            ],
+            "available": [
+                {
+                    "pluginId": "context7@official",
+                    "name": "context7",
+                    "description": "Docs lookup",
+                    "marketplaceName": "official"
+                }
+            ]
+        });
+        let listing = parse_claude_listing(&value, None);
+        assert_eq!(listing.installed.len(), 5);
+        assert_eq!(listing.installed[0].scope.as_deref(), Some("user"));
+        assert_eq!(listing.installed[0].project_path, None);
+        assert!(listing.installed[0].manageable && listing.installed[0].removable);
+        assert_eq!(listing.installed[1].scope.as_deref(), Some("local"));
+        assert_eq!(
+            listing.installed[1].project_path.as_deref(),
+            Some("/work/proj-a")
+        );
+        assert!(!listing.installed[1].manageable && !listing.installed[1].removable);
+        assert_eq!(
+            listing.installed[1].description.as_deref(),
+            Some("Docs lookup")
+        );
+        assert_eq!(
+            listing.installed[2].project_path.as_deref(),
+            Some("/work/proj-b")
+        );
+        assert!(!listing.installed[2].enabled);
+        assert_eq!(listing.installed[3].scope.as_deref(), Some("project"));
+        assert_eq!(
+            listing.installed[3].project_path.as_deref(),
+            Some("/work/proj-a")
+        );
+        assert!(!listing.installed[3].manageable && !listing.installed[3].removable);
+        assert_eq!(listing.installed[4].project_path, None);
+        assert!(listing.available.is_empty());
+
+        let serialized = serde_json::to_value(&listing.installed[1]).unwrap();
+        assert_eq!(serialized["projectPath"], json!("/work/proj-a"));
+    }
+
+    #[test]
     fn catalog_includes_installed_entries_as_catalog_items() {
         let listing = PluginListing {
-            installed: vec![PluginEntry {
-                id: "a@m".into(),
-                name: "a".into(),
-                installed: true,
-                enabled: true,
-                scope: Some("project".into()),
-                manageable: false,
-                install_path: Some("/x".into()),
-                description: Some("from manifest".into()),
-                ..Default::default()
-            }],
+            installed: vec![
+                PluginEntry {
+                    id: "a@m".into(),
+                    name: "a".into(),
+                    installed: true,
+                    enabled: true,
+                    scope: Some("project".into()),
+                    project_path: Some("/work/proj-a".into()),
+                    manageable: false,
+                    install_path: Some("/x".into()),
+                    description: Some("from manifest".into()),
+                    ..Default::default()
+                },
+                PluginEntry {
+                    id: "a@m".into(),
+                    name: "a".into(),
+                    installed: true,
+                    enabled: false,
+                    scope: Some("local".into()),
+                    project_path: Some("/work/proj-b".into()),
+                    manageable: false,
+                    ..Default::default()
+                },
+            ],
             available: vec![PluginEntry {
                 id: "b@m".into(),
                 name: "b".into(),
@@ -1636,6 +1753,7 @@ mod tests {
         let a = &catalog[1];
         assert!(!a.installed && !a.enabled && a.manageable);
         assert_eq!(a.scope, None);
+        assert_eq!(a.project_path, None);
         assert_eq!(a.install_path, None);
         assert_eq!(a.description.as_deref(), Some("from manifest"));
     }
@@ -1917,6 +2035,83 @@ enabled = false
         }
     }
 
+    #[test]
+    #[serial_test::serial]
+    fn agy_plugin_command_uses_the_configured_root() {
+        let home = HomeGuard::new();
+        let root = home.0.path().join("custom 'gemini' root");
+        let mut settings = crate::settings::get_settings();
+        settings.agy_config_dir = Some(root.join("antigravity-cli").to_string_lossy().into_owned());
+        crate::settings::update_settings(settings).unwrap();
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::write(root.join("config/plugins.json"), "fixture-plugins").unwrap();
+        // CLI 数据目录可能被链接到别处，不能从其 cwd 的 `..` 推导配置根目录。
+        #[cfg(unix)]
+        {
+            let external = home.0.path().join("external-cli-data");
+            std::fs::create_dir_all(&external).unwrap();
+            std::os::unix::fs::symlink(external, root.join("antigravity-cli")).unwrap();
+        }
+
+        let (env, _) = cli_context(PluginApp::Agy);
+        let directory = env
+            .iter()
+            .find(|(key, _)| *key == crate::commands::AGY_CONFIG_DIR_ENV)
+            .expect("plugin CLI must receive the same root as configuration writes")
+            .1
+            .as_str();
+        assert_eq!(Path::new(directory), root);
+        assert_eq!(
+            std::fs::read_to_string(Path::new(directory).join("config/plugins.json")).unwrap(),
+            "fixture-plugins"
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let bin = home.0.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            let agy = bin.join("agy");
+            // Exercise discovery and the real process runner without using the
+            // installed CLI or touching the user's plugin registry.
+            std::fs::write(
+                &agy,
+                r##"#!/bin/sh
+if [ "$1" = "--version" ]; then
+    echo "agy 1.0.0"
+    exit 0
+fi
+case "$1" in
+    --gemini_dir=*) root=${1#--gemini_dir=} ;;
+    *) exit 11 ;;
+esac
+shift
+[ "$#" = 3 ] && [ "$1" = plugin ] && [ "$2" = list ] && [ "$3" = --json ] || exit 12
+exec /bin/cat "$root/config/plugins.json"
+"##,
+            )
+            .unwrap();
+            std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+                &std::env::var_os("PATH").unwrap_or_default(),
+            )))
+            .unwrap();
+            let _env = crate::test_support::EnvVars::new()
+                .set("SHELL", "/bin/sh")
+                .set("PATH", path);
+
+            let out = run_cli(
+                PluginApp::Agy,
+                &["plugin", "list", "--json"],
+                Duration::from_secs(10),
+            )
+            .unwrap();
+            assert!(out.success, "{}", out.stderr);
+            assert_eq!(out.stdout, "fixture-plugins");
+        }
+    }
+
     /// 配置目录不存在时：CLI 没装就不建目录（#9852）；装了才建，已存在的直接用、不再探测。
     #[test]
     fn working_dir_is_created_only_when_cli_is_installed() {
@@ -2129,5 +2324,38 @@ enabled = false
         restore_codex_plugin_disabled_if_needed(&db, "a@m", true, epoch_before).unwrap();
         let text = std::fs::read_to_string(&config).unwrap();
         assert_eq!(codex_plugin_enabled_in_text(&text, "a@m"), Some(false));
+    }
+
+    /// The marketplace list comes from `claude plugin marketplace list --json`. Output
+    /// that is not JSON must be reported, not shown as "no marketplaces".
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    #[serial_test::serial]
+    fn marketplace_list_reports_output_that_is_not_json() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = crate::test_support::TempUserHome::new();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let output = home.path().join("cli-output");
+        let claude = bin.join("claude");
+        std::fs::write(&claude, format!("#!/bin/sh\ncat '{}'\n", output.display())).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _env = crate::test_support::EnvVars::new()
+            .set("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .set("SHELL", "/bin/sh");
+
+        std::fs::write(
+            &output,
+            include_str!("fixtures/claude-2.1.318/marketplace-list.json"),
+        )
+        .unwrap();
+        let markets = list_marketplaces(PluginApp::Claude).unwrap();
+        assert_eq!(markets.len(), 1, "the fake CLI was not the one run");
+        assert_eq!(markets[0].name, "ccs-test");
+
+        std::fs::write(&output, "Error: settings.json is not valid\n").unwrap();
+        let result = list_marketplaces(PluginApp::Claude);
+        assert!(result.is_err(), "unreadable output was shown as {result:?}");
     }
 }

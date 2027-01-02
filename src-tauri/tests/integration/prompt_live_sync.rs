@@ -87,7 +87,7 @@ fn prompt_list_refreshes_external_edits_without_changing_inactive_templates() {
             state.db.get_prompts(&app).unwrap()["active"].content,
             saved.content
         );
-        assert!(PromptService::get_current_file_content(app.clone()).is_err());
+        assert!(PromptService::get_current_file_content(&state, app.clone()).is_err());
 
         fs::remove_file(&path).unwrap();
         assert_eq!(
@@ -112,15 +112,8 @@ fn saving_inactive_prompts_keeps_a_hand_written_file_until_the_last_enabled_one_
     let _guard = test_mutex().lock().unwrap();
     reset_test_fs();
     let home = ensure_test_home();
-    // HERMES_HOME is not redirected by the test support; an override keeps a
-    // developer's real SOUL.md out of reach.
-    let hermes_dir = home.join(".hermes-prompt-live-sync");
-    let _ = fs::remove_dir_all(&hermes_dir);
-    update_settings(AppSettings {
-        hermes_config_dir: Some(hermes_dir.to_string_lossy().into_owned()),
-        ..AppSettings::default()
-    })
-    .unwrap();
+    let hermes_dir = home.join(".hermes");
+    update_settings(AppSettings::default()).unwrap();
     let state = create_test_state().unwrap();
 
     for (app, path) in [

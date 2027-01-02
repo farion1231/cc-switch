@@ -6,7 +6,7 @@ import type { SessionMeta, SessionTextRange } from "@/types";
 
 export const UNKNOWN_PROJECT_DIR_KEY = "__unknown_project_dir__";
 
-/** 会话来源：13 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
+/** 会话来源：19 个应用（Claude Desktop 没有自己的会话记录，用 Claude Code 的）。 */
 export const SESSION_APP_IDS = [
   "claude",
   "codex",
@@ -24,6 +24,9 @@ export const SESSION_APP_IDS = [
   "agy",
   "copilot",
   "workbuddy",
+  "zcode",
+  "qoder",
+  "stepcode",
 ] as const satisfies readonly AppId[];
 
 export type SessionAppId = (typeof SESSION_APP_IDS)[number];
@@ -36,9 +39,17 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   claude: ["~/.claude/projects"],
   codex: ["~/.codex/sessions", "~/.codex/archived_sessions"],
   gemini: ["~/.gemini/tmp/<project>/chats"],
-  grokbuild: ["~/.grok/sessions", "~/.grok/archived_sessions"],
+  grokbuild: [
+    "~/.grok/sessions",
+    "~/.grok/archived_sessions",
+    "~/.grok/agent-host/sessions",
+    "~/.grok/agent-host-daemon/sessions",
+  ],
   opencode: ["~/.local/share/opencode"],
-  openclaw: ["~/.openclaw/agents/<agent>/sessions"],
+  openclaw: [
+    "~/.openclaw/agents/<agent>/agent/openclaw-agent.sqlite",
+    "~/.openclaw/agents/<agent>/sessions",
+  ],
   hermes: ["~/.hermes/state.db", "~/.hermes/sessions"],
   pi: ["~/.pi/agent/sessions"],
   omp: ["~/.omp/agent/sessions"],
@@ -47,13 +58,19 @@ export const SESSION_SOURCE_PATHS: Record<SessionAppId, string[]> = {
   codebuddy: ["~/.codebuddy/projects"],
   dsh: ["~/.dsh/sessions/<project>/<session>/session.v*.jsonl[.zstd]"],
   workbuddy: ["~/.workbuddy/projects"],
+  zcode: ["~/.zcode/cli/db/db.sqlite"],
+  // 国际版和国内版的会话都列出来
+  qoder: ["~/.qoder/projects", "~/.qoder-cn/projects"],
   agy: [
     "~/.gemini/antigravity-cli/brain/<conversation>/.system_generated/logs",
     "~/.gemini/antigravity/brain/<conversation>/.system_generated/logs",
+    "~/.gemini/antigravity-ide/brain/<conversation>/.system_generated/logs",
     "~/.gemini/antigravity-acp/brain/<conversation>/.system_generated/logs",
     "~/.t3/userdata/providers/antigravity/<instance>/antigravity-acp/brain/<conversation>/.system_generated/logs",
+    "<app data>/orca/agy-sessions/<chat>/brain/<conversation>/.system_generated/logs",
   ],
   copilot: ["~/.copilot/session-state"],
+  stepcode: ["~/.stepcode/agent/sessions"],
 };
 
 /** 这些应用的会话只能在原软件里删（后端也会拒绝）：只删文件会让它们自己的索引失效。 */
@@ -63,10 +80,13 @@ const NATIVE_DELETE_HINT_KEYS: Record<string, string> = {
   copilot: "sessionManager.copilotDeleteHint",
   workbuddy: "workbuddy.deleteSessionHint",
   codebuddy: "sessionManager.codebuddyDeleteHint",
+  zcode: "sessionManager.zcodeDeleteHint",
+  qoder: "qoder.deleteSessionHint",
 };
 
-/** Antigravity 只有 CLI 的会话能在这里删（后端连索引一起清）；IDE（`antigravity/brain`）
- *  和 ACP 客户端（`antigravity-acp/brain`，如 T3 Code）的会话索引由原软件维护，
+/** Antigravity 只有 CLI 的会话（`antigravity-cli/brain`）能在这里删（后端连索引一起清）；
+ *  桌面版（`antigravity/brain`）、独立 IDE（`antigravity-ide/brain`）和 ACP 客户端
+ *  （`antigravity-acp/brain`，如 T3 Code；Orca 是 `agy-sessions/<hash>/brain`）的会话索引由原软件维护，
  *  没有导出记录的会话也没有可删的来源。 */
 const agyDeleteBlocked = (session: SessionMeta) =>
   !session.sourcePath ||
@@ -75,12 +95,32 @@ const agyDeleteBlocked = (session: SessionMeta) =>
 /** 不能在 CC Switch 里删除时，提示去哪里删的文案 key。 */
 export const nativeDeleteHintKey = (
   session: SessionMeta,
-): string | undefined =>
-  session.providerId === "agy"
-    ? agyDeleteBlocked(session)
+): string | undefined => {
+  if (session.providerId === "agy") {
+    return agyDeleteBlocked(session)
       ? "sessionManager.agyDeleteHint"
-      : undefined
-    : NATIVE_DELETE_HINT_KEYS[session.providerId];
+      : undefined;
+  }
+  // OpenClaw 数据库里的会话由它的 Gateway 管理；旧版的 JSONL 会话仍可在这里删
+  if (session.providerId === "openclaw") {
+    return session.sourcePath?.startsWith("openclaw-sqlite:")
+      ? "sessionManager.openclawDeleteHint"
+      : undefined;
+  }
+  // Grok Build 2.x：CLI（agent-host）会话可以在 CC Switch 中删除（后端会探活并级联删除子代理）；
+  // 桌面版（agent-host-daemon）的 SQLite 会话由桌面应用维护，只能在 Grok Build 里删。
+  if (session.providerId === "grokbuild") {
+    const sourcePath = session.sourcePath;
+    if (!sourcePath?.startsWith("grokbuild-sqlite:")) {
+      return undefined;
+    }
+    const isCliHost =
+      /[\\/]agent-host[\\/]sessions[\\/]/.test(sourcePath) &&
+      !/[\\/]agent-host-daemon[\\/]sessions[\\/]/.test(sourcePath);
+    return isCliHost ? undefined : "sessionManager.grokBuildHostDeleteHint";
+  }
+  return NATIVE_DELETE_HINT_KEYS[session.providerId];
+};
 
 export const canDeleteSession = (session: SessionMeta) =>
   Boolean(session.sourcePath) && !nativeDeleteHintKey(session);

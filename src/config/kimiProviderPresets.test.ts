@@ -121,6 +121,24 @@ describe("kimiProviderPresets", () => {
     }
   });
 
+  it("offers K3.2 Flash with the effort levels each Kimi endpoint accepts", () => {
+    for (const preset of ["Kimi", "Kimi Global"]) {
+      expect(model(preset, "kimi-k3.2-flash")).toMatchObject({
+        max_context_size: 1048576,
+        support_efforts: ["low", "medium", "high", "xhigh", "max"],
+      });
+    }
+    for (const preset of ["Kimi For Coding", "Kimi For Coding Global"]) {
+      const flash = model(preset, "k3.2-flash");
+      expect(flash).toMatchObject({
+        max_context_size: 1048576,
+        support_efforts: ["low", "high", "max"],
+        default_effort: "high",
+      });
+      expect(flash.capabilities).toContain("always_thinking");
+    }
+  });
+
   it("uses cloud providers' real protocols and excludes Bedrock's unsupported signing protocol", () => {
     for (const name of [
       "Ollama Cloud",
@@ -165,8 +183,10 @@ describe("kimiProviderPresets", () => {
         preset.name,
       ).toBe(true);
       const source = piProviderPresets.find(
-        (entry) => entry.providerKey === preset.providerKey,
+        (entry) => entry.name === preset.name,
       )!;
+      // Kimi 自带的只有 `managed:kimi-code`，不沿用 Pi 防遮蔽的 `cc-switch-` 前缀
+      expect(preset.providerKey).not.toMatch(/^cc-switch-/);
       expect(preset.settingsConfig).not.toHaveProperty("api");
       expect(preset.settingsConfig).not.toHaveProperty("compat");
       for (const [alias, config] of Object.entries(
@@ -174,6 +194,7 @@ describe("kimiProviderPresets", () => {
       )) {
         expect(aliases.has(alias), alias).toBe(false);
         aliases.add(alias);
+        expect(alias.startsWith(`${preset.providerKey}/`), alias).toBe(true);
         const original = source.settingsConfig.models.find(
           (entry) => entry.id === config.model,
         )!;

@@ -104,7 +104,7 @@ function renderForm(
 /** Codex 模型列表每一行的「实际请求模型」，按显示顺序。 */
 function codexRowModels() {
   return screen
-    .getAllByPlaceholderText("例如: deepseek-v4-flash")
+    .getAllByPlaceholderText("例如: deepseek-flash")
     .map((input) => (input as HTMLInputElement).value);
 }
 
@@ -189,7 +189,7 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
     expect(screen.getByDisplayValue("m-b")).toBeInTheDocument();
     expect(screen.queryByDisplayValue("m-a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "手动添加" }));
-    const inputs = screen.getAllByPlaceholderText("例如 deepseek-v4-pro");
+    const inputs = screen.getAllByPlaceholderText("例如 deepseek-flash");
     fireEvent.change(inputs[1], { target: { value: "m-c[1M]" } });
 
     const { values, settings } = await save(onSubmit);
@@ -212,7 +212,11 @@ describe("ProviderForm Stack layout (Claude Code)", () => {
     }
     expect(screen.queryByDisplayValue("m-a")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "save-provider" }));
-    fireEvent.click(await screen.findByRole("button", { name: "仍要保存" }));
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "providerForm.softValidation.saveAnyway",
+      }),
+    );
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const values = onSubmit.mock.calls[0][0] as ProviderFormValues;

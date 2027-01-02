@@ -1,6 +1,11 @@
 import i18n, { type BackendModule, type ResourceKey } from "i18next";
 import { initReactI18next } from "react-i18next";
-import { isLanguage, languageFromLocale, type Language } from "./languages";
+import {
+  isLanguage,
+  languageFromLocale,
+  syncDocumentLanguage,
+  type Language,
+} from "./languages";
 
 const LOCALE_LOADERS: Record<
   Language,
@@ -10,6 +15,7 @@ const LOCALE_LOADERS: Record<
   en: () => import("./locales/en.json"),
   ja: () => import("./locales/ja.json"),
   ko: () => import("./locales/ko.json"),
+  "pt-BR": () => import("./locales/pt-BR.json"),
   ru: () => import("./locales/ru.json"),
   tr: () => import("./locales/tr.json"),
   zh: () => import("./locales/zh.json"),
@@ -80,6 +86,11 @@ const getInitialLanguage = (): Language => {
 };
 
 const initialLanguage = getInitialLanguage();
+
+// 页面 `<html lang>` 跟随界面语言：启动时的语言校正、设置页切换、托盘用量页
+// 跟随都经 languageChanged，挂在这一处即可（#10097）。
+syncDocumentLanguage(initialLanguage);
+i18n.on("languageChanged", syncDocumentLanguage);
 
 export const i18nReady: Promise<void> = i18n
   .use(localeBackend)
