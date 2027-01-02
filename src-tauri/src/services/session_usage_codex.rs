@@ -276,8 +276,35 @@ enum TimingLine {
     /// 的那次请求到此作废
     TurnReset,
     /// 新版 Codex 的 `item_completed`，而且是模型输出的思考或回复：带这一项开始
-    /// 生成的时刻（`started_at_ms`，即上游开始输出这一项），一次响应里最早的那项就是首字
-    OutputItemStarted(i64),
+    /// 生成的时刻（`started_at_ms`，即上游开始输出这一项），一次响应里最早的那项就是首字；
+    /// 若 `item.id` 带有 OpenAI Responses 服务端时间戳，一并携带用于识别上游整包缓冲。
+    OutputItemStarted {
+        started_at_ms: i64,
+        server_created_ms: Option<i64>,
+    },
+}
+
+/// 从 OpenAI Responses API 对象 ID（`resp_`、`rs_`、`msg_`）中解析服务端创建时刻（毫秒，秒级精度）。
+///
+/// 格式为 `<prefix>_<16 hex><01><8 hex unix 秒><>=4 hex>`。
+/// 第三方服务商自造 ID 或未来格式变更时返回 `None`，完全不影响原有计时逻辑。
+fn parse_openai_object_created_ms(id: &str, allowed_prefixes: &[&str]) -> Option<i64> {
+    let (prefix, rest) = id.split_once('_')?;
+    if !allowed_prefixes.contains(&prefix) {
+        return None;
+    }
+    if rest.len() < 30 || !rest.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    if &rest[16..18] != "01" {
+        return None;
+    }
+    let secs = i64::from_str_radix(&rest[18..26], 16).ok()?;
+    // 2020-01-01 ~ 2100-01-01 合理区间守卫
+    if !(1_577_836_800..=4_102_444_800).contains(&secs) {
+        return None;
+    }
+    secs.checked_mul(1_000)
 }
 
 fn classify_timing_line(line: &str) -> Option<(i64, TimingLine)> {
@@ -311,9 +338,9 @@ fn classify_timing_line(line: &str) -> Option<(i64, TimingLine)> {
     Some((timestamp_ms, kind))
 }
 
-/// `item_completed` 行里模型输出项（思考、回复）的开始时刻。工具执行、用户消息
-/// 这类项不是模型输出，不看。`started_at_ms` 写在 `item` 之后、可能超出行头，
-/// 要解析整行；这类行很短（实测中位数约 400 字节）。
+/// `item_completed` 行里模型输出项（思考、回复）的开始时刻与服务端创建时刻。
+/// 工具执行、用户消息这类项不是模型输出，不看。`started_at_ms` 写在 `item` 之后、
+/// 可能超出行头，要解析整行；这类行很短（实测中位数约 400 字节）。
 fn output_item_started_ms(line: &str, payload_head: &[u8]) -> Option<TimingLine> {
     let item_at = find_bytes(payload_head, b"\"item\":{")?;
     match head_str(&payload_head[item_at..], b"\"type\":\"")? {
@@ -321,8 +348,17 @@ fn output_item_started_ms(line: &str, payload_head: &[u8]) -> Option<TimingLine>
         _ => return None,
     }
     let value = serde_json::from_str::<serde_json::Value>(line).ok()?;
-    let started_at_ms = value.get("payload")?.get("started_at_ms")?.as_i64()?;
-    Some(TimingLine::OutputItemStarted(started_at_ms))
+    let payload = value.get("payload")?;
+    let started_at_ms = payload.get("started_at_ms")?.as_i64()?;
+    let server_created_ms = payload
+        .get("item")
+        .and_then(|item| item.get("id"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| parse_openai_object_created_ms(id, &["rs", "msg"]));
+    Some(TimingLine::OutputItemStarted {
+        started_at_ms,
+        server_created_ms,
+    })
 }
 
 /// 按事件顺序估每次请求的耗时。Codex 日志没有请求级计时，而且各版本的
@@ -343,7 +379,11 @@ fn output_item_started_ms(line: &str, payload_head: &[u8]) -> Option<TimingLine>
 ///
 /// 首字时间：新版 Codex 给每个模型输出项记了开始生成的时刻（`item_completed` 的
 /// `started_at_ms`），取这次请求里最早的一项减去起点。响应一开头就是工具调用、
-/// 没有思考和回复项时推不出来。
+/// 没有思考和回复项时推不出来。当 OpenAI 上游将整条响应缓冲到末尾才一次性下发时，
+/// 客户端首字（`started_at_ms - 请求起点`）会比服务端真实首字
+/// （`item.id` 服务端创建时刻 − `response_id` 服务端创建时刻）多出整段生成时间；
+/// 两者均在各自同源时钟内相减（免疫本机时钟偏差），一旦额外滞后明显且远超客户端
+/// 生成窗口，就将 `first_token_ms` 置为 `None`，让估算速度回退整段耗时 `latency_ms`。
 ///
 /// 请求被中断或出错时等不到 `token_count`，它留下的起点要在下一轮开始时清掉，
 /// 否则会被下一次请求沿用。只在 `task_started` / `turn_aborted` 上清，不在用户
@@ -356,14 +396,21 @@ struct RequestTimer {
     last_model_output_ms: Option<i64>,
     /// 最后一个输出项之后出现的工具结果里最晚的一个；之后再有输出项就清空。
     tool_output_after_model_output_ms: Option<i64>,
-    usage_record: Option<(i64, CumulativeTokens)>,
+    /// `(record_timestamp_ms, usage, response_id_server_created_ms)`
+    usage_record: Option<(i64, CumulativeTokens, Option<i64>)>,
     /// 这次请求里最早开始生成的输出项的时刻，即首字。
     first_output_ms: Option<i64>,
+    /// 最早输出项对应的 OpenAI 服务端创建时刻（用于与 `response_id` 做同源差值）。
+    first_output_server_created_ms: Option<i64>,
 }
 
 /// 两行的时间戳相差不超过这个毫秒数，就算是同一批写出的（实测相差 0–1 毫秒，
 /// 而一次真实的请求不可能这么快）。
 const SAME_FLUSH_SLACK_MS: i64 = 100;
+
+/// 客户端首字超出服务端真实首字（`item.id` − `response_id`）的最小缓冲阈值（2 秒，
+/// 严格高于 ID 秒级精度截断误差和常规网络 RTT）。
+const SERVER_BUFFER_MIN_EXTRA_DELAY_MS: i64 = 2_000;
 
 impl RequestTimer {
     fn observe_line(&mut self, line: &str) {
@@ -395,22 +442,31 @@ impl RequestTimer {
                 self.tool_output_after_model_output_ms = None;
             }
             TimingLine::UsageRecord => {
-                // 行头只够判断种类，用量要解析整行；这类行很短
-                let usage = serde_json::from_str::<serde_json::Value>(line)
+                // 行头只够判断种类，用量与 response_id 要解析整行；这类行很短
+                self.usage_record = serde_json::from_str::<serde_json::Value>(line)
                     .ok()
                     .and_then(|value| {
-                        value
-                            .get("payload")
-                            .and_then(|payload| payload.get("usage"))
-                            .and_then(parse_cumulative_tokens)
+                        let payload = value.get("payload")?;
+                        let usage = payload.get("usage").and_then(parse_cumulative_tokens)?;
+                        let response_server_created_ms = payload
+                            .get("response_id")
+                            .and_then(serde_json::Value::as_str)
+                            .and_then(|id| parse_openai_object_created_ms(id, &["resp"]));
+                        Some((timestamp_ms, usage, response_server_created_ms))
                     });
-                self.usage_record = usage.map(|usage| (timestamp_ms, usage));
             }
-            TimingLine::OutputItemStarted(started_at_ms) => {
-                self.first_output_ms = Some(
-                    self.first_output_ms
-                        .map_or(started_at_ms, |at| at.min(started_at_ms)),
-                );
+            TimingLine::OutputItemStarted {
+                started_at_ms,
+                server_created_ms,
+            } => {
+                if self.first_output_ms.is_none_or(|at| started_at_ms < at) {
+                    self.first_output_ms = Some(started_at_ms);
+                    self.first_output_server_created_ms = server_created_ms;
+                } else if self.first_output_ms == Some(started_at_ms)
+                    && self.first_output_server_created_ms.is_none()
+                {
+                    self.first_output_server_created_ms = server_created_ms;
+                }
             }
             TimingLine::TurnReset => {
                 *self = RequestTimer {
@@ -432,17 +488,18 @@ impl RequestTimer {
     ) -> Option<EstimatedTiming> {
         let start_ms = self.request_start_ms.or(self.last_boundary_ms);
         let first_output_ms = self.first_output_ms;
-        let record_end_ms = self
-            .usage_record
-            .take()
-            .filter(|(_, usage)| {
-                last.is_none_or(|last| {
-                    usage.input == last.input
-                        && usage.cached_input == last.cached_input
-                        && usage.output == last.output
-                })
+        let first_output_server_created_ms = self.first_output_server_created_ms;
+        let matched_record = self.usage_record.take().filter(|(_, usage, _)| {
+            last.is_none_or(|last| {
+                usage.input == last.input
+                    && usage.cached_input == last.cached_input
+                    && usage.output == last.output
             })
-            .map(|(timestamp_ms, _)| timestamp_ms);
+        });
+        let record_end_ms = matched_record
+            .as_ref()
+            .map(|(timestamp_ms, _, _)| *timestamp_ms);
+        let response_server_created_ms = matched_record.and_then(|(_, _, server_ms)| server_ms);
         let token_count_waited_for_tools =
             match (self.tool_output_after_model_output_ms, token_count_ms) {
                 (Some(tool_output_ms), Some(token_count_ms)) => {
@@ -464,11 +521,27 @@ impl RequestTimer {
         };
         let start_ms = start_ms?;
         let latency_ms = estimated_latency_ms(start_ms, end_ms?)?;
+        let first_token_ms = first_output_ms.and_then(|first_output_ms| {
+            let ttft_ms = estimated_first_token_ms(start_ms, first_output_ms, latency_ms)?;
+            let gen_ms = latency_ms.saturating_sub(ttft_ms);
+            let buffered = match (response_server_created_ms, first_output_server_created_ms) {
+                (Some(resp_ms), Some(item_ms)) if item_ms >= resp_ms => {
+                    let server_ttft_ms = item_ms.saturating_sub(resp_ms);
+                    let extra_delay_ms = ttft_ms.saturating_sub(server_ttft_ms);
+                    extra_delay_ms >= SERVER_BUFFER_MIN_EXTRA_DELAY_MS
+                        && extra_delay_ms > gen_ms.saturating_mul(3)
+                }
+                _ => false,
+            };
+            if buffered {
+                None
+            } else {
+                Some(ttft_ms)
+            }
+        });
         Some(EstimatedTiming {
             latency_ms,
-            first_token_ms: first_output_ms.and_then(|first_output_ms| {
-                estimated_first_token_ms(start_ms, first_output_ms, latency_ms)
-            }),
+            first_token_ms,
         })
     }
 }
