@@ -41,6 +41,7 @@ import {
   upstreamStreamModeMeta,
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
+import { imageCapMeta } from "./ImageCapField";
 import { ProviderPresetSelector } from "./ProviderPresetSelector";
 import { InactiveFieldsPanel } from "./InactiveFieldsPanel";
 import {
@@ -245,6 +246,9 @@ export function GrokBuildProviderForm({
     useState<UpstreamStreamModeChoice>(() =>
       toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
     );
+  const [imageCap, setImageCap] = useState(
+    () => initialData?.meta?.imageCap?.toString() ?? "",
+  );
   const [endpointAutoSelect, setEndpointAutoSelect] = useState(
     initialData?.meta?.endpointAutoSelect ?? true,
   );
@@ -350,6 +354,7 @@ export function GrokBuildProviderForm({
   const handlePresetChange = (presetId: string) => {
     setSelectedPresetId(presetId);
     setProxyUrl("");
+    setImageCap("");
     if (presetId === "custom") {
       setCategory("custom");
       setIsPartner(false);
@@ -511,6 +516,7 @@ export function GrokBuildProviderForm({
       proxyUrl: proxyUrl.trim() || undefined,
       localProxyRequestOverrides: requestOverrides.overrides,
       upstreamStreamMode: upstreamStreamModeMeta(upstreamStreamMode),
+      imageCap: imageCapMeta(imageCap),
       maxOutputTokens:
         Number.isInteger(parsedMaxOutputTokens) && parsedMaxOutputTokens > 0
           ? parsedMaxOutputTokens
@@ -658,6 +664,8 @@ export function GrokBuildProviderForm({
                 localProxyBodyOverride={bodyOverride}
                 onLocalProxyBodyOverrideChange={setBodyOverride}
                 upstreamStreamMode={upstreamStreamMode}
+                imageCap={imageCap}
+                onImageCapChange={setImageCap}
                 onUpstreamStreamModeChange={setUpstreamStreamMode}
                 errorFor={errorFor}
                 apiKeyRequired={!hasEnvKey}

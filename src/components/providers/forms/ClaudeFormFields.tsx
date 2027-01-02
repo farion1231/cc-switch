@@ -76,6 +76,7 @@ import {
   UpstreamStreamModeField,
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
+import { ImageCapField } from "./ImageCapField";
 import { BillingMultiplierField } from "./BillingMultiplierField";
 import { PeakPricingField } from "./PeakPricingField";
 import {
@@ -209,6 +210,8 @@ interface ClaudeFormFieldsProps {
   /** 不传则不显示「上游流式」（官方卡等不走这层的场景）。 */
   upstreamStreamMode?: UpstreamStreamModeChoice;
   onUpstreamStreamModeChange?: (value: UpstreamStreamModeChoice) => void;
+  imageCap?: string;
+  onImageCapChange?: (value: string) => void;
 
   /**
    * 布局：`classic` 是直连 / 路由用的完整表单；`stack` 是 Stack 模式的简化面板（连接 +
@@ -307,6 +310,8 @@ export function ClaudeFormFields({
   onLocalProxyBodyOverrideChange,
   upstreamStreamMode = "auto",
   onUpstreamStreamModeChange,
+  imageCap,
+  onImageCapChange,
   variant = "classic",
   directModeFormatNotice,
   stackModelRows = [],
@@ -317,6 +322,7 @@ export function ClaudeFormFields({
   const hasRequestOverrides = Boolean(
     localProxyHeadersOverride.trim() ||
       localProxyBodyOverride.trim() ||
+      imageCap ||
       upstreamStreamMode !== "auto",
   );
   const hasAnyAdvancedValue = !!(
@@ -1106,8 +1112,17 @@ export function ClaudeFormFields({
       />
     );
 
-  // 峰谷计价之后的几项只在路由、聚合模式下生效：在它们前面说一次，各自的作用收进字段名后的「?」。
-  const userAgentAndOverrides = (
+  const imageCapField = onImageCapChange && (
+    <ImageCapField
+      id="claude-image-cap"
+      value={imageCap ?? ""}
+      onChange={onImageCapChange}
+    />
+  );
+  // Copilot 跳过 UA 和请求覆盖，仍按供应商上限裁剪图片。
+  const routeOptions = isCopilotPreset ? (
+    imageCapField
+  ) : (
     <>
       {onPeakPricingChange && (
         <PeakPricingField
@@ -1145,6 +1160,7 @@ export function ClaudeFormFields({
             onChange={onUpstreamStreamModeChange}
           />
         )}
+        {imageCapField}
         <LocalProxyRequestOverridesField
           headersJson={localProxyHeadersOverride}
           bodyJson={localProxyBodyOverride}
@@ -1196,7 +1212,7 @@ export function ClaudeFormFields({
           />
         )}
 
-        {/* Stack 高级区：完整 URL、供应商代理，以及非 Copilot 的 UA / 请求覆盖 */}
+        {/* Stack 高级区：完整 URL、供应商代理、路由选项 */}
         <Collapsible
           open={stackAdvancedExpanded}
           onOpenChange={setStackAdvancedExpanded}
@@ -1226,7 +1242,7 @@ export function ClaudeFormFields({
               value={proxyUrl}
               onChange={onProxyUrlChange}
             />
-            {!isCopilotPreset && userAgentAndOverrides}
+            {routeOptions}
           </CollapsibleContent>
         </Collapsible>
       </>
@@ -1533,10 +1549,9 @@ export function ClaudeFormFields({
               />
             </div>
 
-            {/* Copilot 的请求由转发层按 Copilot 客户端的样子发，UA 和请求覆盖都会被跳过 */}
-            {!isCopilotPreset && (
+            {routeOptions && (
               <div className="space-y-4 border-t border-border pt-4">
-                {userAgentAndOverrides}
+                {routeOptions}
               </div>
             )}
           </CollapsibleContent>

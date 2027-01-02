@@ -127,6 +127,7 @@ import {
   upstreamStreamModeMeta,
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
+import { imageCapMeta } from "./ImageCapField";
 import {
   FieldError,
   OfficialAccountAddForm,
@@ -600,6 +601,7 @@ function ProviderFormFull({
     setUpstreamStreamMode(
       toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
     );
+    setImageCap(initialData?.meta?.imageCap?.toString() ?? "");
     setClaudeStackRows(initialClaudeStackRows(initialData?.meta?.stackModels));
   }, [appId, initialData, supportsFullUrl]);
 
@@ -868,6 +870,9 @@ function ProviderFormFull({
     useState<UpstreamStreamModeChoice>(() =>
       toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
     );
+  const [imageCap, setImageCap] = useState(
+    () => initialData?.meta?.imageCap?.toString() ?? "",
+  );
   // Stack 模式：Claude Code 的模型列表存在 meta.stackModels；Codex 复用模型目录。`null` 表示
   // 没配列表，显示（后端也按它发布）模型映射里的模型，跟着映射变；动过列表才存。
   const [claudeStackRows, setClaudeStackRows] = useState<
@@ -2405,6 +2410,10 @@ function ProviderFormFull({
         shouldApplyLocalProxyRequestOverrides || isAgyGateway
           ? upstreamStreamModeMeta(upstreamStreamMode)
           : undefined,
+      // Copilot 也按供应商上限裁剪图片；未提供该设置的表单保留原有值。
+      ...(shouldApplyLocalProxyRequestOverrides
+        ? { imageCap: imageCapMeta(imageCap) }
+        : {}),
       apiFormat:
         appId === "claude" && category !== "official"
           ? isXaiOauthProvider
@@ -2610,6 +2619,7 @@ function ProviderFormFull({
   const handlePresetChange = (value: string) => {
     setSelectedPresetId(value);
     setProxyUrl("");
+    setImageCap("");
     // Stack 模型是这家自己的：换预设后回到跟着新预设的模型映射。
     setClaudeStackRows(null);
     if (value === "custom") {
@@ -2997,6 +3007,10 @@ function ProviderFormFull({
               localProxyBodyOverride={localProxyBodyOverride}
               onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
               upstreamStreamMode={upstreamStreamMode}
+              imageCap={imageCap}
+              onImageCapChange={
+                shouldApplyLocalProxyRequestOverrides ? setImageCap : undefined
+              }
               onUpstreamStreamModeChange={
                 shouldApplyLocalProxyRequestOverrides
                   ? setUpstreamStreamMode
@@ -3104,6 +3118,12 @@ function ProviderFormFull({
                 localProxyBodyOverride={localProxyBodyOverride}
                 onLocalProxyBodyOverrideChange={setLocalProxyBodyOverride}
                 upstreamStreamMode={upstreamStreamMode}
+                imageCap={imageCap}
+                onImageCapChange={
+                  shouldApplyLocalProxyRequestOverrides
+                    ? setImageCap
+                    : undefined
+                }
                 onUpstreamStreamModeChange={
                   shouldApplyLocalProxyRequestOverrides
                     ? setUpstreamStreamMode

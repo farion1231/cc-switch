@@ -51,6 +51,7 @@ import {
   upstreamStreamModeMeta,
   type UpstreamStreamModeChoice,
 } from "./UpstreamStreamModeField";
+import { ImageCapField, imageCapMeta } from "./ImageCapField";
 import { XaiOAuthSection } from "./XaiOAuthSection";
 import { ApiKeySection } from "./shared/ApiKeySection";
 import { EndpointField } from "./shared/EndpointField";
@@ -361,6 +362,9 @@ export function ClaudeDesktopProviderForm({
     useState<UpstreamStreamModeChoice>(() =>
       toUpstreamStreamModeChoice(initialData?.meta?.upstreamStreamMode),
     );
+  const [imageCap, setImageCap] = useState(
+    () => initialData?.meta?.imageCap?.toString() ?? "",
+  );
   // 已经填过才默认展开
   const [advancedExpanded, setAdvancedExpanded] = useState(
     Boolean(
@@ -369,6 +373,7 @@ export function ClaudeDesktopProviderForm({
         peakPricing !== undefined ||
         headersOverride ||
         bodyOverride ||
+        imageCap ||
         upstreamStreamMode !== "auto",
     ),
   );
@@ -648,6 +653,7 @@ export function ClaudeDesktopProviderForm({
     // 预设不带这几项：换预设时清空，避免上一个供应商的请求头留给下一家。
     setCustomUserAgent("");
     setProxyUrl("");
+    setImageCap("");
     setHeadersOverride("");
     setBodyOverride("");
 
@@ -1084,6 +1090,7 @@ export function ClaudeDesktopProviderForm({
     const meta: ProviderMeta = {
       ...(initialData?.meta ?? {}),
       claudeDesktopMode: effectiveMode,
+      imageCap: imageCapMeta(imageCap),
       apiFormat:
         activeProviderType === "xai_oauth"
           ? "openai_responses"
@@ -1155,6 +1162,14 @@ export function ClaudeDesktopProviderForm({
       partnerPromotionKey: activePreset?.partnerPromotionKey,
     });
   };
+
+  const imageCapField = (
+    <ImageCapField
+      id="claude-desktop-image-cap"
+      value={imageCap}
+      onChange={setImageCap}
+    />
+  );
 
   const renderActionButtons = (onAdd: () => void, addLabel: string) => (
     <div className="flex gap-1">
@@ -1691,7 +1706,7 @@ export function ClaudeDesktopProviderForm({
               directOnly={effectiveMode !== "proxy"}
             />
 
-            {supportsRequestOverrides && (
+            {supportsRequestOverrides ? (
               <Collapsible
                 open={advancedExpanded}
                 onOpenChange={setAdvancedExpanded}
@@ -1743,6 +1758,7 @@ export function ClaudeDesktopProviderForm({
                       value={upstreamStreamMode}
                       onChange={setUpstreamStreamMode}
                     />
+                    {imageCapField}
                     <LocalProxyRequestOverridesField
                       headersJson={headersOverride}
                       bodyJson={bodyOverride}
@@ -1755,6 +1771,8 @@ export function ClaudeDesktopProviderForm({
                   </div>
                 </CollapsibleContent>
               </Collapsible>
+            ) : (
+              imageCapField
             )}
 
             <FormField
