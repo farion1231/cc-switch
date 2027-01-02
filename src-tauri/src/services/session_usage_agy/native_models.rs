@@ -96,6 +96,9 @@ pub(super) struct Timing {
 #[derive(Default)]
 pub(super) struct Generation {
     pub model: Option<String>,
+    /// Raw field 19 (`ResponseMetadata.model`): upstream API model ID returned by the
+    /// backend (e.g. `deepseek-flash`), without field-21 display-name wrapping.
+    pub response_model: Option<String>,
     pub timing: Option<Timing>,
 }
 
@@ -265,9 +268,12 @@ fn read_generations(path: &Path, steps: &[u64]) -> rusqlite::Result<HashMap<u64,
         let Some(bytes) = data else {
             continue;
         };
-        let Generation { model, timing } = generation_of(&bytes);
-        if model.is_some() || timing.is_some() {
-            generations.insert(step, Generation { model, timing });
+        let generation = generation_of(&bytes);
+        if generation.model.is_some()
+            || generation.response_model.is_some()
+            || generation.timing.is_some()
+        {
+            generations.insert(step, generation);
         }
     }
     Ok(generations)
@@ -302,13 +308,22 @@ fn generation_of(bytes: &[u8]) -> Generation {
             && (super::is_orchestrator(&id)
                 || matches!(id.as_str(), "gemini-flash" | "gemini-flash-worker-agy")))
     });
+    let response_model = base
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("unknown"))
+        .map(str::to_string);
     let model = [tiered, orchestrator_model.map(str::to_string), base]
         .into_iter()
         .flatten()
         .map(|model| model.trim().to_string())
         .find(|model| !model.is_empty() && !model.eq_ignore_ascii_case("unknown"));
     let timing = timing_of(bytes);
-    Generation { model, timing }
+    Generation {
+        model,
+        response_model,
+        timing,
+    }
 }
 
 #[derive(Clone, PartialEq, Message)]

@@ -62,6 +62,19 @@ fn sync_agy_usage_from_files(
     )
 }
 
+fn files_need_v7_opaque_scan(
+    files: &[(String, PathBuf)],
+    cursors: &crate::services::session_usage::SyncCursors,
+) -> bool {
+    files.iter().any(|(_, path)| {
+        let cursor_key = format!("agy:{}", path.to_string_lossy());
+        cursors
+            .get(&cursor_key)
+            .and_then(|c| c.parser_state.as_deref())
+            .is_some_and(|s| s.starts_with("v7:"))
+    })
+}
+
 fn sync_agy_usage_from_files_with_cursors(
     db: &Database,
     files: Vec<(String, PathBuf)>,
@@ -71,6 +84,28 @@ fn sync_agy_usage_from_files_with_cursors(
     if files.is_empty() {
         return Ok(result);
     }
+    let opaque_sessions: HashSet<String> = if files_need_v7_opaque_scan(&files, cursors) {
+        let conn = lock_conn!(db.conn);
+        let mut stmt = conn.prepare(
+            "SELECT DISTINCT session_id, model FROM proxy_request_logs
+             WHERE data_source='agy_session' AND session_id IS NOT NULL
+               AND (model LIKE 'cv-%' OR model LIKE 'MODEL_PLACEHOLDER_M%')",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut sessions = HashSet::new();
+        for row in rows {
+            let (session_id, model) = row?;
+            if is_opaque_model_slug(&model) {
+                sessions.insert(session_id);
+            }
+        }
+        sessions
+    } else {
+        HashSet::new()
+    };
+    let mut v7_cursor_upgrades: Vec<(String, i64, i64, String, String)> = Vec::new();
     for (session_id, path) in files {
         result.files_scanned += 1;
         let cursor_key = format!("agy:{}", path.to_string_lossy());
@@ -86,14 +121,33 @@ fn sync_agy_usage_from_files_with_cursors(
         };
         let modified = metadata_modified_nanos(&metadata);
         let size = metadata.len() as i64;
-        // Revisit unchanged transcripts once to recover usage their export does not carry.
+        // Revisit unchanged v7 transcripts only when they still hold opaque model slugs
+        // (`cv-*` / `MODEL_PLACEHOLDER_M*`). Ordinary unchanged v7 sessions advance their
+        // cursor in-place to v8 without re-importing rows so historical costs stay intact
+        // and subsequent steady-state syncs skip the v7 table scan.
         let native_state = native_models::native_state_fingerprint(&path);
-        let parser_state = format!("v7:{native_state}");
-        if cursor.is_some_and(|c| {
-            c.last_modified == modified
-                && c.last_byte_offset == Some(size)
-                && c.parser_state.as_deref() == Some(parser_state.as_str())
+        let parser_state = format!("v8:{native_state}");
+        let unchanged_cursor =
+            cursor.filter(|c| c.last_modified == modified && c.last_byte_offset == Some(size));
+        if unchanged_cursor
+            .is_some_and(|c| c.parser_state.as_deref() == Some(parser_state.as_str()))
+        {
+            continue;
+        }
+        if unchanged_cursor.is_some_and(|c| {
+            c.parser_state
+                .as_deref()
+                .and_then(|s| s.strip_prefix("v7:"))
+                == Some(native_state.as_str())
+                && !opaque_sessions.contains(&session_id)
         }) {
+            v7_cursor_upgrades.push((
+                cursor_key,
+                modified,
+                size,
+                format!("v7:{native_state}"),
+                parser_state,
+            ));
             continue;
         }
         let transcript = (path.extension().is_none_or(|ext| ext != "db")).then_some(path.as_path());
@@ -150,6 +204,21 @@ fn sync_agy_usage_from_files_with_cursors(
             }
             Err(e) => result.errors.push(format!("Antigravity {session_id}: {e}")),
         }
+    }
+    if !v7_cursor_upgrades.is_empty() {
+        let mut conn = lock_conn!(db.conn);
+        let tx = conn.transaction()?;
+        {
+            let mut stmt = tx.prepare_cached(
+                "UPDATE session_log_sync
+                 SET parser_state=?2, last_synced_at=unixepoch()
+                 WHERE file_path=?1 AND last_modified=?3 AND last_byte_offset=?4 AND parser_state=?5",
+            )?;
+            for (key, modified, size, old_state, new_state) in &v7_cursor_upgrades {
+                stmt.execute(params![key, new_state, modified, size, old_state])?;
+            }
+        }
+        tx.commit()?;
     }
     Ok(result)
 }
@@ -222,6 +291,112 @@ fn is_unresolved_worker_target(model: &str) -> bool {
         || is_orchestrator(&id)
         || is_orchestrator_worker(&id)
         || id == "gemini-flash"
+}
+
+/// Antigravity enum placeholder (`MODEL_PLACEHOLDER_M<digits>`) exported when a transcript
+/// records a slot number instead of a concrete model ID.
+fn is_model_placeholder(model: &str) -> bool {
+    const PREFIX: &str = "MODEL_PLACEHOLDER_M";
+    let trimmed = model.trim();
+    let Some(rest) = trimmed
+        .get(..PREFIX.len())
+        .filter(|prefix| prefix.eq_ignore_ascii_case(PREFIX))
+        .and_then(|_| trimmed.get(PREFIX.len()..))
+    else {
+        return false;
+    };
+    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Reasoning effort encoded on an opaque `cv-<20hex>[-<effort>]` custom-model slug.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CvCustomEffort {
+    /// Slug carries no effort suffix (`cv-<20hex>`): do not overwrite stored effort.
+    Unspecified,
+    /// Slug carries an explicit `-none` suffix: clear any previously stored effort.
+    None,
+    /// Slug carries an explicit reasoning level (`minimal`..=`max`).
+    Level(&'static str),
+}
+
+/// Opaque synthetic custom-model slug (`cv-<20 hex chars>`, optionally suffixed with `-<effort>`)
+/// injected into Antigravity's model catalog by external custom-model bridges.
+fn parse_cv_custom_slug(model: &str) -> Option<CvCustomEffort> {
+    let trimmed = model.trim();
+    let rest = trimmed
+        .strip_prefix("cv-")
+        .or_else(|| trimmed.strip_prefix("CV-"))?;
+    let hex = rest.get(..20)?;
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let suffix = rest.get(20..)?;
+    if suffix.is_empty() {
+        return Some(CvCustomEffort::Unspecified);
+    }
+    let level = suffix.strip_prefix('-')?;
+    match level.to_ascii_lowercase().as_str() {
+        "none" => Some(CvCustomEffort::None),
+        "minimal" => Some(CvCustomEffort::Level("minimal")),
+        "low" => Some(CvCustomEffort::Level("low")),
+        "medium" => Some(CvCustomEffort::Level("medium")),
+        "high" => Some(CvCustomEffort::Level("high")),
+        "xhigh" => Some(CvCustomEffort::Level("xhigh")),
+        "max" => Some(CvCustomEffort::Level("max")),
+        _ => None,
+    }
+}
+
+fn is_opaque_custom_model(model: &str) -> bool {
+    parse_cv_custom_slug(model).is_some()
+}
+
+fn is_opaque_model_slug(model: &str) -> bool {
+    is_model_placeholder(model) || is_opaque_custom_model(model)
+}
+
+/// Stable provenance tag for an opaque transcript model slug (`cv-<20hex>` ignoring
+/// effort suffix, or lowercased `MODEL_PLACEHOLDER_M<digits>`).
+fn opaque_source_key(model: &str) -> Option<String> {
+    let trimmed = model.trim();
+    if is_opaque_custom_model(trimmed) {
+        return trimmed.get(..23).map(str::to_ascii_lowercase);
+    }
+    if is_model_placeholder(trimmed) {
+        return Some(trimmed.to_ascii_lowercase());
+    }
+    None
+}
+
+fn is_known_tier_suffix(suffix: &str) -> bool {
+    matches!(
+        suffix,
+        "-minimal" | "-low" | "-medium" | "-high" | "-xhigh" | "-max" | "-orchestrator"
+    )
+}
+
+/// Returns true when a field-21 display/model label (`disp`) matches the field-19 response model
+/// (`resp`, ignoring an optional `-tiered` suffix) either identically or with a known reasoning
+/// tier suffix. Prevents sibling models sharing a prefix (e.g. `gemini-3.5-flash` vs
+/// `Gemini 3.5 Flash Lite`) from overriding field 19 while keeping tiered display IDs when
+/// field 19 carries `-tiered` (e.g. `gemini-4-hydrogen-tiered` vs `Gemini 4 Hydrogen (High)`).
+fn placeholder_display_matches_response(disp: &str, resp: &str) -> bool {
+    let disp_id = model_id_of(disp.trim()).to_ascii_lowercase();
+    let resp_id = model_id_of(resp.trim()).to_ascii_lowercase();
+    let base = resp_id.strip_suffix("-tiered").unwrap_or(&resp_id);
+    let matches_prefix = |prefix: &str| {
+        disp_id == prefix
+            || disp_id
+                .strip_prefix(prefix)
+                .is_some_and(is_known_tier_suffix)
+    };
+    matches_prefix(&resp_id) || matches_prefix(base)
+}
+
+fn concrete_native_model(candidate: Option<&str>) -> Option<&str> {
+    candidate.filter(|model| {
+        !is_opaque_model_slug(model) && !is_orchestrator(model) && !is_orchestrator_worker(model)
+    })
 }
 
 /// 五个金额（输入、输出、缓存读、缓存写、合计）；查不到价格的记 0。
@@ -314,6 +489,7 @@ fn import_records_with_cursor(
     let mut foreign_steps = HashSet::new();
     let mut timing_by_step = std::collections::HashMap::new();
     let mut native_model_by_step = HashMap::new();
+    let mut native_response_model_by_step = HashMap::new();
     let mut native_ok = true;
     if let Some(transcript) = transcript {
         let response_steps: Vec<u64> = responses.iter().copied().collect();
@@ -336,9 +512,9 @@ fn import_records_with_cursor(
                 let selected =
                     known_model(row).or_else(|| model_by_step.get(&step).map(String::as_str));
                 // Pruned steps can never be updated again, so their model is moot.
-                let needs_model = selected
-                    .is_none_or(|m| is_orchestrator(m) || is_orchestrator_worker(m))
-                    && !pruned.contains(&step);
+                let needs_model = selected.is_none_or(|m| {
+                    is_orchestrator(m) || is_orchestrator_worker(m) || is_opaque_model_slug(m)
+                }) && !pruned.contains(&step);
                 (needs_model || !settled.contains(&step)).then_some(step)
             })
             .collect();
@@ -348,6 +524,9 @@ fn import_records_with_cursor(
                     for (step, generation) in generations {
                         if let Some(model) = generation.model {
                             native_model_by_step.insert(step, model);
+                        }
+                        if let Some(response_model) = generation.response_model {
+                            native_response_model_by_step.insert(step, response_model);
                         }
                         if let Some(timing) = generation.timing {
                             timing_by_step.insert(step, timing);
@@ -446,34 +625,83 @@ fn import_records_with_cursor(
             continue;
         }
         // `model` 存 ID（对得上定价和其它应用的统计），`request_model` 留显示名。
-        let display = recorded_model
+        let raw_display = recorded_model
             .map(str::to_string)
             .or_else(|| model_by_step.get(&step).cloned())
             .or_else(|| native_model_by_step.get(&step).cloned())
             .or_else(|| recovered_by_step.get(&step)?.generation.model.clone())
             .unwrap_or_else(|| "unknown".to_string());
-        let native_worker_model = native_model_by_step
+        let native_display = native_model_by_step
             .get(&step)
-            .map(String::as_str)
-            .filter(|model| !is_unresolved_worker_target(model));
+            .or_else(|| recovered_by_step.get(&step)?.generation.model.as_ref())
+            .map(String::as_str);
+        let native_response = native_response_model_by_step
+            .get(&step)
+            .or_else(|| {
+                recovered_by_step
+                    .get(&step)?
+                    .generation
+                    .response_model
+                    .as_ref()
+            })
+            .map(String::as_str);
+        let native_worker_model =
+            native_display.filter(|model| !is_unresolved_worker_target(model));
         let worker_without_native =
-            is_orchestrator_worker(&display) && native_worker_model.is_none();
-        let actual = if is_orchestrator(&display) {
-            native_model_by_step
-                .get(&step)
-                .map(String::as_str)
-                .unwrap_or(&display)
-        } else if is_orchestrator_worker(&display) {
-            native_worker_model.unwrap_or("gemini-4-hydrogen")
+            is_orchestrator_worker(&raw_display) && native_worker_model.is_none();
+        let desired_semantic_id = opaque_source_key(&raw_display)
+            .map(|key| format!("{id}|opaque:{key}"))
+            .unwrap_or_else(|| id.clone());
+        let (reasoning_effort, clear_reasoning_effort) = match parse_cv_custom_slug(&raw_display) {
+            Some(CvCustomEffort::Level(level)) => (Some(level), false),
+            Some(CvCustomEffort::None) => (None, true),
+            Some(CvCustomEffort::Unspecified) | None => (None, false),
+        };
+        let (actual, display) = if is_opaque_custom_model(&raw_display) {
+            // External custom-model bridge (`cv-<20hex>-<effort>`): field 19 carries the real
+            // upstream model ID (`deepseek-flash`), while field 21 carries the user-facing label
+            // (`DeepSeek-V4.1-Flash 1214 (Max)`). Prefer field 19 for pricing/grouping and field 21
+            // for request provenance.
+            let resolved_model = concrete_native_model(native_response)
+                .or_else(|| concrete_native_model(native_display))
+                .unwrap_or(&raw_display);
+            let resolved_display = concrete_native_model(native_display)
+                .or_else(|| concrete_native_model(native_response))
+                .unwrap_or(&raw_display);
+            (resolved_model.to_string(), resolved_display.to_string())
+        } else if is_model_placeholder(&raw_display) {
+            // Native enum placeholder (`MODEL_PLACEHOLDER_M<digits>`): keep field 21 only when it
+            // matches field 19 (ignoring an optional `-tiered` suffix) identically or with a known
+            // tier suffix (e.g. `Gemini 4 Hydrogen (High)` for `gemini-4-hydrogen[-tiered]`);
+            // otherwise prefer field 19 so sibling models (`flash` vs `flash-lite`) or non-matching
+            // display labels still price accurately.
+            let resp = concrete_native_model(native_response);
+            let disp = concrete_native_model(native_display);
+            let resolved_model = match (resp, disp) {
+                (Some(resp), Some(disp)) if placeholder_display_matches_response(disp, resp) => {
+                    disp
+                }
+                (Some(resp), _) => resp,
+                (None, Some(disp)) => disp,
+                (None, None) => &raw_display,
+            };
+            let resolved_display = disp.or(resp).unwrap_or(&raw_display);
+            (resolved_model.to_string(), resolved_display.to_string())
+        } else if is_orchestrator(&raw_display) {
+            let resolved = native_display.unwrap_or(&raw_display);
+            (resolved.to_string(), raw_display)
+        } else if is_orchestrator_worker(&raw_display) {
+            let resolved = native_worker_model.unwrap_or("gemini-4-hydrogen");
+            (resolved.to_string(), raw_display)
         } else {
-            &display
+            (raw_display.clone(), raw_display)
         };
         // 路由下选的推理强度变体（`gemini-3.5-flash@effort-high`，旧版是 `@high`），agy 记的是带标记的 ID：`model`
         // 存去掉标记的（和代理记的、定价表对得上），`request_model` 留着标记，看得出选了哪档。
         //
         // 聚合模式的模型（`ccs-<key>--<模型>`）同理：`model` 存上游名，供应商按 key 记成那家
         // （openai 的成功请求只靠导入，不这样就看不出是哪家）。
-        let model = model_id_of(actual);
+        let model = model_id_of(&actual);
         let (model, provider_id) = match crate::mode::stack::decode(&AppType::Agy, &model) {
             crate::mode::stack::Decoded::Stack { key, model, .. } => (
                 model.to_string(),
@@ -489,21 +717,36 @@ fn import_records_with_cursor(
         // 原生库暂时不可读时，保留已恢复的模型；Token 仍按最新日志更新。
         let (model, display) = if (model == "unknown"
             || is_orchestrator(&model)
-            || worker_without_native)
+            || worker_without_native
+            || is_opaque_model_slug(&model))
             && fresh == 0
         {
             let previous = tx
                 .prepare_cached(
-                    "SELECT model, COALESCE(request_model, model) FROM proxy_request_logs
-                  WHERE request_id=?1 AND model!='unknown' AND data_source='agy_session'",
+                    "SELECT l.model, COALESCE(l.request_model, l.model), d.semantic_id
+                  FROM proxy_request_logs l
+                  LEFT JOIN session_usage_dedup d
+                    ON d.data_source='agy_session' AND d.request_id=l.request_id
+                  WHERE l.request_id=?1 AND l.model!='unknown' AND l.data_source='agy_session'",
                 )?
                 .query_row([&id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
                 })
                 .optional()?;
             match previous {
-                Some((old_model, old_display)) if model == "unknown" => (old_model, old_display),
-                Some((old_model, old_display))
+                Some((old_model, old_display, _)) if model == "unknown" => (old_model, old_display),
+                Some((old_model, old_display, old_semantic_id))
+                    if is_opaque_model_slug(&model)
+                        && !is_opaque_model_slug(&old_model)
+                        && old_semantic_id.as_deref() == Some(desired_semantic_id.as_str()) =>
+                {
+                    (old_model, old_display)
+                }
+                Some((old_model, old_display, _))
                     if worker_without_native
                         && ((is_orchestrator_worker(&old_display)
                             && !is_unresolved_worker_target(&old_model))
@@ -512,8 +755,9 @@ fn import_records_with_cursor(
                 {
                     (old_model, display)
                 }
-                Some((old_model, old_display))
+                Some((old_model, old_display, _))
                     if !worker_without_native
+                        && !is_opaque_model_slug(&model)
                         && !is_orchestrator(&old_model)
                         && !is_orchestrator_worker(&old_model)
                         && orchestrator_mode(&old_display) == orchestrator_mode(&display) =>
@@ -540,10 +784,23 @@ fn import_records_with_cursor(
             // If retention already removed it, its tombstone still forbids resurrection.
             // Timing is only ever filled in: an unreadable native database keeps what was stored.
             let changed = tx
-                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms) WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR (pricing_tier IS NULL AND total_cost_usd!=?12) OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14)) AND data_source='agy_session'")?
-                .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms])?;
+                .prepare_cached("UPDATE proxy_request_logs SET model=?2,request_model=?7,input_tokens=?3,output_tokens=?4,cache_read_tokens=?5,cache_creation_tokens=?6,input_cost_usd=?8,output_cost_usd=?9,cache_read_cost_usd=?10,cache_creation_cost_usd=?11,total_cost_usd=?12,latency_ms=CASE WHEN ?13>0 THEN ?13 ELSE latency_ms END,first_token_ms=COALESCE(?14,first_token_ms),reasoning_effort=CASE WHEN ?16!=0 THEN NULL ELSE COALESCE(?15,reasoning_effort) END WHERE request_id=?1 AND (model!=?2 OR request_model!=?7 OR input_tokens!=?3 OR output_tokens!=?4 OR cache_read_tokens!=?5 OR cache_creation_tokens!=?6 OR (pricing_tier IS NULL AND total_cost_usd!=?12) OR (?13>0 AND latency_ms!=?13) OR (?14 IS NOT NULL AND first_token_ms IS NOT ?14) OR (?16!=0 AND reasoning_effort IS NOT NULL) OR (?15 IS NOT NULL AND reasoning_effort IS NOT ?15)) AND data_source='agy_session'")?
+                .execute(params![id,model,input,output,cache,write,display,input_cost,output_cost,cache_cost,write_cost,total_cost,latency_ms,first_token_ms,reasoning_effort,clear_reasoning_effort])?;
             if changed > 0 {
+                tx.prepare_cached(
+                    "UPDATE session_usage_dedup SET semantic_id=?2
+                     WHERE data_source='agy_session' AND request_id=?1 AND semantic_id!=?2",
+                )?
+                .execute(params![&id, &desired_semantic_id])?;
                 Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
+            } else if desired_semantic_id != id {
+                tx.prepare_cached(
+                    "UPDATE session_usage_dedup SET semantic_id=?2
+                     WHERE data_source='agy_session' AND request_id=?1 AND semantic_id!=?2
+                       AND EXISTS(SELECT 1 FROM proxy_request_logs
+                                  WHERE request_id=?1 AND data_source='agy_session')",
+                )?
+                .execute(params![&id, &desired_semantic_id])?;
             }
             imported += changed as u32;
             skipped += u32::from(changed == 0);
@@ -558,19 +815,28 @@ fn import_records_with_cursor(
             request_id,provider_id,app_type,model,request_model,input_tokens,output_tokens,
             cache_read_tokens,cache_creation_tokens,input_cost_usd,output_cost_usd,
             cache_read_cost_usd,cache_creation_cost_usd,total_cost_usd,latency_ms,first_token_ms,status_code,
-            session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics
-        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9)
+            session_id,provider_type,is_streaming,cost_multiplier,created_at,data_source,input_token_semantics,
+            reasoning_effort
+        ) VALUES (?1,?18,'agy',?2,?10,?3,?4,?5,?6,?11,?12,?13,?14,?15,?16,?17,200,?7,'agy_session',1,'1',?8,'agy_session',?9,?19)
         ON CONFLICT(request_id) DO UPDATE SET
             input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
             cache_read_tokens=excluded.cache_read_tokens, cache_creation_tokens=excluded.cache_creation_tokens,
             input_token_semantics=excluded.input_token_semantics, data_source=excluded.data_source,
             input_cost_usd=excluded.input_cost_usd, output_cost_usd=excluded.output_cost_usd,
             cache_read_cost_usd=excluded.cache_read_cost_usd, cache_creation_cost_usd=excluded.cache_creation_cost_usd,
-            total_cost_usd=excluded.total_cost_usd, cost_multiplier=excluded.cost_multiplier, pricing_model=excluded.model
+            total_cost_usd=excluded.total_cost_usd, cost_multiplier=excluded.cost_multiplier, pricing_model=excluded.model,
+            reasoning_effort=COALESCE(excluded.reasoning_effort, reasoning_effort)
         WHERE app_type='agy' AND data_source='proxy' AND is_streaming=1
           AND input_tokens=0 AND output_tokens=0 AND cache_read_tokens=0 AND cache_creation_tokens=0")?
-        .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id])?;
+        .execute(params![id, model, input, output, cache, write, session, created_at, INPUT_TOKEN_SEMANTICS_FRESH, display, input_cost, output_cost, cache_cost, write_cost, total_cost, latency_ms, first_token_ms, provider_id, reasoning_effort])?;
         if inserted > 0 {
+            if desired_semantic_id != id {
+                tx.prepare_cached(
+                    "UPDATE session_usage_dedup SET semantic_id=?2
+                     WHERE data_source='agy_session' AND request_id=?1",
+                )?
+                .execute(params![&id, &desired_semantic_id])?;
+            }
             Database::apply_session_peak_pricing(&tx, &id, &model, None, Some(created_at))?;
         }
         imported += inserted as u32;
@@ -853,9 +1119,9 @@ mod tests {
             assert_eq!(get(2), filled);
             let kept = get(4);
             assert_eq!((kept.1, kept.2, kept.3, kept.4), (7, 3, 0, 0));
-            // A cursor written by the previous parser must not hide the history.
+            // A cursor written by a pre-v7 parser must not hide the history.
             conn.execute_batch(
-                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v7:','v6:');
+                "UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v6:');
                  DELETE FROM proxy_request_logs WHERE request_id='agy:history:1';
                  DELETE FROM session_usage_dedup WHERE request_id='agy:history:1';",
             )
@@ -1944,5 +2210,696 @@ mod tests {
             sync_agy_usage_from_files(&fresh_db, agy::transcript_files_in_roots(&roots)).unwrap();
         assert_eq!(r_rescan_fresh.imported, 0);
         assert_three_unique_rows(&fresh_db);
+    }
+
+    #[test]
+    fn opaque_slug_and_placeholder_predicates_avoid_false_positives() {
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165-max"),
+            Some(CvCustomEffort::Level("max"))
+        );
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165-high"),
+            Some(CvCustomEffort::Level("high"))
+        );
+        assert_eq!(
+            parse_cv_custom_slug("cv-F0636CE024011F5A9165-none"),
+            Some(CvCustomEffort::None)
+        );
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165"),
+            Some(CvCustomEffort::Unspecified)
+        );
+        assert_eq!(parse_cv_custom_slug("cv-vision-v1"), None);
+        assert_eq!(
+            parse_cv_custom_slug("cv-f0636ce024011f5a9165-unknown"),
+            None
+        );
+        assert_eq!(parse_cv_custom_slug("cv-f0636ce024011f5a916"), None);
+
+        assert!(is_model_placeholder("MODEL_PLACEHOLDER_M525"));
+        assert!(is_model_placeholder("model_placeholder_m1646"));
+        assert!(!is_model_placeholder("MODEL_PLACEHOLDER_M"));
+        assert!(!is_model_placeholder("MODEL_PLACEHOLDER_M525X"));
+        assert!(!is_model_placeholder("gemini-4-hydrogen-high"));
+
+        assert_eq!(
+            opaque_source_key("cv-F0636CE024011F5A9165-max").as_deref(),
+            Some("cv-f0636ce024011f5a9165")
+        );
+        assert_eq!(
+            opaque_source_key("MODEL_PLACEHOLDER_M525").as_deref(),
+            Some("model_placeholder_m525")
+        );
+        assert_eq!(opaque_source_key("gemini-4-hydrogen-high"), None);
+
+        assert!(placeholder_display_matches_response(
+            "Gemini 4 Hydrogen (High)",
+            "gemini-4-hydrogen"
+        ));
+        assert!(placeholder_display_matches_response(
+            "Gemini 4 Hydrogen (High)",
+            "gemini-4-hydrogen-tiered"
+        ));
+        assert!(placeholder_display_matches_response(
+            "gemini-4-hydrogen-tiered-high",
+            "gemini-4-hydrogen-tiered"
+        ));
+        assert!(placeholder_display_matches_response(
+            "Gemini 4 Hydrogen (Orchestrator)",
+            "gemini-4-hydrogen"
+        ));
+        assert!(!placeholder_display_matches_response(
+            "Gemini 3.5 Flash Lite",
+            "gemini-3.5-flash"
+        ));
+        assert!(!placeholder_display_matches_response(
+            "Gemini 3.5 Flash Lite (High)",
+            "gemini-3.5-flash"
+        ));
+        assert!(!placeholder_display_matches_response(
+            "Gemini Neon (High)",
+            "gemini-4-neon"
+        ));
+    }
+
+    #[test]
+    fn opaque_custom_model_slugs_resolve_from_native_db_and_heal_v7_rows() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let brain = dir.path().join("brain/custom-ds/.system_generated/logs");
+        let convs = dir.path().join("conversations");
+        std::fs::create_dir_all(&brain).unwrap();
+        std::fs::create_dir_all(&convs).unwrap();
+        let transcript = brain.join("transcript_full.jsonl");
+        let text = [
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-25T18:00:00Z",
+                "model": "cv-f0636ce024011f5a9165-max",
+                "input_tokens": 1_000_000,
+                "output_tokens": 100_000,
+                "cache_read_tokens": 1_000_000
+            }),
+            json!({
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-25T18:01:00Z",
+                "model": "cv-f0636ce024011f5a9165-high",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0,
+                "cache_read_tokens": 0
+            }),
+            json!({
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "created_at": "2026-12-25T18:02:00Z",
+                "model": "cv-f0636ce024011f5a9165-none",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0,
+                "cache_read_tokens": 0
+            }),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+        std::fs::write(&transcript, format!("{text}\n")).unwrap();
+
+        let native = native_models::write_test_database(
+            &convs.join("custom-ds.db"),
+            &[
+                (1, 0, "deepseek-flash"),
+                (2, 1, "deepseek-flash"),
+                (3, 2, "deepseek-flash"),
+            ],
+        );
+        for (gen_idx, display) in [
+            (0, "DeepSeek-V4.1-Flash 1214 (Max)"),
+            (1, "DeepSeek-V4.1-Flash 1214 (High)"),
+            (2, "DeepSeek-V4.1-Flash 1214 (None)"),
+        ] {
+            let mut extra = native_models::test_model_id(display);
+            extra.extend(native_models::test_timing(600, 1400));
+            native_models::set_test_generation(&native, gen_idx, "deepseek-flash", &extra);
+        }
+        drop(native);
+
+        let db = Database::memory().unwrap();
+        let files = || vec![("custom-ds".into(), transcript.clone())];
+        let query_row = |step: u64| -> (String, String, Option<String>, String) {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, reasoning_effort, total_cost_usd
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [format!("agy:custom-ds:{step}")],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap()
+        };
+
+        // 1. Fresh sync resolves cv-* slugs using field 19 (`deepseek-flash`), preserves field 21
+        //    in `request_model`, records reasoning effort, and calculates DeepSeek pricing.
+        let fresh = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((fresh.imported, fresh.skipped), (3, 0));
+        let (m1, r1, e1, c1) = query_row(1);
+        assert_eq!(m1, "deepseek-flash");
+        assert_eq!(r1, "DeepSeek-V4.1-Flash 1214 (Max)");
+        assert_eq!(e1.as_deref(), Some("max"));
+        // 1M * 0.3 + 0.1M * 1.2 + 1M * 0.006 = 0.426
+        assert_eq!(
+            c1.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.426".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (m2, r2, e2, c2) = query_row(2);
+        assert_eq!(m2, "deepseek-flash");
+        assert_eq!(r2, "DeepSeek-V4.1-Flash 1214 (High)");
+        assert_eq!(e2.as_deref(), Some("high"));
+        assert_eq!(
+            c2.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.3".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (m3, r3, e3, _) = query_row(3);
+        assert_eq!(m3, "deepseek-flash");
+        assert_eq!(r3, "DeepSeek-V4.1-Flash 1214 (None)");
+        assert_eq!(e3, None);
+
+        // 2. Simulate pre-fix v7 cursor with unpriced cv-* rows -> v8 self-heals them.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "UPDATE proxy_request_logs
+                 SET model='cv-f0636ce024011f5a9165-max',
+                     request_model='cv-f0636ce024011f5a9165-max',
+                     reasoning_effort=NULL,
+                     input_cost_usd='0', output_cost_usd='0',
+                     cache_read_cost_usd='0', total_cost_usd='0'
+                 WHERE request_id='agy:custom-ds:1';
+                 UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v7:');",
+            )
+            .unwrap();
+        }
+        let healed = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((healed.imported, healed.skipped), (1, 2));
+        let (m1, r1, e1, c1) = query_row(1);
+        assert_eq!(m1, "deepseek-flash");
+        assert_eq!(r1, "DeepSeek-V4.1-Flash 1214 (Max)");
+        assert_eq!(e1.as_deref(), Some("max"));
+        assert_eq!(
+            c1.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.426".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let steady = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((steady.imported, steady.skipped), (0, 0));
+
+        // 3. Removing the native DB afterwards must keep resolved rows instead of regressing to cv-*.
+        std::fs::remove_file(convs.join("custom-ds.db")).unwrap();
+        let after_remove = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((after_remove.imported, after_remove.skipped), (0, 3));
+        assert_eq!(query_row(1).0, "deepseek-flash");
+        assert_eq!(query_row(1).1, "DeepSeek-V4.1-Flash 1214 (Max)");
+    }
+
+    #[test]
+    fn model_placeholder_resolves_from_native_database() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("conversations")).unwrap();
+        let source = dir
+            .path()
+            .join("brain/placeholder/.system_generated/logs/transcript_full.jsonl");
+        let native = native_models::write_test_database(
+            &dir.path().join("conversations/placeholder.db"),
+            &[
+                (1, 0, "gemini-4-hydrogen"),
+                (2, 1, "gemini-4-neon"),
+                (3, 2, "gemini-4-hydrogen-tiered"),
+                (4, 3, "gemini-3.5-flash"),
+            ],
+        );
+        native_models::set_test_generation(
+            &native,
+            0,
+            "gemini-4-hydrogen",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            1,
+            "gemini-4-neon",
+            &native_models::test_model_id("Gemini Neon (High)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            2,
+            "gemini-4-hydrogen-tiered",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            3,
+            "gemini-3.5-flash",
+            &native_models::test_model_id("Gemini 3.5 Flash Lite"),
+        );
+        let rows = vec![
+            json!({
+                "step_index": 1,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M525",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
+            json!({
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M532",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
+            json!({
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M526",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
+            json!({
+                "step_index": 4,
+                "type": "PLANNER_RESPONSE",
+                "status": "DONE",
+                "model": "MODEL_PLACEHOLDER_M527",
+                "input_tokens": 1_000_000,
+                "output_tokens": 0
+            }),
+        ];
+        let db = Database::memory().unwrap();
+        assert_eq!(
+            import_records(&db, "placeholder", &rows, Some(&source)).unwrap(),
+            (4, 0)
+        );
+        let conn = db.conn.lock().unwrap();
+        let get = |step: u64| -> (String, String, String) {
+            conn.query_row(
+                "SELECT model, request_model, total_cost_usd
+                 FROM proxy_request_logs WHERE request_id=?1",
+                [format!("agy:placeholder:{step}")],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap()
+        };
+        let (m1, r1, c1) = get(1);
+        assert_eq!(m1, "gemini-4-hydrogen-high");
+        assert_eq!(r1, "Gemini 4 Hydrogen (High)");
+        assert_eq!(
+            c1.parse::<rust_decimal::Decimal>().unwrap(),
+            "1.5".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (m2, r2, c2) = get(2);
+        assert_eq!(m2, "gemini-4-neon");
+        assert_eq!(r2, "Gemini Neon (High)");
+        assert_eq!(
+            c2.parse::<rust_decimal::Decimal>().unwrap(),
+            "3".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        // `-tiered` on field 19 still keeps the tier suffix from field 21.
+        let (m3, r3, c3) = get(3);
+        assert_eq!(m3, "gemini-4-hydrogen-high");
+        assert_eq!(r3, "Gemini 4 Hydrogen (High)");
+        assert_eq!(
+            c3.parse::<rust_decimal::Decimal>().unwrap(),
+            "1.5".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        // Sibling model sharing a prefix (`Gemini 3.5 Flash Lite`) must not override `gemini-3.5-flash`.
+        let (m4, r4, _) = get(4);
+        assert_eq!(m4, "gemini-3.5-flash");
+        assert_eq!(r4, "Gemini 3.5 Flash Lite");
+    }
+
+    #[test]
+    fn v7_cursor_preserves_normal_session_costs_across_price_changes() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let convs = dir.path().join("conversations");
+        std::fs::create_dir_all(&convs).unwrap();
+
+        let normal_logs = dir.path().join("brain/normal-flash/.system_generated/logs");
+        let placeholder_logs = dir
+            .path()
+            .join("brain/placeholder-sess/.system_generated/logs");
+        std::fs::create_dir_all(&normal_logs).unwrap();
+        std::fs::create_dir_all(&placeholder_logs).unwrap();
+
+        let normal_transcript = normal_logs.join("transcript_full.jsonl");
+        std::fs::write(
+            &normal_transcript,
+            format!(
+                "{}\n",
+                json!({
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-12-30T10:00:00Z",
+                    "model": "gemini-3.8-flash-high",
+                    "input_tokens": 1_000_000,
+                    "output_tokens": 0
+                })
+            ),
+        )
+        .unwrap();
+
+        let placeholder_transcript = placeholder_logs.join("transcript_full.jsonl");
+        std::fs::write(
+            &placeholder_transcript,
+            format!(
+                "{}\n",
+                json!({
+                    "step_index": 1,
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-12-30T10:05:00Z",
+                    "model": "MODEL_PLACEHOLDER_M525",
+                    "input_tokens": 1_000_000,
+                    "output_tokens": 0
+                })
+            ),
+        )
+        .unwrap();
+
+        let normal_native = native_models::write_test_database(
+            &convs.join("normal-flash.db"),
+            &[(1, 0, "gemini-3.8-flash")],
+        );
+        native_models::set_test_generation(
+            &normal_native,
+            0,
+            "gemini-3.8-flash",
+            &native_models::test_timing(500, 1000),
+        );
+        drop(normal_native);
+
+        let placeholder_native = native_models::write_test_database(
+            &convs.join("placeholder-sess.db"),
+            &[(1, 0, "gemini-4-hydrogen")],
+        );
+        native_models::set_test_generation(
+            &placeholder_native,
+            0,
+            "gemini-4-hydrogen",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+        drop(placeholder_native);
+
+        let db = Database::memory().unwrap();
+        let files = || {
+            vec![
+                ("normal-flash".into(), normal_transcript.clone()),
+                ("placeholder-sess".into(), placeholder_transcript.clone()),
+            ]
+        };
+        let query_row = |request_id: &str| -> (String, String, String) {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, total_cost_usd
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [request_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap()
+        };
+
+        // 1. Initial sync imports both sessions at the intro price (0.75 / 1M for 3.8 Flash).
+        let initial = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!(
+            (initial.files_scanned, initial.imported, initial.skipped),
+            (2, 2, 0)
+        );
+        assert_eq!(
+            query_row("agy:normal-flash:1")
+                .2
+                .parse::<rust_decimal::Decimal>()
+                .unwrap(),
+            "0.75".parse::<rust_decimal::Decimal>().unwrap()
+        );
+
+        // 2. Simulate upgrading from a v7 release after pricing increases (0.75 -> 1.50):
+        //    normal-flash holds an ordinary model; placeholder-sess still holds an unresolved slug.
+        {
+            let conn = db.conn.lock().unwrap();
+            conn.execute_batch(
+                "UPDATE model_pricing
+                 SET input_cost_per_million='1.50',
+                     output_cost_per_million='7.50',
+                     cache_read_cost_per_million='0.15'
+                 WHERE model_id='gemini-3.8-flash';
+                 UPDATE proxy_request_logs
+                 SET model='MODEL_PLACEHOLDER_M525',
+                     request_model='MODEL_PLACEHOLDER_M525',
+                     input_cost_usd='0', output_cost_usd='0',
+                     cache_read_cost_usd='0', total_cost_usd='0'
+                 WHERE request_id='agy:placeholder-sess:1';
+                 UPDATE session_log_sync SET parser_state=replace(parser_state,'v8:','v7:');",
+            )
+            .unwrap();
+        }
+
+        // 3. Upgrade sync skips the ordinary v7 session (keeping 0.75), advances its cursor to
+        //    v8 in-place so future steady-state syncs skip the v7 table scan, and heals only the
+        //    opaque session.
+        let upgraded = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!(
+            (upgraded.files_scanned, upgraded.imported, upgraded.skipped),
+            (2, 1, 0)
+        );
+        let (nm, _, nc) = query_row("agy:normal-flash:1");
+        assert_eq!(nm, "gemini-3.8-flash-high");
+        assert_eq!(
+            nc.parse::<rust_decimal::Decimal>().unwrap(),
+            "0.75".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let (pm, pr, pc) = query_row("agy:placeholder-sess:1");
+        assert_eq!(pm, "gemini-4-hydrogen-high");
+        assert_eq!(pr, "Gemini 4 Hydrogen (High)");
+        assert_eq!(
+            pc.parse::<rust_decimal::Decimal>().unwrap(),
+            "1.5".parse::<rust_decimal::Decimal>().unwrap()
+        );
+        let remaining_v7: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM session_log_sync WHERE parser_state LIKE 'v7:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_v7, 0);
+        let v8_count: i64 = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM session_log_sync WHERE parser_state LIKE 'v8:%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(v8_count, 2);
+
+        // 4. Steady-state sync skips both sessions without altering historical costs.
+        let steady = sync_agy_usage_from_files(&db, files()).unwrap();
+        assert_eq!((steady.imported, steady.skipped), (0, 0));
+        assert_eq!(
+            query_row("agy:normal-flash:1")
+                .2
+                .parse::<rust_decimal::Decimal>()
+                .unwrap(),
+            "0.75".parse::<rust_decimal::Decimal>().unwrap()
+        );
+    }
+
+    #[test]
+    fn deleted_v7_cursors_do_not_trigger_opaque_scan() {
+        use crate::services::session_usage::SyncCursor;
+
+        let active = PathBuf::from("active/transcript_full.jsonl");
+        let deleted = PathBuf::from("deleted/transcript_full.jsonl");
+        let files = vec![("active".to_string(), active.clone())];
+        let cursor = |state: &str| SyncCursor {
+            last_modified: 1,
+            last_byte_offset: Some(10),
+            parser_state: Some(state.to_string()),
+            ..Default::default()
+        };
+
+        let mut cursors = crate::services::session_usage::SyncCursors::new();
+        cursors.insert(format!("agy:{}", active.to_string_lossy()), cursor("v8:ok"));
+        cursors.insert(
+            format!("agy:{}", deleted.to_string_lossy()),
+            cursor("v7:stale"),
+        );
+        cursors.insert(
+            format!("codex:{}", active.to_string_lossy()),
+            cursor("v7:other-app"),
+        );
+        assert!(!files_need_v7_opaque_scan(&files, &cursors));
+
+        cursors.insert(
+            format!("agy:{}", active.to_string_lossy()),
+            cursor("v7:old"),
+        );
+        assert!(files_need_v7_opaque_scan(&files, &cursors));
+    }
+
+    #[test]
+    fn rewind_clears_cv_none_effort_and_rejects_stale_normal_model_for_opaque_slugs() {
+        if crate::config::sqlite_unsupported_in_temp_dir() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let convs = dir.path().join("conversations");
+        std::fs::create_dir_all(&convs).unwrap();
+        let source = dir
+            .path()
+            .join("brain/rewind/.system_generated/logs/transcript_full.jsonl");
+        let native = native_models::write_test_database(
+            &convs.join("rewind.db"),
+            &[(1, 0, "deepseek-flash"), (4, 1, "gemini-4-hydrogen")],
+        );
+        native_models::set_test_generation(
+            &native,
+            0,
+            "deepseek-flash",
+            &native_models::test_model_id("DeepSeek-V4.1-Flash 1214 (Max)"),
+        );
+        native_models::set_test_generation(
+            &native,
+            1,
+            "gemini-4-hydrogen",
+            &native_models::test_model_id("Gemini 4 Hydrogen (High)"),
+        );
+
+        let db = Database::memory().unwrap();
+        let query = |step: u64| -> (String, String, Option<String>, String) {
+            db.conn
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT model, request_model, reasoning_effort, total_cost_usd
+                     FROM proxy_request_logs WHERE request_id=?1",
+                    [format!("agy:rewind:{step}")],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .unwrap()
+        };
+
+        // 1. Seed: step 1 = cv-*-max, step 2 & 3 = direct normal models, step 4 = placeholder.
+        let initial_rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165-max","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini 4 Hydrogen (XHigh)","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"Gemini 4 Hydrogen (XHigh)","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M525","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &initial_rows, Some(&source)).unwrap(),
+            (4, 0)
+        );
+        assert_eq!(query(1).2.as_deref(), Some("max"));
+        assert_eq!(query(2).0, "gemini-4-hydrogen-xhigh");
+        assert_eq!(query(3).0, "gemini-4-hydrogen-xhigh");
+        assert_eq!(query(4).0, "gemini-4-hydrogen-high");
+
+        // 2. Rewriting step 1 from `cv-<hex>-max` to `cv-<hex>` (no suffix) keeps `"max"`,
+        //    whereas rewriting to explicit `cv-<hex>-none` clears `reasoning_effort` to NULL.
+        let unspecified_rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &unspecified_rows, Some(&source)).unwrap(),
+            (0, 1)
+        );
+        assert_eq!(query(1).2.as_deref(), Some("max"));
+
+        native_models::set_test_generation(
+            &native,
+            0,
+            "deepseek-flash",
+            &native_models::test_model_id("DeepSeek-V4.1-Flash 1214 (None)"),
+        );
+        let none_rows = vec![
+            json!({"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165-none","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &none_rows, Some(&source)).unwrap(),
+            (1, 0)
+        );
+        let (m1, r1, e1, _) = query(1);
+        assert_eq!(m1, "deepseek-flash");
+        assert_eq!(r1, "DeepSeek-V4.1-Flash 1214 (None)");
+        assert_eq!(e1, None);
+        // Re-running explicit `-none` once already NULL is idempotent.
+        assert_eq!(
+            import_records(&db, "rewind", &none_rows, Some(&source)).unwrap(),
+            (0, 1)
+        );
+
+        // 3. Make native DB unreadable:
+        //    - Step 2 rewound from normal model -> cv-* must NOT inherit stale normal model.
+        //    - Step 3 rewound from normal model -> placeholder must NOT inherit stale normal model.
+        //    - Step 4 kept on the SAME placeholder (M525) DOES preserve its recovered model;
+        //      switching it to a DIFFERENT placeholder (M532) does NOT inherit M525's model.
+        native.execute_batch("DROP TABLE gen_metadata").unwrap();
+        let rewound_unreadable = vec![
+            json!({"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","model":"cv-f0636ce024011f5a9165-high","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M525","input_tokens":1_000_000,"output_tokens":0}),
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M525","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &rewound_unreadable, Some(&source)).unwrap(),
+            (2, 1)
+        );
+        let (m2, r2, e2, c2) = query(2);
+        assert_eq!(m2, "cv-f0636ce024011f5a9165-high");
+        assert_eq!(r2, "cv-f0636ce024011f5a9165-high");
+        assert_eq!(e2.as_deref(), Some("high"));
+        assert_eq!(c2, "0");
+
+        let (m3, r3, _, c3) = query(3);
+        assert_eq!(m3, "MODEL_PLACEHOLDER_M525");
+        assert_eq!(r3, "MODEL_PLACEHOLDER_M525");
+        assert_eq!(c3, "0");
+
+        let (m4, r4, _, _) = query(4);
+        assert_eq!(m4, "gemini-4-hydrogen-high");
+        assert_eq!(r4, "Gemini 4 Hydrogen (High)");
+
+        let switched_placeholder = vec![
+            json!({"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","model":"MODEL_PLACEHOLDER_M532","input_tokens":1_000_000,"output_tokens":0}),
+        ];
+        assert_eq!(
+            import_records(&db, "rewind", &switched_placeholder, Some(&source)).unwrap(),
+            (1, 0)
+        );
+        let (m4_new, r4_new, _, c4_new) = query(4);
+        assert_eq!(m4_new, "MODEL_PLACEHOLDER_M532");
+        assert_eq!(r4_new, "MODEL_PLACEHOLDER_M532");
+        assert_eq!(c4_new, "0");
     }
 }
