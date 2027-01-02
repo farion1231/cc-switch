@@ -127,11 +127,9 @@ fn codex_responses_endpoint_detection_ignores_query() {
     assert!(!is_codex_responses_endpoint("/alpha/search"));
 }
 
-#[test]
-fn grok_build_toml_exposes_upstream_credentials_and_model() {
-    let adapter = CodexAdapter::new();
-    let provider = create_provider(json!({
-        "config": r#"
+fn grok_build_provider(api_backend: &str) -> Provider {
+    create_provider(json!({
+        "config": format!(r#"
 [models]
 default = "grok-4.5"
 
@@ -140,10 +138,16 @@ model = "upstream-grok-model"
 base_url = "https://relay.example.com/v1/"
 name = "Example Relay"
 api_key = "grok-secret"
-api_backend = "responses"
+api_backend = "{api_backend}"
 context_window = 500000
-"#
-    }));
+"#)
+    }))
+}
+
+#[test]
+fn grok_build_toml_exposes_upstream_credentials_and_model() {
+    let adapter = CodexAdapter::new();
+    let provider = grok_build_provider("responses");
 
     assert_eq!(
         adapter.extract_base_url(&provider).unwrap(),
@@ -156,6 +160,58 @@ context_window = 500000
         codex_provider_upstream_model(&provider).as_deref(),
         Some("upstream-grok-model")
     );
+}
+
+#[test]
+fn grok_build_api_backend_routes_responses_without_an_explicit_format() {
+    for (backend, chat, anthropic, gemini) in [
+        ("chat_completions", true, false, false),
+        ("messages", false, true, false),
+        ("gemini_native", false, false, true),
+        ("responses", false, false, false),
+    ] {
+        let provider = grok_build_provider(backend);
+        assert_eq!(
+            should_convert_codex_responses_to_chat(&provider, "/responses"),
+            chat
+        );
+        assert_eq!(
+            should_convert_codex_responses_to_anthropic(&provider, "/responses"),
+            anthropic
+        );
+        assert_eq!(
+            should_convert_codex_responses_to_gemini_native(&provider, "/responses"),
+            gemini
+        );
+        assert_eq!(
+            CodexAdapter::new()
+                .extract_auth(&provider)
+                .unwrap()
+                .strategy
+                == AuthStrategy::Google,
+            gemini
+        );
+    }
+}
+
+#[test]
+fn grok_build_api_backend_precedes_url_but_not_explicit_formats() {
+    let mut provider = grok_build_provider("messages");
+    provider.settings_config["base_url"] = json!("https://relay.example.com/v1/chat/completions");
+    assert!(!codex_provider_uses_chat_completions(&provider));
+    assert!(codex_provider_uses_anthropic(&provider));
+
+    let config = provider.settings_config["config"].as_str().unwrap();
+    provider.settings_config["config"] = json!(format!("wire_api = \"chat\"\n{config}"));
+    assert!(codex_provider_uses_chat_completions(&provider));
+    assert!(!codex_provider_uses_anthropic(&provider));
+
+    provider.meta = Some(ProviderMeta {
+        api_format: Some("openai_responses".to_string()),
+        ..Default::default()
+    });
+    assert!(!codex_provider_uses_chat_completions(&provider));
+    assert!(!codex_provider_uses_anthropic(&provider));
 }
 
 #[test]

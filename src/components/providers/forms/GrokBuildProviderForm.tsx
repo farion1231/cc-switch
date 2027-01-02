@@ -24,7 +24,6 @@ import {
 } from "@/lib/requestOverrides";
 import type {
   ClaudeApiKeyField,
-  CodexApiFormat,
   CodexChatReasoning,
   PromptCacheRoutingMode,
   ProviderCategory,
@@ -195,10 +194,11 @@ export function GrokBuildProviderForm({
     if (!initialData) projectGrokDraft(rawConfig);
     // 只在打开时投影一次：之后的投影跟着预设切换走。
   }, []);
-  const [apiFormat, setApiFormat] = useState<CodexApiFormat>(
-    (initialData?.meta?.apiFormat as CodexApiFormat | undefined) ??
-      "openai_responses",
-  );
+  // 未选过上游格式时，跟随 TOML 的直连协议，不把推断出的值写成路由覆盖。
+  const [apiFormat, setApiFormat] = useState(initialData?.meta?.apiFormat);
+  const { apiBackend, envKey } = parseGrokBuildConfig(rawConfig);
+  const effectiveApiFormat =
+    apiFormat ?? codexApiFormatFromWireApi(apiBackend) ?? "openai_responses";
   const [anthropicAuthField, setAnthropicAuthField] =
     useState<ClaudeApiKeyField>(
       initialData?.meta?.apiKeyField ?? "ANTHROPIC_AUTH_TOKEN",
@@ -278,13 +278,13 @@ export function GrokBuildProviderForm({
   const desktopSyncSupported = supportsGrokDesktopSync({
     baseUrl,
     model: upstreamModel,
-    apiFormat,
+    apiFormat: effectiveApiFormat,
     isFullUrl,
   });
   // 语法坏了就没法只改表单管的那几项，重写会丢掉里面的全局设置：先锁住上面的字段，等改好
   const configSyntaxError = validateGrokBuildConfigSyntax(rawConfig);
   const codexFieldsRef = useRef<CodexFormFieldsActions>(null);
-  const hasEnvKey = Boolean(parseGrokBuildConfig(rawConfig).envKey?.trim());
+  const hasEnvKey = Boolean(envKey?.trim());
   const issues: FormIssue[] = [
     ...(isOfficial || !configSyntaxError ? nameIssues(t, name) : []),
     ...(configSyntaxError
@@ -339,9 +339,9 @@ export function GrokBuildProviderForm({
       baseUrl,
       name: form.getValues("name") || initialConfig.name,
       apiKey,
+      apiBackend,
       contextWindow: Number.parseInt(contextWindow, 10),
       ...overrides,
-      apiBackend: GROK_BUILD_DEFAULT_API_BACKEND,
     };
     setRawConfig((current) => updateGrokBuildConfig(current, next));
   };
@@ -476,7 +476,7 @@ export function GrokBuildProviderForm({
       baseUrl,
       name,
       apiKey,
-      apiBackend: GROK_BUILD_DEFAULT_API_BACKEND,
+      apiBackend,
       contextWindow: parsedContextWindow,
     });
     const requestOverrides = buildLocalProxyRequestOverrides(
@@ -495,7 +495,7 @@ export function GrokBuildProviderForm({
     delete initialMeta.custom_endpoints;
     const meta: ProviderMeta = {
       ...initialMeta,
-      apiFormat,
+      ...(apiFormat && { apiFormat }),
       apiKeyField: anthropicAuthField,
       isFullUrl,
       endpointAutoSelect,
@@ -629,9 +629,18 @@ export function GrokBuildProviderForm({
                   setUpstreamModel(value);
                   syncStructuredConfig({ upstreamModel: value });
                 }}
-                apiFormat={apiFormat}
+                apiFormat={effectiveApiFormat}
                 onApiFormatChange={(value) => {
                   setApiFormat(value);
+                  // 显式切回原生 Responses 后无需路由，直连也要切换协议。
+                  if (
+                    value === "openai_responses" &&
+                    apiBackend !== GROK_BUILD_DEFAULT_API_BACKEND
+                  ) {
+                    syncStructuredConfig({
+                      apiBackend: GROK_BUILD_DEFAULT_API_BACKEND,
+                    });
+                  }
                 }}
                 anthropicAuthField={anthropicAuthField}
                 onAnthropicAuthFieldChange={setAnthropicAuthField}
