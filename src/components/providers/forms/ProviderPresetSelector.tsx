@@ -117,6 +117,8 @@ interface ProviderPresetSelectorProps {
   barAction?: React.ReactNode;
   /** Claude 官方预设不能跳授权中心（配置目录在 WSL，或状态还没读到）：留在表单里 */
   claudeOfficialBlocked?: boolean;
+  /** Antigravity 官方预设在 Windows WSL 模式下不走 Windows 授权中心：留在表单里 */
+  agyOfficialBlocked?: boolean;
 }
 
 /**
@@ -131,6 +133,7 @@ export function ProviderPresetSelector({
   onManageUniversalProviders,
   barAction,
   claudeOfficialBlocked,
+  agyOfficialBlocked,
 }: Readonly<ProviderPresetSelectorProps>) {
   const step = usePresetStep();
   const registerSelector = step?.registerSelector;
@@ -143,6 +146,7 @@ export function ProviderPresetSelector({
           step?.appId,
           picked.preset.category,
           claudeOfficialBlocked,
+          agyOfficialBlocked,
         )
       : null;
     if (authTarget && step?.openAuthCenter) {

@@ -1,4 +1,5 @@
 mod agy_account;
+pub(crate) mod agy_wsl;
 mod auth;
 mod balance;
 mod claude_account;

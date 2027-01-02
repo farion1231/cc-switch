@@ -447,6 +447,22 @@ pub(crate) fn live_gateway_enabled() -> bool {
     gateway_enabled_in(&gateway_config_path())
 }
 
+/// 本机（非 WSL）`agy` 所读 `config.json` 是否开着网关：当 `agyConfigDir` 指向 WSL UNC 时，
+/// Windows 授权中心显式查本机账号应检查 Windows 本地 `~/.gemini/config/config.json`，
+/// 避免把 WSL 里的网关开关误算到本机账号上。
+pub(crate) fn local_gateway_enabled() -> bool {
+    if override_root_dir().is_some_and(|dir| crate::agy_sqlite::needs_local_snapshot(&dir)) {
+        gateway_enabled_in(
+            &get_home_dir()
+                .join(".gemini")
+                .join("config")
+                .join("config.json"),
+        )
+    } else {
+        live_gateway_enabled()
+    }
+}
+
 /// 文件里开着网关；没有文件、读不了或解析不了都算没开。
 fn gateway_enabled_in(path: &Path) -> bool {
     fs::read(path)
@@ -662,48 +678,53 @@ fn prepare_private_config(
     }
     fs::create_dir_all(private).map_err(|e| AppError::io(private, e))?;
 
-    let mut names = std::collections::HashSet::new();
-    for entry in fs::read_dir(shared).map_err(|e| AppError::io(shared, e))? {
-        let entry = entry.map_err(|e| AppError::io(shared, e))?;
-        let name = entry.file_name();
-        if name == "config.json" {
-            continue;
-        }
-        let target = entry.path();
-        let link = private.join(&name);
-        names.insert(name);
-        match fs::symlink_metadata(&link) {
-            Ok(meta) if meta.file_type().is_symlink() || is_junction(&link) => {
-                if fs::read_link(&link).ok().as_deref() == Some(target.as_path()) {
-                    continue;
-                }
-                remove_link(&link)?;
-            }
-            Ok(_) => {
-                log::warn!(
-                    "agy key profile has its own {}, leaving it as is",
-                    link.display()
-                );
+    // When `shared` is a WSL UNC path, Windows cannot create symlinks/junctions into
+    // the 9P share that Linux `agy` can follow; the WSL launcher syncs per-entry links
+    // inside the distro before `exec agy`. Still write `private/config.json` below.
+    if !crate::agy_sqlite::needs_local_snapshot(shared) {
+        let mut names = std::collections::HashSet::new();
+        for entry in fs::read_dir(shared).map_err(|e| AppError::io(shared, e))? {
+            let entry = entry.map_err(|e| AppError::io(shared, e))?;
+            let name = entry.file_name();
+            if name == "config.json" {
                 continue;
             }
-            Err(_) => {}
+            let target = entry.path();
+            let link = private.join(&name);
+            names.insert(name);
+            match fs::symlink_metadata(&link) {
+                Ok(meta) if meta.file_type().is_symlink() || is_junction(&link) => {
+                    if fs::read_link(&link).ok().as_deref() == Some(target.as_path()) {
+                        continue;
+                    }
+                    remove_link(&link)?;
+                }
+                Ok(_) => {
+                    log::warn!(
+                        "agy key profile has its own {}, leaving it as is",
+                        link.display()
+                    );
+                    continue;
+                }
+                Err(_) => {}
+            }
+            if target.is_dir() {
+                create_dir_link(&target, &link)?;
+            } else {
+                create_file_link(&target, &link)?;
+            }
         }
-        if target.is_dir() {
-            create_dir_link(&target, &link)?;
-        } else {
-            create_file_link(&target, &link)?;
-        }
-    }
-    // 共享目录里已经没有的项，删掉指向它的旧链接。
-    for entry in fs::read_dir(private)
-        .map_err(|e| AppError::io(private, e))?
-        .flatten()
-    {
-        let link = entry.path();
-        let is_link = fs::symlink_metadata(&link)
-            .is_ok_and(|meta| meta.file_type().is_symlink() || is_junction(&link));
-        if is_link && !names.contains(&entry.file_name()) {
-            remove_link(&link)?;
+        // 共享目录里已经没有的项，删掉指向它的旧链接。
+        for entry in fs::read_dir(private)
+            .map_err(|e| AppError::io(private, e))?
+            .flatten()
+        {
+            let link = entry.path();
+            let is_link = fs::symlink_metadata(&link)
+                .is_ok_and(|meta| meta.file_type().is_symlink() || is_junction(&link));
+            if is_link && !names.contains(&entry.file_name()) {
+                remove_link(&link)?;
+            }
         }
     }
 
