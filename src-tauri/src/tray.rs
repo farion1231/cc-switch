@@ -1,7 +1,7 @@
 //! 托盘菜单（v7）
 //!
 //! 结构：问题区（出问题才有）→ 反馈行（托盘里刚做完要重启才生效的操作）→ 打开 CC Switch →
-//! 切换式和累加式应用的子菜单（共 19 个，`TRAY_APPS`；在「应用」页隐藏的不列，累加式应用
+//! 切换式和累加式应用的子菜单（`TRAY_APPS`；在「应用」页隐藏的不列，累加式应用
 //! 使用 `TrayMode::Additive`）→ 轻量模式 → 打开官方网站 / 退出 CC Switch。
 //! 托盘里不切模式、不启停路由服务。
 //!
@@ -108,6 +108,7 @@ pub struct TrayTexts {
     pub direct_only_suffix: &'static str,
     pub open_app_page: &'static str,
     pub add_provider: &'static str,
+    pub more_apps: &'static str,
     pub almost_out: &'static str,
     pub needs_attention: &'static str,
     pub problem_service_down: &'static str,
@@ -242,6 +243,7 @@ impl TrayTexts {
                 direct_only_suffix: " (direct connection only)",
                 open_app_page: "Open {app} page",
                 add_provider: "Add provider…",
+                more_apps: "More apps…",
                 almost_out: "almost out",
                 needs_attention: "needs attention",
                 problem_service_down: "The routing service isn't running (port {port})",
@@ -317,6 +319,7 @@ impl TrayTexts {
                 direct_only_suffix: " (직접 연결만 가능)",
                 open_app_page: "{app} 페이지 열기",
                 add_provider: "공급자 추가…",
+                more_apps: "더 많은 앱…",
                 almost_out: "거의 소진됨",
                 needs_attention: "확인 필요",
                 problem_service_down: "라우팅 서비스가 실행 중이 아닙니다 (포트 {port})",
@@ -390,6 +393,7 @@ impl TrayTexts {
                 direct_only_suffix: " (nur Direktverbindung)",
                 open_app_page: "Seite von {app} öffnen",
                 add_provider: "Anbieter hinzufügen…",
+                more_apps: "Weitere Apps…",
                 almost_out: "fast aufgebraucht",
                 needs_attention: "erfordert Aufmerksamkeit",
                 problem_service_down: "Der Routing-Dienst läuft nicht (Port {port})",
@@ -465,6 +469,7 @@ impl TrayTexts {
                 direct_only_suffix: " (только прямое подключение)",
                 open_app_page: "Открыть страницу {app}",
                 add_provider: "Добавить провайдера…",
+                more_apps: "Другие приложения…",
                 almost_out: "почти исчерпано",
                 needs_attention: "требует внимания",
                 problem_service_down: "Служба маршрутизации не запущена (порт {port})",
@@ -538,6 +543,7 @@ impl TrayTexts {
                 direct_only_suffix: " (yalnızca doğrudan bağlantı)",
                 open_app_page: "{app} sayfasını aç",
                 add_provider: "Sağlayıcı ekle…",
+                more_apps: "Diğer uygulamalar…",
                 almost_out: "bitmek üzere",
                 needs_attention: "ilgilenilmesi gerekiyor",
                 problem_service_down: "Yönlendirme hizmeti çalışmıyor (port {port})",
@@ -611,6 +617,7 @@ impl TrayTexts {
                 direct_only_suffix: "（直接接続のみ）",
                 open_app_page: "{app} のページを開く",
                 add_provider: "プロバイダーを追加…",
+                more_apps: "その他のアプリ…",
                 almost_out: "残りわずか",
                 needs_attention: "対応が必要",
                 problem_service_down: "ルーティングサービスが動いていません（ポート {port}）",
@@ -686,6 +693,7 @@ impl TrayTexts {
                 direct_only_suffix: "（只能直連）",
                 open_app_page: "開啟 {app} 頁面",
                 add_provider: "新增供應商…",
+                more_apps: "更多應用程式…",
                 almost_out: "快用完",
                 needs_attention: "需要處理",
                 problem_service_down: "路由服務沒在執行（連接埠 {port}）",
@@ -759,6 +767,7 @@ impl TrayTexts {
                 direct_only_suffix: " (somente conexão direta)",
                 open_app_page: "Abrir página do {app}",
                 add_provider: "Adicionar provedor…",
+                more_apps: "Mais aplicativos…",
                 almost_out: "quase esgotado",
                 needs_attention: "requer atenção",
                 problem_service_down: "O serviço de roteamento não está em execução (porta {port})",
@@ -835,6 +844,7 @@ impl TrayTexts {
                 direct_only_suffix: "（只能直连）",
                 open_app_page: "打开 {app} 页面",
                 add_provider: "添加供应商…",
+                more_apps: "更多应用…",
                 almost_out: "快用完",
                 needs_attention: "需要处理",
                 problem_service_down: "路由服务没在运行（端口 {port}）",
@@ -3066,6 +3076,10 @@ fn app_entry(
     }
 }
 
+// GNOME 的 AppIndicator 菜单过高会裁掉底部的「退出」。只给已配置的应用
+// 留直达入口，其余操作交给可滚动的快捷面板。
+const DIRECT_APP_LIMIT: usize = 8;
+
 fn build_menu_model(
     texts: &TrayTexts,
     status: &MenuStatus,
@@ -3112,7 +3126,24 @@ fn build_menu_model(
     }
     menu.push(TrayEntry::Separator);
 
-    if !apps.is_empty() {
+    if cfg!(target_os = "linux") {
+        let mut configured = apps
+            .iter()
+            .filter(|app| !app.providers.is_empty())
+            .peekable();
+        if configured.peek().is_some() {
+            for app in configured.by_ref().take(DIRECT_APP_LIMIT) {
+                menu.push(app_entry(texts, app, now));
+            }
+            if configured.next().is_some() {
+                menu.push(TrayEntry::item(
+                    crate::tray_panel::OPEN_PANEL_ID,
+                    texts.more_apps,
+                ));
+            }
+            menu.push(TrayEntry::Separator);
+        }
+    } else if !apps.is_empty() {
         menu.extend(apps.iter().map(|snapshot| app_entry(texts, snapshot, now)));
         menu.push(TrayEntry::Separator);
     }
