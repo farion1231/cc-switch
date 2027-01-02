@@ -171,6 +171,10 @@ struct Attempt<'a> {
     adapter: &'a dyn ProviderAdapter,
 }
 
+/// 最后一个候选的 HalfOpen 探测名额被占用时，等待探测结束的总时长上限。探测可能要读完整个
+/// 非流式响应，上限太短会把本来能成功的请求提前拒绝；超过后返回 503，由客户端重试。
+const PROBE_WAIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub struct RequestForwarder {
     /// 共享的 ProviderRouter（持有熔断器状态）
     router: Arc<ProviderRouter>,
@@ -205,6 +209,8 @@ pub struct RequestForwarder {
     /// `max_attempts = max_retries + 1`，所以 max_retries=0 表示仅尝试一家、
     /// max_retries=3（默认）表示最多 4 家。loop 同时受 providers.len() 自然限制。
     max_attempts: usize,
+    /// 最后一个候选正被别的请求探测时，最多等多久。见 [`PROBE_WAIT_LIMIT`]。
+    probe_wait_limit: std::time::Duration,
     /// Stack 模型的请求（`mode::stack`）：挂在结构体上，整流器重试再次调用 `forward()` 时照样
     /// 生效。见 [`Self::routing_state_enabled`]。
     stack_request: bool,
@@ -380,6 +386,7 @@ impl RequestForwarder {
             max_attempts,
             stack_request: false,
             failover_chain: false,
+            probe_wait_limit: PROBE_WAIT_LIMIT,
             last_outbound_model: std::sync::Mutex::new(None),
             privacy_filter: PrivacyFilterConfig::default(),
             #[cfg(test)]
@@ -857,11 +864,18 @@ impl RequestForwarder {
         let mut last_provider = None;
         let mut attempted_providers = 0usize;
 
-        // 单 Provider 场景下跳过熔断器检查（故障转移关闭时）；Stack 模型的请求不碰熔断器。
-        let bypass_circuit_breaker = providers.len() == 1 || !self.routing_state_enabled();
+        // The router may have filtered a failover chain down to one recovering
+        // provider. That provider still needs to acquire the half-open permit.
+        let bypass_circuit_breaker = !self.routing_state_enabled()
+            || (providers.len() == 1
+                && (!self.failover_chain
+                    || !super::provider_router::provider_supports_failover(
+                        app_type,
+                        &providers[0],
+                    )));
 
         // 依次尝试每个供应商
-        for provider in providers.iter() {
+        for (index, provider) in providers.iter().enumerate() {
             // 整流器重试标记：每个 provider 独立持有，避免标记跨 provider 短路故障转移
             // —— 首家 provider 整流后被 5xx/timeout 击落时，下家仍能用整流后的请求体走整流流程
             let mut rectifier_retried = false;
@@ -881,16 +895,22 @@ impl RequestForwarder {
             }
 
             // 发起请求前先获取熔断器放行许可（HalfOpen 会占用探测名额）
-            // 单 Provider 场景下跳过此检查，避免熔断器阻塞所有请求
             // 占用了 HalfOpen 名额时，`_half_open_permit` 一直持有到这次尝试结束（continue /
             // return，或客户端断开把整个 future 丢掉），drop 时归还名额。
             let (allowed, used_half_open_permit, _half_open_permit) = if bypass_circuit_breaker {
                 (true, false, None)
             } else {
-                let permit = self
-                    .router
-                    .allow_provider_request(&provider.id, app_type)
-                    .await;
+                // 后面还有候选就直接换下一家；已是最后一家时，等占用名额的探测结束再申请，
+                // 否则上游明明已恢复，同时到达的请求也会收到 503。
+                let permit = if index + 1 < providers.len() {
+                    self.router
+                        .allow_provider_request(&provider.id, app_type)
+                        .await
+                } else {
+                    self.router
+                        .wait_for_provider_request(&provider.id, app_type, self.probe_wait_limit)
+                        .await
+                };
                 (permit.allowed, permit.used_half_open_permit, Some(permit))
             };
 

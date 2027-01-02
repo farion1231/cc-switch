@@ -9,12 +9,15 @@ use crate::provider::Provider;
 use crate::proxy::circuit_breaker::{CircuitBreaker, CircuitBreakerConfig, HalfOpenPermitGuard};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::RwLock;
 
 /// 熔断器放行结果。占用了 HalfOpen 探测名额时带着 guard，drop 即归还名额。
 pub struct ProviderPermit {
     pub allowed: bool,
     pub used_half_open_permit: bool,
+    /// 没放行是因为别的请求正在探测这家，见 `AllowResult::probe_in_flight`。
+    probe_in_flight: bool,
     _guard: Option<HalfOpenPermitGuard>,
 }
 
@@ -173,6 +176,10 @@ impl ProviderRouter {
         let breaker = self
             .get_or_create_circuit_breaker(app_type, provider_id)
             .await;
+        Self::acquire_permit(breaker).await
+    }
+
+    async fn acquire_permit(breaker: Arc<CircuitBreaker>) -> ProviderPermit {
         let result = breaker.allow_request().await;
         // 拿到名额和交给 guard 之间不能有 await，否则在这里被取消同样会漏还。
         let guard = result
@@ -181,7 +188,38 @@ impl ProviderRouter {
         ProviderPermit {
             allowed: result.allowed,
             used_half_open_permit: result.used_half_open_permit,
+            probe_in_flight: result.probe_in_flight,
             _guard: guard,
+        }
+    }
+
+    /// 同 [`Self::allow_provider_request`]，但探测名额被占用时等那次探测结束再重新申请，
+    /// 总共最多等 `max_wait`。没有下一家可试时用它：恢复期间仍只有一个在途请求，其余请求
+    /// 排队而不是直接失败。Open（未到恢复时间，或探测刚失败）不等，立即返回未放行。
+    pub(crate) async fn wait_for_provider_request(
+        &self,
+        provider_id: &str,
+        app_type: &AppType,
+        max_wait: Duration,
+    ) -> ProviderPermit {
+        let deadline = tokio::time::Instant::now() + max_wait;
+        loop {
+            // 每轮重新取：等待期间熔断器可能被 `forget` 换掉。
+            let breaker = self
+                .get_or_create_circuit_breaker(app_type, provider_id)
+                .await;
+            let mut probe_ended = std::pin::pin!(breaker.probe_ended());
+            probe_ended.as_mut().enable();
+            let permit = Self::acquire_permit(breaker.clone()).await;
+            if permit.allowed || !permit.probe_in_flight {
+                return permit;
+            }
+            if tokio::time::timeout_at(deadline, probe_ended)
+                .await
+                .is_err()
+            {
+                return permit;
+            }
         }
     }
 
@@ -240,13 +278,22 @@ impl ProviderRouter {
     /// 时调用：不丢的话卡片显示健康，路由却还在跳过它，直到熔断超时。
     pub async fn forget(&self, app_type: &AppType, provider_id: Option<&str>) {
         let mut breakers = self.circuit_breakers.write().await;
+        // 被丢掉的熔断器不会再有结果，叫醒在它上面等探测的请求，改用新的。
         match provider_id {
             Some(provider_id) => {
-                breakers.remove(&format!("{app_type}:{provider_id}"));
+                if let Some(breaker) = breakers.remove(&format!("{app_type}:{provider_id}")) {
+                    breaker.wake_probe_waiters();
+                }
             }
             None => {
                 let prefix = format!("{app_type}:");
-                breakers.retain(|key, _| !key.starts_with(&prefix));
+                breakers.retain(|key, breaker| {
+                    let keep = !key.starts_with(&prefix);
+                    if !keep {
+                        breaker.wake_probe_waiters();
+                    }
+                    keep
+                });
             }
         }
     }

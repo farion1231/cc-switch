@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::RwLock;
+use tokio::sync::futures::Notified;
+use tokio::sync::{Notify, RwLock};
 
 /// 熔断器状态
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +93,8 @@ pub struct CircuitBreaker {
     /// 两者放在一个原子里，归还时才能确认名额属于当前这一轮：上一轮的探测晚到归还，
     /// 不能把这一轮正在进行的探测名额也还掉。
     half_open_slots: Arc<AtomicU64>,
+    /// 探测名额归还或状态变化时唤醒，给等待当前探测结束的请求用。
+    probe_ended: Notify,
     /// 日志里标明是哪家的熔断器（路由器传 `app_type:provider_id`）
     label: String,
 }
@@ -106,6 +109,9 @@ pub struct AllowResult {
     pub used_half_open_permit: bool,
     /// 名额属于第几轮 HalfOpen（只在 `used_half_open_permit` 时有意义）
     pub(crate) half_open_round: u32,
+    /// 没放行是因为 HalfOpen 的探测名额正被占用，探测结束后值得再试；
+    /// Open 未到恢复时间的拒绝为 false。
+    pub(crate) probe_in_flight: bool,
 }
 
 /// 持有一个 HalfOpen 探测名额，drop 时归还。
@@ -143,6 +149,7 @@ impl CircuitBreaker {
             last_opened_at: Arc::new(RwLock::new(None)),
             config: Arc::new(RwLock::new(config)),
             half_open_slots: Arc::new(AtomicU64::new(0)),
+            probe_ended: Notify::new(),
             label: String::new(),
         }
     }
@@ -199,6 +206,7 @@ impl CircuitBreaker {
                 allowed: true,
                 used_half_open_permit: false,
                 half_open_round: 0,
+                probe_in_flight: false,
             },
             CircuitState::Open => {
                 let config = self.config.read().await;
@@ -220,12 +228,14 @@ impl CircuitBreaker {
                                 allowed: true,
                                 used_half_open_permit: false,
                                 half_open_round: 0,
+                                probe_in_flight: false,
                             },
                             CircuitState::HalfOpen => self.allow_half_open_probe(),
                             CircuitState::Open => AllowResult {
                                 allowed: false,
                                 used_half_open_permit: false,
                                 half_open_round: 0,
+                                probe_in_flight: false,
                             },
                         };
                     }
@@ -235,6 +245,7 @@ impl CircuitBreaker {
                     allowed: false,
                     used_half_open_permit: false,
                     half_open_round: 0,
+                    probe_in_flight: false,
                 }
             }
             CircuitState::HalfOpen => self.allow_half_open_probe(),
@@ -365,23 +376,28 @@ impl CircuitBreaker {
     fn allow_half_open_probe(&self) -> AllowResult {
         // 半开状态限流：只允许有限请求通过进行探测
         let max_half_open_requests = 1u32;
-        let previous = self.half_open_slots.fetch_add(1, Ordering::SeqCst);
-        let (round, current) = split_half_open_slots(previous);
+        // 名额已满时不先加再回退：短暂的超额计数会让同时到达的请求误判名额被占，
+        // 而真正的归还通知可能已经发过，它就只能等到超时。
+        let acquired =
+            self.half_open_slots
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |slots| {
+                    let (_, count) = split_half_open_slots(slots);
+                    (count < max_half_open_requests).then_some(slots + 1)
+                });
 
-        if current < max_half_open_requests {
-            AllowResult {
+        match acquired {
+            Ok(previous) => AllowResult {
                 allowed: true,
                 used_half_open_permit: true,
-                half_open_round: round,
-            }
-        } else {
-            // 超过限额，回退计数，拒绝请求
-            self.release_half_open_slot(Some(round));
-            AllowResult {
+                half_open_round: split_half_open_slots(previous).0,
+                probe_in_flight: false,
+            },
+            Err(_) => AllowResult {
                 allowed: false,
                 used_half_open_permit: false,
                 half_open_round: 0,
-            }
+                probe_in_flight: true,
+            },
         }
     }
 
@@ -395,16 +411,29 @@ impl CircuitBreaker {
 
     /// 归还一个名额。`round` 给定时只在仍是那一轮时归还；计数已为 0 时不动。
     fn release_half_open_slot(&self, round: Option<u32>) {
-        let _ = self
-            .half_open_slots
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |slots| {
-                let (current_round, count) = split_half_open_slots(slots);
-                if count == 0 || round.is_some_and(|round| round != current_round) {
-                    None
-                } else {
-                    Some(slots - 1)
-                }
-            });
+        let released =
+            self.half_open_slots
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |slots| {
+                    let (current_round, count) = split_half_open_slots(slots);
+                    if count == 0 || round.is_some_and(|round| round != current_round) {
+                        None
+                    } else {
+                        Some(slots - 1)
+                    }
+                });
+        if released.is_ok() {
+            self.wake_probe_waiters();
+        }
+    }
+
+    /// 等当前探测结束的通知。先 `enable()` 再调 `allow_request()`，两者之间的归还才不会漏掉。
+    pub(crate) fn probe_ended(&self) -> Notified<'_> {
+        self.probe_ended.notified()
+    }
+
+    /// 唤醒所有等待探测结束的请求，让它们重新申请放行。
+    pub(crate) fn wake_probe_waiters(&self) {
+        self.probe_ended.notify_waiters();
     }
 
     /// 转换到打开状态
@@ -413,6 +442,7 @@ impl CircuitBreaker {
         *self.last_opened_at.write().await = Some(Instant::now());
         self.consecutive_failures.store(0, Ordering::SeqCst);
         self.consecutive_successes.store(0, Ordering::SeqCst);
+        self.wake_probe_waiters();
     }
 
     /// 转换到半开状态
@@ -441,6 +471,7 @@ impl CircuitBreaker {
         // 重置计数器
         self.total_requests.store(0, Ordering::SeqCst);
         self.failed_requests.store(0, Ordering::SeqCst);
+        self.wake_probe_waiters();
     }
 }
 

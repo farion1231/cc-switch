@@ -387,6 +387,7 @@ fn test_forwarder(
         non_streaming_timeout,
         streaming_first_byte_timeout,
         max_attempts: 1,
+        probe_wait_limit: PROBE_WAIT_LIMIT,
         stack_request: false,
         failover_chain: false,
         last_outbound_model: std::sync::Mutex::new(None),
@@ -6322,6 +6323,150 @@ mod bookkeeping {
             .map_err(|e| e.error)
             .expect("new user turn resumes");
         assert_eq!(up.requests.lock().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn last_failover_candidate_respects_a_held_probe() {
+        let up = upstream(vec![ok()]).await;
+        let mut fwd = forwarder(2, "p1").failover_chain(true);
+        fwd.probe_wait_limit = Duration::from_millis(50);
+        let app = AppType::Claude;
+        drop(fwd.router.allow_provider_request("p1", &app).await);
+        fwd.router
+            .update_app_configs(
+                &app,
+                crate::proxy::circuit_breaker::CircuitBreakerConfig {
+                    failure_threshold: 1,
+                    timeout_seconds: 0,
+                    ..Default::default()
+                },
+            )
+            .await;
+        let _ = fwd
+            .router
+            .record_result("p1", &app, false, false, Some("seed".into()))
+            .await;
+        let held = fwd.router.allow_provider_request("p1", &app).await;
+        assert!(held.used_half_open_permit);
+        let err = expect_err(send(&fwd, vec![provider("p1", &up)], plain_body()).await);
+        assert!(matches!(err.error, ProxyError::NoAvailableProvider));
+        assert!(up.requests.lock().await.is_empty());
+        drop(held);
+        assert!(send(&fwd, vec![provider("p1", &up)], plain_body())
+            .await
+            .is_ok());
+    }
+
+    /// 让 `id` 熔断。`recovered` 时恢复等待已过，下次选家就进入 HalfOpen；否则一直熔断。
+    async fn trip(fwd: &RequestForwarder, id: &str, recovered: bool) {
+        let app = AppType::Claude;
+        let config = |timeout_seconds| crate::proxy::circuit_breaker::CircuitBreakerConfig {
+            failure_threshold: 1,
+            success_threshold: 2,
+            timeout_seconds,
+            ..Default::default()
+        };
+        drop(fwd.router.allow_provider_request(id, &app).await);
+        fwd.router
+            .update_app_configs(&app, config(if recovered { 0 } else { 3600 }))
+            .await;
+        let _ = fwd
+            .router
+            .record_result(id, &app, false, false, Some("seed".into()))
+            .await;
+        if recovered {
+            // 占一次名额再归还，停在 HalfOpen；之后再熔断要等满恢复时间。
+            assert!(
+                fwd.router
+                    .allow_provider_request(id, &app)
+                    .await
+                    .used_half_open_permit
+            );
+            fwd.router.update_app_configs(&app, config(3600)).await;
+        }
+    }
+
+    /// 每个请求 100ms 后返回 `reply` 的假上游，记下每个请求到达时的在途数（含自己）。
+    async fn slow_upstream(reply: (u16, Value)) -> (Upstream, Arc<Mutex<Vec<usize>>>) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let arrivals = Arc::new(Mutex::new(Vec::new()));
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let seen = arrivals.clone();
+        let app = axum::Router::new().fallback(move || {
+            let (seen, in_flight, reply) = (seen.clone(), in_flight.clone(), reply.clone());
+            async move {
+                let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                seen.lock().await.push(now);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                in_flight.fetch_sub(1, Ordering::SeqCst);
+                (
+                    StatusCode::from_u16(reply.0).expect("status"),
+                    [(http::header::CONTENT_TYPE, "application/json")],
+                    reply.1.to_string(),
+                )
+            }
+        });
+        let upstream = Upstream {
+            base_url: serve_upstream(app).await,
+            requests: Arc::default(),
+        };
+        (upstream, arrivals)
+    }
+
+    #[tokio::test]
+    async fn concurrent_requests_all_succeed_while_the_only_candidate_recovers() {
+        for with_open_backup in [false, true] {
+            let (up, arrivals) = slow_upstream(ok()).await;
+            let fwd = forwarder(2, "p1").failover_chain(true);
+            trip(&fwd, "p1", true).await;
+            let mut queue = vec![provider("p1", &up)];
+            if with_open_backup {
+                trip(&fwd, "p2", false).await;
+                queue.push(provider("p2", &up));
+            }
+
+            let results = futures::future::join_all((0..6).map(|_| async {
+                let providers = fwd
+                    .router
+                    .select_providers_from_snapshot(&AppType::Claude, None, queue.clone(), true)
+                    .await
+                    .expect("p1 is recovering");
+                assert_eq!(providers.len(), 1);
+                send(&fwd, providers, plain_body()).await.is_ok()
+            }))
+            .await;
+
+            assert_eq!(results, [true; 6], "with_open_backup={with_open_backup}");
+            let arrivals = arrivals.lock().await;
+            assert_eq!(arrivals.len(), 6);
+            // 成功 2 次才关闭熔断，在那之前只能有一个在途请求。
+            assert_eq!(arrivals[..2], [1, 1]);
+        }
+    }
+
+    #[tokio::test]
+    async fn waiting_requests_stop_as_soon_as_the_probe_fails() {
+        let (up, arrivals) = slow_upstream(error(500, "still down")).await;
+        let fwd = forwarder(2, "p1").failover_chain(true);
+        trip(&fwd, "p1", true).await;
+
+        let results = tokio::time::timeout(
+            Duration::from_secs(10),
+            futures::future::join_all(
+                (0..4).map(|_| send(&fwd, vec![provider("p1", &up)], plain_body())),
+            ),
+        )
+        .await
+        .expect("a failed probe must wake the waiting requests");
+
+        let rejected = results
+            .into_iter()
+            .filter(|result| {
+                matches!(result, Err(err) if matches!(err.error, ProxyError::NoAvailableProvider))
+            })
+            .count();
+        assert_eq!(rejected, 3);
+        assert_eq!(arrivals.lock().await.len(), 1);
     }
 
     #[tokio::test]
