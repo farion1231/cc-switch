@@ -2626,6 +2626,8 @@
     "cacheRead": "적중",
     "costMultiplier": "비용 배율",
     "withMultiplier": "배율 포함",
+    "overallSpeed": "전체 속도",
+    "standardMode": "표준 모드",
     "fastMode": "Fast 모드",
     "ultrafastMode": "Ultrafast 모드",
     "longContext": "긴 컨텍스트",

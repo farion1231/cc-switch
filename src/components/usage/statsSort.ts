@@ -1,5 +1,10 @@
 import { useCallback, useMemo, useState } from "react";
 import { getAggregateTokensPerSecond, parseFiniteNumber } from "./format";
+import {
+  CODEX_SPEED_TIERS,
+  type CodexSpeedTier,
+  type ModelStats,
+} from "@/types/usage";
 import type { CacheTotals, SpeedTotals } from "./statsColumns";
 
 /**
@@ -14,6 +19,7 @@ export type StatsSortKey =
   | "hitRate"
   | "successRate"
   | "speed"
+  | CodexSpeedTier
   | "firstToken";
 
 export type StatsSortDirection = "asc" | "desc";
@@ -30,7 +36,8 @@ export const DEFAULT_STATS_SORT: StatsSort = {
 
 /** 两张统计表的行都有的字段 */
 export type StatsSortRow = CacheTotals &
-  SpeedTotals & {
+  SpeedTotals &
+  Pick<ModelStats, "codexSpeeds"> & {
     requestCount: number;
     totalTokens: number;
     totalCost: string;
@@ -49,6 +56,9 @@ const FIRST_DIRECTION: Record<StatsSortKey, StatsSortDirection> = {
   hitRate: "desc",
   successRate: "desc",
   speed: "desc",
+  standard: "desc",
+  fast: "desc",
+  ultrafast: "desc",
   firstToken: "asc",
 };
 
@@ -93,16 +103,22 @@ export function getStatsSortValue(
     case "successRate":
       return stat.successRate;
     case "speed":
+    case "standard":
+    case "fast":
+    case "ultrafast": {
+      const totals = key === "speed" ? stat : stat.codexSpeeds?.[key];
+      if (!totals) return null;
       return (
         getAggregateTokensPerSecond(
-          stat.speedOutputTokens,
-          stat.speedGenerationMs,
+          totals.speedOutputTokens,
+          totals.speedGenerationMs,
         ) ??
         getAggregateTokensPerSecond(
-          stat.estSpeedOutputTokens,
-          stat.estSpeedDurationMs,
+          totals.estSpeedOutputTokens,
+          totals.estSpeedDurationMs,
         )
       );
+    }
     case "firstToken":
       return (
         nonNegative(stat.firstTokenMedianMs) ??
@@ -148,15 +164,22 @@ export function sortStatsRows<T extends StatsSortRow>(
 export function useStatsSort<T extends StatsSortRow>(
   stats: readonly T[] | undefined,
   getName: (row: T) => string,
+  codexTiers: readonly CodexSpeedTier[] = [],
 ) {
-  const [sort, setSort] = useState<StatsSort>(DEFAULT_STATS_SORT);
+  const [selected, setSort] = useState<StatsSort>(DEFAULT_STATS_SORT);
+  // 筛选或刷新后原来排序的速度档可能消失，不能按看不见的列排序。
+  const sort = CODEX_SPEED_TIERS.some(
+    (tier) => selected.key === tier && !codexTiers.includes(tier),
+  )
+    ? DEFAULT_STATS_SORT
+    : selected;
   const rows = useMemo(
     () => sortStatsRows(stats ?? [], sort, getName),
     [stats, sort, getName],
   );
   const onSort = useCallback(
-    (key: StatsSortKey) => setSort((current) => nextStatsSort(current, key)),
-    [],
+    (key: StatsSortKey) => setSort(nextStatsSort(sort, key)),
+    [sort],
   );
   return { sort, rows, onSort };
 }

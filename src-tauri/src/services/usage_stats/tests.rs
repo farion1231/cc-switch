@@ -3130,6 +3130,92 @@ fn test_get_model_stats_success_rate_and_speed_per_model() -> Result<(), AppErro
 }
 
 #[test]
+fn codex_speed_tiers_pool_time_and_keep_model_totals() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    lock_conn!(db.conn).execute_batch(
+        "INSERT INTO proxy_request_logs
+            (request_id, provider_id, app_type, model, pricing_tier, cost_multiplier,
+             output_tokens, latency_ms, first_token_ms, status_code, created_at, total_cost_usd)
+         VALUES
+            ('base', 'p', 'codex', 'gpt-6.2-sol', NULL, '2', 200, 5000, 1000, 200, 1, '1'),
+            ('long', 'p', 'codex', 'gpt-6.2-sol', 'long_context', '1', 300, 2000, 1000, 200, 2, '1'),
+            ('fast', 'p', 'codex', 'gpt-6.2-sol', 'fast,long_context', '3', 600, 5000, 1000, 200, 3, '1'),
+            ('u3', 'p', 'codex', 'gpt-6.2-sol', 'ultrafast_x3', '3', 600, 3000, 1000, 200, 4, '1'),
+            ('u6', 'p', 'codex', 'gpt-6.2-sol', 'ultrafast_x6,long_context', '6', 400, 1500, 500, 200, 5, '1'),
+            ('short', 'p', 'codex', 'gpt-6.2-sol', 'fast', '2', 50, 4000, 1000, 200, 6, '1'),
+            ('failed', 'p', 'codex', 'gpt-6.2-sol', 'fast', '2', 500, 3000, 1000, 500, 7, '1'),
+            ('other', 'p', 'claude', 'gpt-6.2-sol', NULL, '1', 900, 1100, 100, 200, 8, '1');",
+    )?;
+
+    let stats = db.get_model_stats(None, None, None, None, None)?;
+    assert_eq!(stats.len(), 1);
+    let model = &stats[0];
+    assert_eq!(model.request_count, 8);
+    assert_eq!(model.total_cost, "8.000000");
+    assert_eq!(model.total_tokens, 3550);
+    assert_eq!(model.first_token_median_ms, Some(1000));
+    assert_eq!(
+        (model.speed_output_tokens, model.speed_generation_ms),
+        (3000, 13000)
+    );
+    // 未标档的路由即使倍率为 2 也不能当 Fast。普通档是 500 / 5 s，非 (50 + 300) / 2。
+    let tiers = &model.codex_speeds;
+    assert_eq!(tiers.len(), 3);
+    for (tier, output, ms) in [
+        (SpeedTier::Standard, 500, 5000),
+        (SpeedTier::Fast, 600, 4000),
+        (SpeedTier::Ultrafast, 1000, 3000),
+    ] {
+        let speed = &tiers[&tier];
+        assert_eq!(
+            (speed.speed_output_tokens, speed.speed_generation_ms),
+            (output, ms)
+        );
+    }
+    let filtered = db.get_model_stats(Some(3), Some(3), Some("codex"), None, None)?;
+    let json = serde_json::to_value(&filtered[0]).unwrap();
+    assert_eq!(json["codexSpeeds"]["fast"]["speedGenerationMs"], 4000);
+    assert_eq!(json["codexSpeeds"].as_object().unwrap().len(), 1);
+    let other = db.get_model_stats(None, None, Some("claude"), None, None)?;
+    assert!(other[0].codex_speeds.is_empty());
+    Ok(())
+}
+
+#[test]
+fn codex_estimated_speed_falls_back_within_each_tier() -> Result<(), AppError> {
+    let db = Database::memory()?;
+    lock_conn!(db.conn).execute_batch(
+        "INSERT INTO proxy_request_logs
+            (request_id, provider_id, app_type, model, data_source, pricing_tier, cost_multiplier,
+             output_tokens, latency_ms, first_token_ms, status_code, created_at)
+         VALUES
+            ('base', 'p', 'codex', 'gpt-6.2-sol', 'codex_session', NULL, '1', 500, 10000, NULL, 200, 1),
+            ('legacy', 'p', 'codex', 'gpt-6.2-sol', 'codex_session', NULL, '2.0', 600, 5000, 1000, 200, 2),
+            ('fast', 'p', 'codex', 'gpt-6.2-sol', 'codex_session', 'fast', '2', 800, 9000, NULL, 200, 3),
+            ('ultra', 'p', 'codex', 'gpt-6.2-sol', 'codex_session', 'ultrafast_x3', '3', 100, 2000, NULL, 200, 4);",
+    )?;
+    let stats = db.get_model_stats(None, None, None, None, None)?;
+    let model = &stats[0];
+    assert_eq!(
+        (model.est_speed_output_tokens, model.est_speed_duration_ms),
+        (600, 4000)
+    );
+    let tiers = &model.codex_speeds;
+    assert_eq!(tiers.len(), 2);
+    let base = &tiers[&SpeedTier::Standard];
+    assert_eq!(
+        (base.est_speed_output_tokens, base.est_speed_duration_ms),
+        (500, 10000)
+    );
+    let fast = &tiers[&SpeedTier::Fast];
+    assert_eq!(
+        (fast.est_speed_output_tokens, fast.est_speed_duration_ms),
+        (600, 4000)
+    );
+    Ok(())
+}
+
+#[test]
 fn test_stats_first_token_median_only_counts_successful_proxy_streams() -> Result<(), AppError> {
     let db = Database::memory()?;
 

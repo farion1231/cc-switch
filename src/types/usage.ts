@@ -207,7 +207,17 @@ export interface ProviderStats {
   estFirstTokenMedianMs?: number | null;
 }
 
-export interface ModelStats {
+export const CODEX_SPEED_TIERS = ["standard", "fast", "ultrafast"] as const;
+export type CodexSpeedTier = (typeof CODEX_SPEED_TIERS)[number];
+
+export interface OutputSpeedTotals {
+  speedOutputTokens?: number;
+  speedGenerationMs?: number;
+  estSpeedOutputTokens?: number;
+  estSpeedDurationMs?: number;
+}
+
+export interface ModelStats extends OutputSpeedTotals {
   model: string;
   requestCount: number;
   /** 真实消耗 Tokens（新增输入 + 输出 + 缓存写入 + 缓存命中），与指标卡同口径 */
@@ -219,11 +229,8 @@ export interface ModelStats {
   cacheReadTokens: number;
   /** 可缓存输入（新增输入 + 缓存写入 + 缓存命中）：命中率的分母，与指标卡同口径 */
   cacheableInputTokens: number;
-  /** 速度分子分母，口径同 ProviderStats 的四个速度字段 */
-  speedOutputTokens?: number;
-  speedGenerationMs?: number;
-  estSpeedOutputTokens?: number;
-  estSpeedDurationMs?: number;
+  /** 同一模型的 Codex 分档速度，只有符合测速条件的档位才有值。 */
+  codexSpeeds?: Partial<Record<CodexSpeedTier, OutputSpeedTotals>>;
   /** 首字时间中位数，口径同 ProviderStats 的那两个字段 */
   firstTokenMedianMs?: number | null;
   estFirstTokenMedianMs?: number | null;

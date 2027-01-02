@@ -2631,6 +2631,8 @@
     "cacheRead": "Хит",
     "costMultiplier": "Коэффициент стоимости",
     "withMultiplier": "с коэффициентом",
+    "overallSpeed": "Общая скорость",
+    "standardMode": "Стандартный режим",
     "fastMode": "Режим Fast",
     "ultrafastMode": "Режим Ultrafast",
     "longContext": "Длинный контекст",

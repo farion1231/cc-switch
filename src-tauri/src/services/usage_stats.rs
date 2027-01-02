@@ -5,6 +5,7 @@
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use crate::proxy::usage::calculator::ModelPricing;
+use crate::proxy::usage::codex_pricing::{self, SpeedTier};
 use crate::proxy::usage::peak_pricing::{self, PeakTier};
 use crate::services::sql_helpers::{
     fresh_input_sql, real_total_tokens_sql, INPUT_TOKEN_SEMANTICS_FRESH,
@@ -615,6 +616,22 @@ fn select_median(values: &mut [u64]) -> u64 {
     }
 }
 
+/// 分档沿用模型汇总的四个计数，路由计时和会话估算各自累计。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TierSpeed {
+    pub speed_output_tokens: u64,
+    pub speed_generation_ms: u64,
+    pub est_speed_output_tokens: u64,
+    pub est_speed_duration_ms: u64,
+}
+
+#[derive(Default)]
+struct ModelSpeedSums {
+    estimated: EstimatedSpeedSums,
+    by_tier: BTreeMap<SpeedTier, (TierSpeed, EstimatedSpeedSums)>,
+}
+
 /// 模型统计
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -635,6 +652,9 @@ pub struct ModelStats {
     pub speed_generation_ms: u64,
     pub est_speed_output_tokens: u64,
     pub est_speed_duration_ms: u64,
+    /// 仅包含有可用计时的 Codex 档位；模型的整体速度仍用于排序。
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) codex_speeds: BTreeMap<SpeedTier, TierSpeed>,
     /// 首字时间中位数，口径同 [`ProviderStats`] 的那两个字段。
     pub first_token_median_ms: Option<u64>,
     pub est_first_token_median_ms: Option<u64>,
@@ -773,8 +793,6 @@ fn backfill_columns(fresh_input: &str) -> String {
 /// 只来自 Fast（×2），长上下文只看模型和含缓存的输入量。路由的旧行分不清 Fast
 /// 和供应商倍率，也不能确定写入时已按长上下文计价，不推断。
 fn with_legacy_pricing_tier(mut detail: RequestLogDetail) -> RequestLogDetail {
-    use crate::proxy::usage::codex_pricing::SpeedTier;
-
     if detail.pricing_tier.is_none() && detail.data_source.as_deref() == Some("codex_session") {
         let speed = if detail.cost_multiplier.parse::<f64>().ok() == Some(2.0) {
             SpeedTier::Fast
@@ -2436,6 +2454,10 @@ impl Database {
         let real_total_rollup = real_total_tokens_sql("r");
         let detail_model = effective_model_sql("l");
         let rollup_model = effective_model_sql("r");
+        // 空串表示 Codex 无速度加价；NULL 留给其他应用及没有计时的日汇总。
+        // 和 with_legacy_pricing_tier 一样，仅旧 Codex 会话能从 ×2 推断 Fast。
+        // 路由的倍率可能来自供应商。先按标签分组，避免再扫描一遍明细。
+        let source = data_source_expr("l");
         let speed_ok = speed_eligible_sql("l");
         let est_columns = EstimatedSpeedSums::columns_sql("l");
         let fresh_input_detail = fresh_input_sql("l");
@@ -2454,7 +2476,8 @@ impl Database {
                 SUM(est_gen_output) as est_gen_output,
                 SUM(est_gen_ms) as est_gen_ms,
                 SUM(cache_read) as cache_read,
-                SUM(cacheable) as cacheable
+                SUM(cacheable) as cacheable,
+                codex_tier
             FROM (
                 SELECT {detail_model} as model,
                     COUNT(*) as request_count,
@@ -2465,11 +2488,15 @@ impl Database {
                     COALESCE(SUM(CASE WHEN {speed_ok} THEN l.latency_ms - l.first_token_ms ELSE 0 END), 0) as speed_gen_ms,
                     {est_columns},
                     COALESCE(SUM(l.cache_read_tokens), 0) as cache_read,
-                    COALESCE(SUM(({fresh_input_detail}) + l.cache_creation_tokens + l.cache_read_tokens), 0) as cacheable
+                    COALESCE(SUM(({fresh_input_detail}) + l.cache_creation_tokens + l.cache_read_tokens), 0) as cacheable,
+                    CASE WHEN l.app_type = 'codex' THEN
+                        COALESCE(l.pricing_tier, CASE WHEN {source} = 'codex_session'
+                            AND CAST(l.cost_multiplier AS REAL) = 2 THEN 'fast' ELSE '' END)
+                    END AS codex_tier
                 FROM proxy_request_logs l
                 {detail_join}
                 {detail_where}
-                GROUP BY {detail_model}
+                GROUP BY {detail_model}, codex_tier
                 UNION ALL
                 SELECT {rollup_model},
                     COALESCE(SUM(r.request_count), 0),
@@ -2483,13 +2510,14 @@ impl Database {
                     0,
                     0,
                     COALESCE(SUM(r.cache_read_tokens), 0),
-                    COALESCE(SUM(({fresh_input_rollup}) + r.cache_creation_tokens + r.cache_read_tokens), 0)
+                    COALESCE(SUM(({fresh_input_rollup}) + r.cache_creation_tokens + r.cache_read_tokens), 0),
+                    NULL
                 FROM usage_daily_rollups r
                 {rollup_join}
                 {rollup_where}
                 GROUP BY {rollup_model}
             )
-            GROUP BY model
+            GROUP BY model, codex_tier
             ORDER BY total_cost DESC"
         );
 
@@ -2509,14 +2537,25 @@ impl Database {
                 EstimatedSpeedSums::from_row(row, 7)?,
                 row.get::<_, i64>(11)?.max(0) as u64,
                 row.get::<_, i64>(12)?.max(0) as u64,
+                row.get::<_, Option<String>>(13)?,
             ))
         })?;
-        let mut grouped: HashMap<String, (ModelStats, EstimatedSpeedSums, f64, u64)> =
-            HashMap::new();
+        let mut grouped: HashMap<String, (ModelStats, ModelSpeedSums, f64, u64)> = HashMap::new();
         let mut model_cases = Vec::new();
         for row in rows {
-            let (raw, count, tokens, cost, successes, output, ms, est_speed, cache_read, cacheable) =
-                row?;
+            let (
+                raw,
+                count,
+                tokens,
+                cost,
+                successes,
+                output,
+                ms,
+                est_speed,
+                cache_read,
+                cacheable,
+                label,
+            ) = row?;
             let model = statistics_model_with(filter.pricing(&conn)?, &raw)?;
             if model != raw {
                 // 来自数据库的模型名作为 SQL 字符串字面量使用。
@@ -2526,7 +2565,7 @@ impl Database {
                     model.replace('\'', "''")
                 ));
             }
-            let (stats, est_speed_sums, total_cost, success_count) =
+            let (stats, speeds, total_cost, success_count) =
                 grouped.entry(model.clone()).or_insert_with(|| {
                     (
                         ModelStats {
@@ -2542,10 +2581,11 @@ impl Database {
                             speed_generation_ms: 0,
                             est_speed_output_tokens: 0,
                             est_speed_duration_ms: 0,
+                            codex_speeds: BTreeMap::new(),
                             first_token_median_ms: None,
                             est_first_token_median_ms: None,
                         },
-                        EstimatedSpeedSums::default(),
+                        ModelSpeedSums::default(),
                         0.0,
                         0,
                     )
@@ -2557,7 +2597,15 @@ impl Database {
             stats.speed_output_tokens += output;
             stats.speed_generation_ms += ms;
             // 几个原始模型名可能并成一行：先把两组都加完，最后再选用哪一组
-            est_speed_sums.add(est_speed);
+            speeds.estimated.add(est_speed);
+            if let Some(tier) = label.as_deref().and_then(SpeedTier::from_pricing_tier) {
+                if (ms > 0 || est_speed.whole_ms > 0) && codex_pricing::supports_tiers(&raw) {
+                    let (speed, estimates) = speeds.by_tier.entry(tier).or_default();
+                    speed.speed_output_tokens += output;
+                    speed.speed_generation_ms += ms;
+                    estimates.add(est_speed);
+                }
+            }
             *total_cost += cost;
             *success_count += successes;
         }
@@ -2566,6 +2614,8 @@ impl Database {
         let median_model = if model_cases.is_empty() {
             detail_model
         } else {
+            model_cases.sort_unstable();
+            model_cases.dedup();
             format!(
                 "CASE {detail_model} {} ELSE {detail_model} END",
                 model_cases.join(" ")
@@ -2583,8 +2633,14 @@ impl Database {
         )?;
         let mut stats: Vec<_> = grouped
             .into_values()
-            .map(|(mut stat, est_speed, cost, successes)| {
-                (stat.est_speed_output_tokens, stat.est_speed_duration_ms) = est_speed.totals();
+            .map(|(mut stat, speeds, cost, successes)| {
+                (stat.est_speed_output_tokens, stat.est_speed_duration_ms) =
+                    speeds.estimated.totals();
+                for (tier, (mut speed, estimates)) in speeds.by_tier {
+                    (speed.est_speed_output_tokens, speed.est_speed_duration_ms) =
+                        estimates.totals();
+                    stat.codex_speeds.insert(tier, speed);
+                }
                 stat.total_cost = format!("{cost:.6}");
                 if stat.request_count > 0 {
                     stat.avg_cost_per_request = format!("{:.6}", cost / stat.request_count as f64);

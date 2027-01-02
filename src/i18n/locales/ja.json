@@ -2631,6 +2631,8 @@
     "cacheRead": "ヒット",
     "costMultiplier": "コスト倍率",
     "withMultiplier": "倍率込み",
+    "overallSpeed": "全体の速度",
+    "standardMode": "標準モード",
     "fastMode": "Fast モード",
     "ultrafastMode": "Ultrafast モード",
     "longContext": "ロングコンテキスト",

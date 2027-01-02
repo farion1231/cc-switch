@@ -2631,6 +2631,8 @@
     "cacheRead": "命中",
     "costMultiplier": "成本倍率",
     "withMultiplier": "含倍率",
+    "overallSpeed": "整体速度",
+    "standardMode": "普通模式",
     "fastMode": "Fast 模式",
     "ultrafastMode": "Ultrafast 模式",
     "longContext": "长上下文",
