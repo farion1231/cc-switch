@@ -1,4 +1,4 @@
-import { vi, expect, it, describe } from "vitest";
+import { onTestFinished, vi, expect, it, describe, beforeEach } from "vitest";
 import {
   act,
   fireEvent,
@@ -1427,6 +1427,407 @@ describe("AppsPage visibility column", () => {
     } finally {
       mocks.settings = {};
     }
+  });
+
+  describe("Gemini bundled agy", () => {
+    const geminiCli = candidate(null, {
+      path: "/Applications/Gemini.app/Contents/Helpers/agy",
+      gemini_bundled: true,
+      version: "1.5.31",
+      source: "desktop",
+      is_path_default: false,
+    });
+    const geminiAlias = {
+      ...geminiCli,
+      path: "/usr/local/bin/agy",
+      real_path: "/Volumes/Test/Gemini 2.app/Contents/Helpers/agy",
+      is_path_default: true,
+    };
+    const failedAlias = { ...geminiAlias, version: null, runnable: false };
+    beforeEach(() => {
+      mocks.getAgyDesktopStatus.mockImplementation(async () => ({
+        ...mocks.agyDesktopStatus,
+        geminiCli,
+      }));
+    });
+
+    it("keeps the CLI row while checking for a standalone agy", async () => {
+      missing.add("agy");
+      const gate = deferred<void>();
+      const getVersions = mocks.getToolVersions.getMockImplementation()!;
+      mocks.getToolVersions.mockImplementation(async (tools: string[]) => {
+        if (tools.includes("agy")) await gate.promise;
+        return getVersions(tools);
+      });
+      const { AppsPage } = await import("@/components/apps/AppsPage");
+      mountApps(AppsPage);
+      await waitFor(() =>
+        expect(rowApps("appsPage.sectionInstalled")).toContain("agy"),
+      );
+      const row = card("Antigravity");
+      fireEvent.click(row.getByRole("button", { name: "Antigravity" }));
+      const loading = row.getByRole("status", { name: "common.loading" });
+      expect(loading.parentElement?.parentElement).toHaveTextContent("CLI");
+      expect(row.queryByText("settings.toolInstall")).toBeNull();
+      await act(async () => gate.resolve());
+      expect(await row.findByText("settings.toolInstall")).toBeVisible();
+    });
+
+    it.each([false, true])(
+      "keeps the helper separate from Desktop (installed: %s)",
+      async (desktop) => {
+        missing.add("agy");
+        if (desktop) {
+          Object.assign(mocks.agyDesktopStatus, {
+            installed: true,
+            version: "2.42.0",
+          });
+          mockToolInstallations("agy", [
+            {
+              ...failedAlias,
+              real_path: geminiCli.path,
+              is_path_default: false,
+            },
+          ]);
+        }
+        await renderApps();
+        const row = card("Antigravity");
+        expect(rowApps("appsPage.sectionInstalled")).toContain("agy");
+        expect(row.getByText(desktop ? "2.42.0" : "1.5.31")).toBeVisible();
+        expect(row.getByText("CLI")).toBeVisible();
+        expect(Boolean(row.queryByText("Desktop"))).toBe(desktop);
+        const user = userEvent.setup();
+        await user.click(row.getByRole("button", { name: "Antigravity" }));
+        expect(row.getByText("Gemini Desktop").closest("li")).toHaveTextContent(
+          "1.5.31",
+        );
+        if (desktop)
+          expect(
+            row.getByText("settings.toolConflictNotRunnable"),
+          ).toBeVisible();
+        expect(row.getByText("Gemini Desktop").closest("li")).toHaveTextContent(
+          "appsPage.desktopSelfUpdates",
+        );
+        const help = row.getByRole("button", {
+          name: "Gemini Desktop",
+        });
+        expect(help).toHaveAccessibleDescription("appsPage.geminiDesktopHint");
+        await user.click(help);
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          "appsPage.geminiDesktopHint",
+        );
+        await user.keyboard("{Escape}");
+        expect(row.queryByText("appsPage.bundledCliVersion")).toBeNull();
+        expect(row.queryByText("/usr/local/bin/agy")).toBeNull();
+        expect(
+          row.getByText("common.notInstalled").parentElement,
+        ).toHaveTextContent("CLI");
+        expect(row.getByText("settings.toolInstall")).toBeVisible();
+        expect(row.queryByText("settings.toolUninstall")).toBeNull();
+        const dialog = await openInstallCommands(user);
+        await user.click(dialog.getByRole("button", { name: "Antigravity" }));
+        expect(dialog.getByText("Gemini Desktop")).toBeVisible();
+        expect(Boolean(dialog.queryByText("Desktop"))).toBe(desktop);
+      },
+    );
+
+    it("does not assign an alias from another Gemini bundle to Antigravity Desktop", async () => {
+      mocks.agyDesktopStatus.installed = true;
+      mocks.getToolVersions.mockResolvedValue([
+        {
+          name: "agy",
+          env_type: "macos",
+          version: "1.5.32",
+          desktop_managed: true,
+        },
+      ]);
+      mockToolInstallations("agy", [
+        {
+          ...geminiAlias,
+          version: "1.5.32",
+        },
+      ]);
+      await renderApps();
+      const row = card("Antigravity");
+      await userEvent.click(row.getByRole("button", { name: "Antigravity" }));
+      expect(row.getAllByText("Gemini Desktop")).toHaveLength(2);
+      expect(row.getByText("1.5.31").closest("li")).toHaveTextContent(
+        geminiCli.path,
+      );
+      expect(row.getByText("1.5.32").closest("li")).toHaveTextContent(
+        geminiAlias.real_path,
+      );
+    });
+
+    it.each([false, true, undefined])(
+      "offers a working installer for a PATH-only Gemini helper (curl occupied: %s)",
+      async (occupied) => {
+        const platform = vi
+          .spyOn(navigator, "userAgent", "get")
+          .mockReturnValue("Macintosh");
+        onTestFinished(() => {
+          platform.mockRestore();
+        });
+        mocks.getToolVersions.mockResolvedValue([
+          { name: "agy", version: "2.0.0", env_type: "macos" },
+        ]);
+        if (occupied === undefined)
+          mocks.getAgyDesktopStatus.mockReturnValue(new Promise(() => {}));
+        else
+          mocks.getAgyDesktopStatus.mockResolvedValue({
+            ...mocks.agyDesktopStatus,
+            geminiAtCurlTarget: occupied,
+          });
+        const alias = occupied
+          ? { ...failedAlias, path: "/Users/test/.local/bin/agy" }
+          : failedAlias;
+        mocks.getToolInstallationReports.mockResolvedValue([
+          report("agy", { installs: [alias], unmanaged: true }),
+        ]);
+        await renderApps();
+        const row = card("Antigravity");
+        expect(row.getByTitle(alias.real_path)).toBeVisible();
+        expect(row.getByText("common.unknown")).toBeVisible();
+        const user = userEvent.setup();
+        await user.click(row.getByRole("button", { name: "Antigravity" }));
+        expect(
+          row.getByText("Gemini Desktop").closest("li"),
+        ).not.toHaveTextContent("2.0.0");
+        const dialog = await openInstallCommands(user);
+        await user.click(dialog.getByRole("button", { name: "Antigravity" }));
+        expect(dialog.getByText("Gemini Desktop")).toBeVisible();
+        expect(
+          dialog.queryByRole("button", {
+            name: "settings.toolInstall curl",
+          }) !== null,
+        ).toBe(occupied === false);
+        expect(
+          dialog.getByRole("button", { name: "settings.toolInstall Homebrew" }),
+        ).toBeVisible();
+      },
+    );
+
+    it.each([
+      { broken: true, version: "1.0.0" },
+      { broken: false, version: "1.0.0" },
+      { broken: false, version: null },
+    ])(
+      "uses the selected agy version $version when Gemini is first on PATH (broken: $broken)",
+      async ({ broken, version }) => {
+        const path = "/opt/homebrew/bin/agy";
+        const cli = candidate(null, {
+          path,
+          version,
+          source: "homebrew",
+          is_path_default: false,
+        });
+        mocks.getToolVersions.mockResolvedValue([
+          {
+            name: "agy",
+            version: broken ? null : "1.5.31",
+            installed_but_broken: broken,
+            error: broken ? "Helper failed" : null,
+            desktop_managed: true,
+            env_type: "macos",
+          },
+        ]);
+        mockToolInstallations("agy", [
+          {
+            ...geminiCli,
+            is_path_default: true,
+            runnable: !broken,
+            version: broken ? null : geminiCli.version,
+          },
+          cli,
+        ]);
+        mocks.getPreferredToolInstallation.mockResolvedValue({
+          supported: true,
+          selected_path: path,
+          selection: "auto",
+          disabled_paths: [],
+        });
+        mocks.getToolInstallationUpdates.mockResolvedValue([
+          {
+            installation: cli,
+            latest_version: "2.0.0",
+            plan: {
+              tool: "agy",
+              path,
+              real_path: path,
+              source: "homebrew",
+              command: "brew upgrade --cask antigravity-cli",
+            },
+          },
+        ]);
+        await renderApps();
+        if (!version) {
+          const row = card("Antigravity");
+          expect(await row.findByTitle(path)).toBeVisible();
+          expect(row.getByText("appsPage.detectedInstalled")).toBeVisible();
+          return;
+        }
+        expect(
+          await card("Antigravity").findByRole("button", {
+            name: "settings.toolUpdate",
+          }),
+        ).toBeEnabled();
+      },
+    );
+
+    it("does not borrow a standalone version for an ambiguous Gemini alias", async () => {
+      mocks.getToolVersions.mockResolvedValue([
+        { name: "agy", version: "1.6.7", env_type: "macos" },
+      ]);
+      const installs = [
+        failedAlias,
+        candidate(null, {
+          path: "/opt/homebrew/bin/agy",
+          version: "1.6.7",
+          is_path_default: false,
+        }),
+        candidate(null, {
+          path: "/Users/test/.local/bin/agy",
+          is_path_default: false,
+        }),
+      ];
+      mockToolInstallations("agy", installs);
+      const probe = deferred<void>();
+      mocks.getToolInstallationUpdates.mockImplementation(async () => {
+        await probe.promise;
+        return installs.map((copy) => ({
+          installation:
+            copy.path === failedAlias.path
+              ? { ...copy, runnable: true, version: "1.5.32" }
+              : copy,
+        }));
+      });
+      mocks.getPreferredToolInstallation.mockResolvedValue({
+        supported: true,
+        selection: "ambiguous",
+        disabled_paths: [],
+      });
+      await renderApps();
+      const row = card("Antigravity");
+      expect(await row.findByTitle(failedAlias.path)).toBeVisible();
+      expect(row.queryByText("1.6.7")).toBeNull();
+      expect(row.getByText("common.unknown")).toBeVisible();
+      probe.resolve();
+      expect(await row.findByText("1.5.32")).toBeVisible();
+    });
+
+    it("keeps the selected Antigravity helper when Desktop is undetected", async () => {
+      const path = "/Users/test/.gemini/bin/agy";
+      mockToolInstallations("agy", [
+        candidate(null, { path, version: "1.6.0", source: "desktop" }),
+        geminiCli,
+      ]);
+      mocks.getPreferredToolInstallation.mockResolvedValue({
+        supported: true,
+        selected_path: path,
+        selection: "automatic",
+        disabled_paths: [],
+      });
+      await renderApps();
+      const row = card("Antigravity");
+      expect(await row.findByTitle(path)).toBeVisible();
+      expect(row.getByText("1.6.0")).toBeVisible();
+    });
+
+    it("keeps retry when neither installation report is available", async () => {
+      missing.add("agy");
+      mocks.listToolInstallations.mockRejectedValue(new Error("offline"));
+      mocks.getToolInstallationReports.mockRejectedValue(new Error("offline"));
+      mocks.probeToolInstallations.mockRejectedValue(new Error("offline"));
+      await renderApps();
+      const row = card("Antigravity");
+      await userEvent.click(row.getByRole("button", { name: "Antigravity" }));
+      expect(row.getByRole("button", { name: "common.retry" })).toBeVisible();
+    });
+
+    it("retains retry when the standalone scan fails", async () => {
+      missing.add("agy");
+      mocks.listToolInstallations.mockResolvedValue([
+        { tool: "agy", installs: [], error: "Cannot inspect CLI path" },
+      ]);
+      await renderApps();
+      expect(rowApps("appsPage.sectionInstalled")).toContain("agy");
+      const row = card("Antigravity");
+      await userEvent.click(row.getByRole("button", { name: "Antigravity" }));
+      expect(row.getByRole("button", { name: "common.retry" })).toBeVisible();
+      expect(row.queryByText("common.notInstalled")).toBeNull();
+    });
+
+    it.each([true, false])(
+      "only probes a Gemini alias missing its version after a sidebar scan (known: %s)",
+      async (known) => {
+        const tools = await import("@/components/apps/useToolManagement");
+        if (!known)
+          mocks.getAgyDesktopStatus.mockResolvedValue(mocks.agyDesktopStatus);
+        const alias = known
+          ? { ...geminiAlias, real_path: geminiCli.path }
+          : geminiAlias;
+        mocks.listToolInstallations.mockResolvedValue([
+          { tool: "agy", installs: [alias] },
+        ]);
+        mocks.getToolInstallationUpdates.mockResolvedValue([
+          { installation: alias },
+        ]);
+        await tools.ensureInstallReportsLoaded();
+        await renderApps();
+        expect(await card("Antigravity").findByText("1.5.31")).toBeVisible();
+        expect(
+          mocks.getToolInstallationUpdates.mock.calls.filter(
+            ([tool]) => tool === "agy",
+          ),
+        ).toEqual(known ? [] : [["agy", undefined, false]]);
+      },
+    );
+
+    it("keeps the only standalone version when neither copy is on PATH", async () => {
+      const path = "/opt/homebrew/bin/agy";
+      mocks.getToolVersions.mockResolvedValue([
+        { name: "agy", version: "1.6.7", env_type: "macos" },
+      ]);
+      mockToolInstallations("agy", [
+        candidate(null, {
+          path,
+          version: null,
+          source: "homebrew",
+          is_path_default: false,
+        }),
+      ]);
+      mocks.getPreferredToolInstallation.mockResolvedValue({
+        supported: true,
+        selected_path: path,
+        selection: "auto",
+        disabled_paths: [],
+      });
+      await renderApps();
+      const row = card("Antigravity");
+      expect(await row.findByTitle(path)).toBeVisible();
+      expect(row.getByText("1.6.7")).toBeVisible();
+    });
+
+    it("keeps only standalone agy removable", async () => {
+      mocks.agyDesktopStatus.installed = true;
+      const path = "/usr/local/bin/agy";
+      mockToolInstallations("agy", [
+        candidate(null, { path, version: "2.0.0", source: "curl" }),
+      ]);
+      await renderApps();
+      const row = card("Antigravity");
+      expect(row.getByText("2.0.0")).toBeVisible();
+      expect(row.getByText("Desktop")).toBeVisible();
+      expect(row.getByText("CLI")).toBeVisible();
+      await userEvent.click(
+        row.getByRole("button", { name: "appsPage.otherInstalls" }),
+      );
+      expect(row.getByText("Gemini Desktop")).toBeVisible();
+      expect(
+        row.getByText("settings.toolUninstall").closest("li"),
+      ).toHaveTextContent(path);
+      expect(row.queryByText("settings.toolInstall")).toBeNull();
+    });
   });
 
   describe.each([

@@ -869,15 +869,17 @@ pub(crate) fn isolate_windows_background_exe(command: &mut tokio::process::Comma
 
 /// 将后台命令的工作目录固定到中性目录，避免继承主进程工作目录时触发额外的仓库探测子进程。
 pub(crate) fn apply_neutral_current_dir(command: &mut tokio::process::Command) {
-    let temp_dir = std::env::temp_dir();
-    if temp_dir.is_dir() {
-        command.current_dir(temp_dir);
-        return;
+    if let Some(dir) = neutral_current_dir() {
+        command.current_dir(dir);
     }
-    let home_dir = get_home_dir();
-    if home_dir.is_dir() {
-        command.current_dir(home_dir);
+}
+
+pub(crate) fn neutral_current_dir() -> Option<PathBuf> {
+    let temp = std::env::temp_dir();
+    if temp.is_dir() {
+        return Some(temp);
     }
+    Some(get_home_dir()).filter(|dir| dir.is_dir())
 }
 
 /// 定位真实的 `agy`：先 PATH，再常见安装目录，最后问一次登录 shell。
@@ -1014,7 +1016,45 @@ fn resolve_real_agy_with_miss_bypass(
     None
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn is_gemini_agy(real: &Path) -> bool {
+    if !real.ends_with("Contents/Helpers/agy") {
+        return false;
+    }
+    let Some(contents) = real.parent().and_then(Path::parent) else {
+        return false;
+    };
+    if contents.parent().and_then(Path::extension) != Some(std::ffi::OsStr::new("app")) {
+        return false;
+    }
+    plist::Value::from_file(contents.join("Info.plist")).is_ok_and(|info| {
+        info.as_dictionary()
+            .and_then(|dict| dict.get("CFBundleIdentifier"))
+            .and_then(plist::Value::as_string)
+            == Some("com.google.GeminiMacOS")
+    })
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) fn fake_gemini_helper(root: &Path) -> PathBuf {
+    let contents = root.join("Gemini 2.app/Contents");
+    fs::create_dir_all(contents.join("Helpers")).unwrap();
+    plist::to_file_xml(
+        contents.join("Info.plist"),
+        &std::collections::BTreeMap::from([("CFBundleIdentifier", "com.google.GeminiMacOS")]),
+    )
+    .unwrap();
+    let helper = contents.join("Helpers/agy");
+    fs::write(&helper, "").unwrap();
+    helper
+}
+
 fn is_real_binary(path: &Path) -> bool {
+    // Gemini's private helper is for display only, even through a PATH symlink.
+    #[cfg(target_os = "macos")]
+    if path.canonicalize().is_ok_and(|real| is_gemini_agy(&real)) {
+        return false;
+    }
     if !path.is_file() || legacy::is_wrapper(path) {
         return false;
     }
@@ -2090,6 +2130,24 @@ mod integration_tests {
         assert_eq!(
             resolve_real_agy(&gui_path, &home, &[brew], false),
             Some(local)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gemini_helper_is_not_an_account_cli() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let helper = fake_gemini_helper(home);
+        fake_agy(helper.parent().unwrap());
+        let alias = home.join("agy");
+        std::os::unix::fs::symlink(&helper, &alias).unwrap();
+        assert!(!is_real_binary(&alias));
+        assert_eq!(resolve_real_agy(home.as_os_str(), home, &[], false), None);
+        let standalone = fake_agy(&home.join(".local/bin"));
+        assert_eq!(
+            resolve_real_agy(home.as_os_str(), home, &[], false),
+            Some(standalone)
         );
     }
 

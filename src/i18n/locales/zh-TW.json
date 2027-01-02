@@ -4571,6 +4571,7 @@
     "installSourceUnknown": "來源未知",
     "desktopInstallation": "桌面應用程式",
     "detectedInstalled": "已安裝",
+    "geminiDesktopHint": "Gemini Desktop 內建 Antigravity CLI，會隨桌面應用程式安裝和更新。如需在 CC Switch 中使用獨立 CLI 功能，請另行安裝 Antigravity CLI。",
     "bundledCli": "內建 CLI",
     "bundledCliVersion": "內建 CLI {{version}}",
     "updateNeedsNode": "新版本 {{version}} 需要 Node {{required}}，這處安裝用的是 Node {{current}}，需要先升級 Node。",

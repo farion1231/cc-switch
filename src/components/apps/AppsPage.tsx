@@ -116,6 +116,8 @@ import { InstallCommandsDialog } from "./InstallCommandsDialog";
 import { ManualUninstallDialog } from "./ManualUninstallDialog";
 import {
   ENV_BADGE_CONFIG,
+  isGeminiAgyCopy,
+  geminiVersion,
   TOOL_APP_IDS,
   TOOL_NAMES,
   toolDisplayName,
@@ -230,7 +232,12 @@ export function AppsPage() {
   const edition = qoderEdition(settings, i18n.language);
   const qoderTool = qoderToolId(edition);
   const otherQoderTool = qoderTool === "qoder" ? "qodercn" : "qoder";
-  const tools = useToolManagement(expanded, qoderTool);
+  const agyDesktop = useQuery({
+    queryKey: ["agy-desktop-status"],
+    queryFn: () => settingsApi.getAgyDesktopStatus(),
+    staleTime: 30_000,
+  });
+  const tools = useToolManagement(expanded, qoderTool, agyDesktop);
   const [savingEdition, setSavingEdition] = useState(false);
   const changeQoderEdition = async (next: QoderEdition) => {
     if (!settings || savingEdition || next === edition) return;
@@ -370,15 +377,6 @@ export function AppsPage() {
   const { data: zcodeStatus, isPending: isZcodeStatusPending } = useQuery({
     queryKey: ["config-status", "zcode"],
     queryFn: () => getDesktopAppStatus("zcode"),
-    staleTime: 30_000,
-  });
-  const {
-    data: agyDesktopStatus,
-    isPending: isAgyDesktopStatusPending,
-    refetch: refetchAgyDesktopStatus,
-  } = useQuery({
-    queryKey: ["agy-desktop-status"],
-    queryFn: () => settingsApi.getAgyDesktopStatus(),
     staleTime: 30_000,
   });
   const {
@@ -669,8 +667,9 @@ export function AppsPage() {
   // 和 CLI 共用配置的三个桌面版说的是同一件事，共用一段说明
   const companions: Partial<Record<ToolName, CompanionDesktop>> = {
     agy: {
-      status: agyDesktopStatus,
-      pending: isAgyDesktopStatusPending,
+      status: agyDesktop.data,
+      geminiCli: agyDesktop.data?.geminiCli,
+      pending: agyDesktop.isPending,
       help: "appsPage.companionDesktopHelp",
     },
     grok: {
@@ -870,7 +869,7 @@ export function AppsPage() {
                   refreshClaudeDesktop(),
                   refreshOfficialClaude(),
                   refreshWorkBuddy(),
-                  refetchAgyDesktopStatus(),
+                  agyDesktop.refetch(),
                   refetchDshDesktopStatus(),
                   refetchOpencodeDesktopStatus(),
                   refetchGrokBuildDesktopStatus(),
@@ -1048,6 +1047,13 @@ export function AppsPage() {
           toolVersionByName={tools.toolVersionByName}
           installationReports={tools.installReports}
           lastCheckedAt={tools.lastCheckedAt}
+          hasGeminiCli={Boolean(agyDesktop.data?.geminiCli)}
+          agyCurlBlocked={
+            agyDesktop.isFetching ||
+            agyDesktop.isError ||
+            !agyDesktop.data ||
+            agyDesktop.data.geminiAtCurlTarget
+          }
           hasDesktop={(app) =>
             app === "claude-desktop"
               ? Boolean(officialClaude || desktopStatus?.installed)
@@ -1214,6 +1220,7 @@ function Pill({ children }: { children: React.ReactNode }) {
 
 type CompanionDesktop = {
   status?: DesktopAppStatus;
+  geminiCli?: ToolInstallation | null;
   pending: boolean;
   help: string;
 };
@@ -1359,6 +1366,16 @@ function ToolRow({
         : getToolInstallSourceLabel(install.source);
   const isDesktopCopy = (install: ToolInstallation) =>
     install.source === "official" || install.source === "desktop";
+  const helper = companion?.geminiCli;
+  const geminiCopy =
+    tool === "agy"
+      ? rows.find(
+          (copy) =>
+            isGeminiAgyCopy(copy) &&
+            (!helper || (copy.real_path ?? copy.path) === helper.path),
+        )
+      : undefined;
+  const gemini = geminiCopy ?? helper;
   const cliCopies = rows.filter((install) => !isDesktopCopy(install));
   const isCliDisabled = (install: ToolInstallation) =>
     Boolean(
@@ -1381,11 +1398,15 @@ function ToolRow({
   const isVersionLoading =
     Boolean(tools.loadingTools[tool]) ||
     (tools.isLoadingTools && !tools.toolVersionByName.has(tool));
+  const selectedAgy =
+    gemini && !selectedCopy?.is_path_default ? selectedCopy : undefined;
   const desktopManaged =
     usingBundled ||
-    isDesktopManagedTool(tool, tools.overviews) ||
-    Boolean(info?.desktop_managed) ||
-    defaultInstall?.source === "desktop";
+    (selectedAgy
+      ? isDesktopCopy(selectedAgy)
+      : isDesktopManagedTool(tool, tools.overviews) ||
+        Boolean(info?.desktop_managed) ||
+        defaultInstall?.source === "desktop");
   const hasNewVersion = isUpdateAvailable(info?.version, info?.latest_version);
   const isOutdated =
     !desktopManaged && !nativeReport?.unmanaged && hasNewVersion;
@@ -1396,8 +1417,10 @@ function ToolRow({
     ? (copyNodeGap ?? info?.update_blocked_by_node)
     : null;
   // DeepSeek Harness 桌面版自带的命令行跑不起来也要说出来，只是不在这里修
-  const broken =
-    Boolean(info?.installed_but_broken) && (!desktopManaged || tool === "dsh");
+  const broken = selectedAgy
+    ? !selectedAgy.runnable
+    : Boolean(info?.installed_but_broken) &&
+      (!desktopManaged || tool === "dsh");
   const isBusy = tools.busyTools.has(tool);
   const busyAction = tools.busyTools.get(tool);
   const installed = isToolPresent(info, nativeReport);
@@ -1408,6 +1431,8 @@ function ToolRow({
   const primaryInstall = usingBundled
     ? undefined
     : (selectedCopy ?? defaultInstall);
+  const primaryGemini =
+    tool === "agy" && primaryInstall && isGeminiAgyCopy(primaryInstall);
   const primaryDetail = primaryInstall
     ? detailsByPath.get(primaryInstall.path)
     : undefined;
@@ -1417,11 +1442,16 @@ function ToolRow({
     (primaryInstall && (primaryInstall.is_path_default || rows.length === 1)
       ? report?.package_version
       : undefined);
+  const ambiguousAgyVersion =
+    selectedAgy &&
+    (rows.length > 1 ||
+      info?.desktop_managed ||
+      defaultInstall?.path !== selectedAgy.path);
   const displayVersion = usesWsl
     ? info?.version
     : usingBundled
       ? (desktop?.version ?? info?.version)
-      : (primaryCopyVersion ?? info?.version);
+      : (primaryCopyVersion ?? (ambiguousAgyVersion ? null : info?.version));
   const selectedIsNonDefault = Boolean(
     !usesWsl &&
       selectedCopy &&
@@ -1575,12 +1605,13 @@ function ToolRow({
         : channels.length === 1
           ? channels[0]
           : sourceLabel;
-  let selectionMessage: string | null = null;
-  if (
+  const showCliSelection =
     policy?.supported &&
-    !explicitSelection &&
-    (!desktop || cliCopies.length > 0 || policy.selected_path)
-  ) {
+    ((!desktop && (!gemini || policy.path)) ||
+      cliCopies.length > 0 ||
+      policy.selected_path);
+  let selectionMessage: string | null = null;
+  if (showCliSelection && !explicitSelection) {
     if (automaticSelection) {
       if ((channels.length > 1 || policy.path) && selectedChannel) {
         selectionMessage = t("appsPage.cliUsingAutomatic", {
@@ -1711,9 +1742,14 @@ function ToolRow({
     >
       <Loader2 className="h-4 w-4 animate-spin text-fg-3" />
     </span>
-  ) : desktopManaged && !selectedCopy && !broken ? (
+  ) : primaryGemini || (desktopManaged && !selectedCopy && !broken) ? (
     <div className="font-mono text-body font-medium tabular-nums text-fg-1">
-      {desktop?.version ?? info?.version ?? t("appsPage.detectedInstalled")}
+      {primaryGemini
+        ? (geminiVersion(primaryInstall, helper, primaryDetail?.installation) ??
+          t("common.unknown"))
+        : (desktop?.version ??
+          info?.version ??
+          t("appsPage.detectedInstalled"))}
     </div>
   ) : primaryBroken ? (
     <div>
@@ -1832,7 +1868,9 @@ function ToolRow({
       </div>
     ) : null;
 
-  const probeError = detectionError || (!info?.version && info?.error);
+  const probeError = selectedAgy
+    ? selectedAgy.error
+    : detectionError || (!info?.version && info?.error);
   const errorLine =
     !isVersionLoading && (!desktopManaged || broken) && probeError ? (
       <ToolErrorMessage message={probeError} />
@@ -1846,7 +1884,8 @@ function ToolRow({
     : usingBundled && desktop
       ? desktop.path
       : (primaryInstall?.path ?? desktop?.path);
-  const otherInstalls = Math.max(0, rows.length - 1);
+  const displayRows = helper && !geminiCopy ? [...rows, helper] : rows;
+  const otherInstalls = Math.max(0, displayRows.length - 1);
   // 「全部升级」按副本计数，折叠起来的副本也算；这里写明其中几处可升级，数字才对得上
   const otherUpdatable = checkIndependentUpdates
     ? rows.filter(
@@ -1856,21 +1895,12 @@ function ToolRow({
       ).length
     : 0;
   const selectionIssue =
-    policy?.supported &&
-    (!desktop || cliCopies.length > 0 || policy.selected_path) &&
+    showCliSelection &&
     (policy.selection === "disabled" ||
       policy.selection === "ambiguous" ||
       (policy.selection === "unavailable" &&
         (cliCopies.length > 0 || Boolean(policy.path))))
-      ? t(
-          policy.selection === "disabled"
-            ? cliCopies.length > 1
-              ? "appsPage.cliAllDisabled"
-              : "appsPage.cliInstallationDisabled"
-            : policy.selection === "ambiguous"
-              ? "appsPage.cliSelectionAmbiguous"
-              : "appsPage.cliSelectionUnavailable",
-        )
+      ? selectionMessage
       : null;
   const selectionStatus = selectionIssue ? (
     <span
@@ -1921,13 +1951,19 @@ function ToolRow({
   const status = companion?.status;
   const bundled =
     status?.installed && !usesWsl
-      ? rows.find((copy) => copy.source === "desktop")
+      ? rows.find(
+          (copy) =>
+            copy.source === "desktop" &&
+            (tool !== "agy" || !isGeminiAgyCopy(copy)),
+        )
       : undefined;
   const bundledVersion =
     bundled?.version ??
     (bundled && detailsByPath.get(bundled.path)?.package_version) ??
     (bundled?.runnable && rows.length === 1 ? displayVersion : undefined);
-  const visibleRows = bundled ? rows.filter((copy) => copy !== bundled) : rows;
+  const visibleRows = bundled
+    ? displayRows.filter((copy) => copy !== bundled)
+    : displayRows;
   const installationGroups = [
     {
       owner: tool,
@@ -1962,7 +1998,7 @@ function ToolRow({
   );
   const installationList =
     expanded &&
-    canInspect &&
+    (canInspect || gemini) &&
     (!bundled || visibleRows.length || showInstallationHeader) ? (
       <section
         aria-label={t("appsPage.inspectInstallations")}
@@ -2023,8 +2059,11 @@ function ToolRow({
                   const updatePlan = independent
                     ? availableInstallationUpdate(detail)
                     : undefined;
+                  const isGemini = tool === "agy" && isGeminiAgyCopy(install);
                   const copyVersion =
-                    install.version ?? detail?.package_version;
+                    (isGemini
+                      ? geminiVersion(install, helper)
+                      : install.version) ?? detail?.package_version;
                   const copyHasUpdate = Boolean(
                     independent &&
                       detail?.latest_version &&
@@ -2047,17 +2086,31 @@ function ToolRow({
                           <span className="text-caption">
                             {install.source === "official"
                               ? "Desktop"
-                              : install.source === "desktop"
+                              : install.source === "desktop" && !isGemini
                                 ? t("appsPage.bundledCli")
                                 : "CLI"}
                           </span>
+                          {isGemini && (
+                            <span className="inline-flex items-center gap-1 text-badge text-fg-2">
+                              Gemini Desktop
+                              <HelpTip title="Gemini Desktop">
+                                {t("appsPage.geminiDesktopHint")}
+                              </HelpTip>
+                            </span>
+                          )}
                           <ToolInstallRow
-                            inst={install}
+                            inst={
+                              isGemini && copyVersion
+                                ? { ...install, version: copyVersion }
+                                : install
+                            }
                             badgeClassName={
                               managedDesktop ? "sr-only" : undefined
                             }
                             unknownSourceLabel={t("common.unknown")}
-                            packageVersion={detail?.package_version}
+                            packageVersion={
+                              isGemini ? copyVersion : detail?.package_version
+                            }
                             hidePath
                           />
                           {install.source === "official" &&
@@ -2084,7 +2137,9 @@ function ToolRow({
                           {disabled && <Pill>{t("appsPage.cliDisabled")}</Pill>}
                         </div>
                         <p className="whitespace-normal font-mono text-caption text-fg-2 [overflow-wrap:anywhere]">
-                          {install.path}
+                          {isGemini
+                            ? (install.real_path ?? install.path)
+                            : install.path}
                         </p>
                         {independent &&
                           detail?.latest_version &&
@@ -2189,7 +2244,9 @@ function ToolRow({
   const hasCli =
     cliCopies.length > 0 ||
     (!desktopManaged && (desktop ? !!info?.version : installed));
-  const cliScanFailed = desktop && tools.overviews?.[tool]?.error;
+  const cliScanFailed =
+    (gemini && (detectionError || !reportedInstalls)) ||
+    ((desktop || gemini) && tools.overviews?.[tool]?.error);
   // WSL 和部分异常安装只有工具状态，仍需保留按工具卸载的入口。
   const fallbackUninstall =
     cliCopies.length === 0 &&
@@ -2200,7 +2257,21 @@ function ToolRow({
   const name = companion ? APP_DISPLAY_NAME[app] : toolDisplayName(tool);
   const showDesktopSummary =
     status?.installed &&
-    (usesWsl || (!broken && !isBusy && (!installed || (bundled && !hasCli))));
+    (usesWsl ||
+      (!broken && !isBusy && (!installed || ((bundled || gemini) && !hasCli))));
+  const summary = showDesktopSummary
+    ? status
+    : gemini &&
+        !status?.installed &&
+        !hasCli &&
+        rows.every(isGeminiAgyCopy) &&
+        !isBusy &&
+        !broken
+      ? {
+          installPath: gemini.real_path ?? gemini.path,
+          version: geminiVersion(gemini, helper) ?? t("common.unknown"),
+        }
+      : undefined;
   const details =
     expandable && expanded ? (
       <div
@@ -2262,6 +2333,7 @@ function ToolRow({
         )}
         {installationList && <div>{installationList}</div>}
         {((companion && !installationList && !bundled) ||
+          (gemini && !hasCli && isVersionLoading && !usesWsl && !isBusy) ||
           fallbackUninstall) && (
           <div className="flex items-center gap-2 py-2 text-caption">
             <span>CLI</span>
@@ -2281,13 +2353,12 @@ function ToolRow({
             )}
           </div>
         )}
-        {(desktop || bundled) &&
+        {(desktop || bundled || gemini) &&
           !hasCli &&
           !usesWsl &&
           !isVersionLoading &&
           !isBusy &&
-          !detectionError &&
-          reportedInstalls && (
+          (gemini || (!detectionError && reportedInstalls)) && (
             <div className="flex items-center gap-2 py-2 text-caption">
               <span>CLI</span>
               <span className="ms-auto text-fg-2">
@@ -2356,19 +2427,19 @@ function ToolRow({
           )}
           {(status?.installed || desktop) && <Pill>Desktop</Pill>}
           {grouped
-            ? hasCli && <Pill>CLI</Pill>
+            ? (hasCli || gemini) && <Pill>CLI</Pill>
             : summaryChannel && <Pill>{summaryChannel}</Pill>}
           {!showDesktopSummary && envBadge && <Pill>{envBadge}</Pill>}
         </>
       }
       meta={
-        showDesktopSummary && !progressMeta ? (
+        summary && !progressMeta ? (
           <>
             <span
               className="min-w-0 truncate font-mono"
-              title={status.installPath ?? undefined}
+              title={summary.installPath ?? undefined}
             >
-              {status.installPath}
+              {summary.installPath}
             </span>
             {bundled && selectionStatus}
             {!expanded && displayLatestVersion && (
@@ -2383,16 +2454,16 @@ function ToolRow({
         )
       }
       version={
-        showDesktopSummary ? (
+        summary ? (
           <span className="font-mono font-medium tabular-nums">
-            {status.version || t("appsPage.desktopConnected")}
+            {summary.version || t("appsPage.desktopConnected")}
           </span>
         ) : (
           version
         )
       }
       action={
-        showDesktopSummary ? null : repairPlan && !actionButton ? (
+        summary ? null : repairPlan && !actionButton ? (
           <Button
             size="compact"
             variant="neutral"

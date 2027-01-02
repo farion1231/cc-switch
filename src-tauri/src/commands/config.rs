@@ -1,6 +1,7 @@
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use super::misc::tool_discovery;
 use crate::app_config::AppType;
 use crate::codex_config;
 use crate::config::{self, ConfigStatus};
@@ -190,8 +191,8 @@ pub async fn is_desktop_app_installed(
 }
 
 #[tauri::command]
-pub async fn get_agy_desktop_status() -> Result<crate::desktop_app::DesktopAppStatus, String> {
-    tokio::task::spawn_blocking(crate::agy_config::desktop_status)
+pub async fn get_agy_desktop_status() -> Result<tool_discovery::AgyDesktopStatus, String> {
+    tokio::task::spawn_blocking(tool_discovery::agy_desktop_status)
         .await
         .map_err(|e| format!("检测 Antigravity 桌面应用失败: {e}"))
 }

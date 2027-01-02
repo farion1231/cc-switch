@@ -34,6 +34,7 @@ import {
   type InstallApp,
 } from "./installCommands";
 import {
+  isGeminiAgyCopy,
   TOOL_APP_IDS,
   TOOL_NAMES,
   toolDisplayName,
@@ -80,6 +81,8 @@ export function InstallCommandsDialog({
   toolVersionByName,
   installationReports,
   lastCheckedAt = null,
+  hasGeminiCli = false,
+  agyCurlBlocked,
   hasDesktop,
   isAppInstalled,
   onInstall,
@@ -98,6 +101,8 @@ export function InstallCommandsDialog({
     Record<ToolName, ToolInstallationReport>
   > | null;
   lastCheckedAt?: number | null;
+  hasGeminiCli?: boolean;
+  agyCurlBlocked?: boolean;
   hasDesktop?: (app: InstallApp) => boolean;
   isAppInstalled?: (app: Exclude<InstallApp, "workbuddy">) => boolean;
   onInstall: (app: InstallApp, method: InstallMethod) => Promise<void>;
@@ -228,13 +233,6 @@ export function InstallCommandsDialog({
         hasDesktop?.(tool) ||
         (tool === "workbuddy" && workbuddyStatus?.official),
     );
-  const installed =
-    desktopInstalled ||
-    (tool === "workbuddy"
-      ? workbuddyStatus?.appFound
-      : detectedInSelectedEnvironment &&
-        (isAppInstalled?.(tool) ??
-          Boolean(environment?.version || environment?.installed_but_broken)));
   const desktopCliEnabled =
     Boolean(environment?.desktop_installation) &&
     detectedInSelectedEnvironment &&
@@ -250,13 +248,23 @@ export function InstallCommandsDialog({
   const copies = detectedInSelectedEnvironment
     ? (report?.installs ?? desktopCliInstalls ?? [])
     : [];
+  const hasGemini =
+    tool === "agy" && !isWsl && (hasGeminiCli || copies.some(isGeminiAgyCopy));
+  const installed =
+    desktopInstalled ||
+    hasGemini ||
+    (tool === "workbuddy"
+      ? workbuddyStatus?.appFound
+      : detectedInSelectedEnvironment &&
+        (isAppInstalled?.(tool) ??
+          Boolean(environment?.version || environment?.installed_but_broken)));
   // A standalone install does not update the Desktop-owned CLI.
   // Codex Desktop may keep its CLI off PATH, which leaves the report empty.
   const bundledOnly =
-    desktopInstalled &&
+    (desktopInstalled || hasGemini) &&
     (copies.length > 0
       ? copies.every((copy) => copy.source === "desktop")
-      : Boolean(environment?.desktop_installation) &&
+      : Boolean(environment?.desktop_installation || hasGemini) &&
         !environment?.version &&
         !environment?.installed_but_broken);
   const requiresManualUpdate = Boolean(
@@ -285,7 +293,10 @@ export function InstallCommandsDialog({
     !hasOpenCodeV2;
   const installedChannels = new Set<string>();
   if (desktopInstalled) installedChannels.add("Desktop");
-  for (const { source } of copies) {
+  if (hasGemini) installedChannels.add("Gemini Desktop");
+  for (const copy of copies) {
+    const { source } = copy;
+    if (hasGemini && isGeminiAgyCopy(copy)) continue;
     if (source === "desktop" || source === "official") {
       if (!isWsl) installedChannels.add("Desktop");
     } else {
@@ -293,7 +304,13 @@ export function InstallCommandsDialog({
       if (label) installedChannels.add(label);
     }
   }
-  const channels = prereleaseUpdate ? [] : getInstallChannels(tool, platform);
+  // The curl installer exits successfully without replacing an existing ~/.local/bin/agy.
+  const skipCurl = tool === "agy" && platform === "macos" && agyCurlBlocked;
+  const channels = prereleaseUpdate
+    ? []
+    : getInstallChannels(tool, platform).filter(
+        ({ method }) => !skipCurl || method !== "curl",
+      );
   const activeTerminal = preferredTerminal?.trim() || null;
   const canInstallMethod = (method: InstallMethod | undefined) => {
     if (!method) return false;

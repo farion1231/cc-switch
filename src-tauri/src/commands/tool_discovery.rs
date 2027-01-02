@@ -1498,15 +1498,31 @@ pub struct ToolInstallation {
     /// `installs_anchored_command` 再 canonicalize 一遍——消除冗余 syscall + 闭合
     /// "enumerate 与 anchor 看到同一真身"的一致性边界(否则两次 canonicalize 之间
     /// symlink 被换会让锚定指向不同真身)。前端用它将解析到的别名匹配到同一安装。
-    #[serde(rename = "real_path", serialize_with = "serialize_installation_path")]
+    #[serde(flatten, serialize_with = "serialize_installation_path")]
     pub(super) real: std::path::PathBuf,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct InstallationPath {
+    real_path: String,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    gemini_bundled: bool,
+}
+
+fn installation_path(path: &Path) -> InstallationPath {
+    InstallationPath {
+        real_path: path.to_string_lossy().into_owned(),
+        #[cfg(target_os = "macos")]
+        gemini_bundled: is_gemini_agy(path),
+    }
 }
 
 fn serialize_installation_path<S>(path: &Path, serializer: S) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
 {
-    serializer.serialize_str(&path.to_string_lossy())
+    serde::Serialize::serialize(&installation_path(path), serializer)
 }
 
 /// 由可执行文件路径前缀推断安装来源。纯字符串匹配、无副作用。
@@ -1784,9 +1800,78 @@ pub(super) fn desktop_managed_codex_cli(tool: &str, real: &Path) -> bool {
     }
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyDesktopStatus {
+    #[serde(flatten)]
+    desktop: crate::desktop_app::DesktopAppStatus,
+    #[cfg(target_os = "macos")]
+    gemini_cli: Option<ToolInstallation>,
+    #[cfg(target_os = "macos")]
+    gemini_at_curl_target: bool,
+}
+
+pub(in crate::commands) fn agy_desktop_status() -> AgyDesktopStatus {
+    AgyDesktopStatus {
+        desktop: crate::agy_config::desktop_status(),
+        #[cfg(target_os = "macos")]
+        gemini_cli: gemini_agy_installation(),
+        #[cfg(target_os = "macos")]
+        gemini_at_curl_target: crate::config::get_home_dir()
+            .join(".local/bin/agy")
+            .canonicalize()
+            .is_ok_and(|real| is_gemini_agy(&real)),
+    }
+}
+
+// Keep Gemini's private helper out of runtime lookup and account login.
+#[cfg(target_os = "macos")]
+use crate::agy_config::is_gemini_agy;
+
+#[cfg(target_os = "macos")]
+fn gemini_agy_installation() -> Option<ToolInstallation> {
+    let real = [
+        PathBuf::from("/Applications"),
+        crate::config::get_home_dir().join("Applications"),
+    ]
+    .iter()
+    .filter_map(|dir| {
+        dir.join("Gemini.app/Contents/Helpers/agy")
+            .canonicalize()
+            .ok()
+    })
+    .find(|path| {
+        is_launchable_file(path)
+            && is_gemini_agy(path)
+            && crate::config::macos_has_developer_signature(path, "agy", "EQHXZ8M8AV")
+    })?;
+    let result = probe_agy_version(&real, CommandDeadline::for_install_probe(None)?);
+    let output = result.as_ref().ok().filter(|out| out.status.success());
+    Some(ToolInstallation {
+        path: real.to_string_lossy().into_owned(),
+        version: output.and_then(|out| {
+            parse_tool_version_output(
+                "agy",
+                &decode_command_output(&out.stdout),
+                &decode_command_output(&out.stderr),
+            )
+        }),
+        runnable: output.is_some(),
+        exited_with_error: result.as_ref().is_ok_and(|out| !out.status.success()),
+        error: result.err(),
+        real,
+        source: "desktop".into(),
+        is_path_default: false,
+    })
+}
+
 pub(super) fn desktop_managed_agy_cli(tool: &str, launcher: &Path, real: &Path) -> bool {
     if tool != "agy" {
         return false;
+    }
+    #[cfg(target_os = "macos")]
+    if is_gemini_agy(real) {
+        return true;
     }
     let bin_name = if cfg!(target_os = "windows") {
         "agy.exe"
@@ -3636,6 +3721,8 @@ fn probe_tool_installations(tool: &str, located: Vec<LocatedInstall>) -> Vec<Too
 #[derive(Debug, serde::Serialize)]
 pub(super) struct ToolInstallLocation {
     path: String,
+    #[serde(flatten)]
+    resolved: Option<InstallationPath>,
     source: &'static str,
     is_path_default: bool,
 }
@@ -3669,14 +3756,19 @@ fn tool_install_locations(
         locations.push(ToolInstallLocation {
             source: infer_install_source_for_install(tool, &default, &default),
             path: shown.display().to_string(),
+            resolved: (tool == "agy").then(|| installation_path(&default)),
             is_path_default: true,
         });
     }
-    locations.extend(located.into_iter().map(|install| ToolInstallLocation {
-        path: install.path.display().to_string(),
-        source: install.source,
-        is_path_default: install.is_path_default,
-    }));
+    locations.extend(
+        located.into_iter().map(|install| ToolInstallLocation {
+            resolved: (tool == "agy" && install.source == "desktop")
+                .then(|| installation_path(&install.real)),
+            path: install.path.display().to_string(),
+            source: install.source,
+            is_path_default: install.is_path_default,
+        }),
+    );
     (locations, discovery_error)
 }
 
@@ -3729,9 +3821,29 @@ pub(super) fn default_install(installs: &[ToolInstallation]) -> Option<&ToolInst
 
 /// A saved launcher is eligible only if it is still discoverable for this tool.
 pub(super) fn is_discovered_tool_launcher(tool: &str, path: &Path) -> bool {
-    if !path.is_absolute() || !path.is_file() {
+    if !path.is_absolute() || !path.is_file() || !launcher_in_search_paths(tool, path) {
         return false;
     }
+    #[cfg(target_os = "macos")]
+    if tool == "agy" {
+        return !gemini_agy_launcher(
+            path,
+            CommandDeadline::from_timeout(Some(INSTALL_PROBE_TIMEOUT)),
+        );
+    }
+    true
+}
+
+#[cfg(target_os = "macos")]
+fn gemini_agy_launcher(path: &Path, deadline: Option<CommandDeadline>) -> bool {
+    let Ok(real) = path.canonicalize() else {
+        return false;
+    };
+    let (_, target) = resolve_mise_shim_install("agy", path.to_owned(), real, &mut None, deadline);
+    is_gemini_agy(&target)
+}
+
+fn launcher_in_search_paths(tool: &str, path: &Path) -> bool {
     if build_tool_search_paths(tool).iter().any(|dir| {
         tool_executable_candidates(tool, dir)
             .iter()
@@ -3869,6 +3981,11 @@ fn locate_enabled_tool_in(
                 &mut path_default,
                 deadline,
             );
+            // Gemini's private helper is visible in diagnostics only.
+            #[cfg(target_os = "macos")]
+            if tool == "agy" && is_gemini_agy(&target) {
+                continue;
+            }
             if disabled.contains(&launcher)
                 || disabled.contains(&real)
                 || disabled.contains(&candidate)
@@ -3886,6 +4003,15 @@ fn locate_enabled_tool_in(
         }
     }
 
+    // A login-shell shim may be outside the scanned directories.
+    #[cfg(target_os = "macos")]
+    let path_default = path_default.filter(|real| {
+        tool != "agy"
+            || !is_gemini_agy(real)
+                && !default_entry.as_ref().is_some_and(|entry| {
+                    real == &entry.real && gemini_agy_launcher(&entry.launcher, deadline)
+                })
+    });
     let mut saw_unrunnable = false;
     if let (Some(path), Some(entry)) = (path_default, default_entry) {
         if disabled.contains(&path)
@@ -3985,11 +4111,21 @@ pub(crate) fn agy_installation_is_runnable(path: &Path, deadline: Option<Command
     let Some(deadline) = CommandDeadline::for_install_probe(deadline) else {
         return false;
     };
+    #[cfg(target_os = "macos")]
+    if gemini_agy_launcher(path, Some(deadline)) {
+        return false;
+    }
+    probe_agy_version(path, deadline).is_ok_and(|output| output.status.success())
+}
+
+fn probe_agy_version(
+    path: &Path,
+    deadline: CommandDeadline,
+) -> Result<std::process::Output, String> {
     agy_version_probe_command(path)
         .spawn()
         .map_err(|error| error.to_string())
         .and_then(|child| wait_child_output(child, Some(deadline)))
-        .is_ok_and(|output| output.status.success())
 }
 
 /// mise 的 shim 是指向 mise 本体的软链，canonicalize 后和它调度的真身不是同一个文件，
@@ -4017,8 +4153,14 @@ fn mise_shim_target(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    // GUI 进程的工作目录是 `/`；在 home 下解析，与新开终端看到的 mise 配置一致。
-    cmd.current_dir(crate::config::get_home_dir());
+    // macOS 上 agy 与后台探测和登录使用同一目录，其他工具按终端的 home 解析。
+    if cfg!(target_os = "macos") && tool == "agy" {
+        if let Some(dir) = crate::agy_config::neutral_current_dir() {
+            cmd.current_dir(dir);
+        }
+    } else {
+        cmd.current_dir(crate::config::get_home_dir());
+    }
     isolate_child_process_group(&mut cmd);
     let out = wait_child_output(cmd.spawn().ok()?, deadline).ok()?;
     if !out.status.success() {

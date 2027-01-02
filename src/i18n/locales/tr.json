@@ -4499,6 +4499,7 @@
     "installSourceUnknown": "Kaynak bilinmiyor",
     "desktopInstallation": "Masaüstü uygulaması",
     "detectedInstalled": "Yüklü",
+    "geminiDesktopHint": "Gemini Desktop kendi Antigravity CLI kopyasını yükler ve günceller. CC Switch’te bağımsız CLI özelliklerini kullanmak için Antigravity CLI’ı ayrıca yükleyin.",
     "bundledCli": "Yerleşik CLI",
     "bundledCliVersion": "Yerleşik CLI {{version}}",
     "updateNeedsNode": "{{version}} sürümü Node {{required}} gerektiriyor; bu kurulumda Node {{current}} çalışıyor. Önce Node'u yükseltin.",

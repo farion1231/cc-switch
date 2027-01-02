@@ -54,6 +54,11 @@ export interface DesktopAppStatus {
   installPath: string | null;
 }
 
+export interface AgyDesktopStatus extends DesktopAppStatus {
+  geminiCli?: ToolInstallation | null;
+  geminiAtCurlTarget?: boolean;
+}
+
 export interface GrokBuildDesktopStatus {
   supported: boolean;
   installed: boolean;
@@ -195,7 +200,7 @@ export const settingsApi = {
     });
   },
 
-  async getAgyDesktopStatus(): Promise<DesktopAppStatus> {
+  async getAgyDesktopStatus(): Promise<AgyDesktopStatus> {
     return await invoke("get_agy_desktop_status");
   },
 
@@ -613,23 +618,21 @@ export interface DesktopToolInstallation {
   bundled_cli_version: string | null;
 }
 
-/** 单处工具安装的诊断信息（多处安装冲突检测）。字段对应后端 ToolInstallation。 */
-export interface ToolInstallation {
-  path: string;
-  real_path?: string;
-  version: string | null;
-  runnable: boolean;
-  error: string | null;
-  source: string;
-  is_path_default: boolean;
-}
-
 /** 安装概览（list_tool_installations）里的一处安装：只有本机路径与来源，
  *  不执行命令、不带 runnable / version 等探测结果。 */
 export interface ToolInstallationPath {
   path: string;
+  real_path?: string;
+  gemini_bundled?: boolean;
   source: string;
   is_path_default: boolean;
+}
+
+/** 单处工具安装的诊断信息（多处安装冲突检测）。字段对应后端 ToolInstallation。 */
+export interface ToolInstallation extends ToolInstallationPath {
+  version: string | null;
+  runnable: boolean;
+  error: string | null;
 }
 
 /** 本机安装概览；执行探测和冲突判定仍由 probe_tool_installations 提供。 */
